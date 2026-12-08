@@ -5,7 +5,6 @@
 **/.turbo
 .git
 .github
-.vibeflow
 .agents
 .erros-encontrados
 docs

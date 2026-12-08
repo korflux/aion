@@ -15,7 +15,7 @@
 //
 // Só o `deepseek-v4.1-flash`, chamadas curtas, e a saída tem exclusivamente identificadores e números (a falha sai como envelope `{ code, message, exitCode }`). A chave
 // entra só no ambiente e nunca é impressa nem gravada. A execução real grava o resultado por intervalo e o T fixado em `--out` (padrão:
-// `.vibeflow/phases/phase-11-contexto-enxuto/cache-ttl.md`); falha do provedor reprova a sonda sem gravar nada e sem fixar T.
+// `.aion-bench/cache-ttl.md`, fora do Git); falha do provedor reprova a sonda sem gravar nada e sem fixar T.
 //   pnpm validate:cache-ttl [--out <arquivo.md>]    # real, 60 a 180 minutos de relógio; o script carrega a chave de `.env.provider` (fora do Git)
 import { randomUUID } from 'node:crypto';
 import { access, constants, mkdir, writeFile } from 'node:fs/promises';
@@ -64,8 +64,8 @@ const MAX_OUTPUT_TOKENS = 512;
 const SETTINGS = { language: 'pt-BR' as const, timeZone: 'America/Sao_Paulo' };
 /** Raiz do repositório (este arquivo está em `tests/support/`): âncora do caminho padrão do resultado, para a sonda não depender do diretório de onde é chamada. */
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-/** Onde a execução real grava o resultado por intervalo e o T fixado; é o arquivo que a T7 lê. `--out` o substitui (os testes gravam numa pasta temporária). */
-const DEFAULT_OUT = resolve(ROOT, '.vibeflow/phases/phase-11-contexto-enxuto/cache-ttl.md');
+/** Onde a execução real grava o resultado por intervalo e o T fixado (pasta fora do Git, a mesma do livro do `aion-bench`). `--out` o substitui (os testes gravam numa pasta temporária). */
+const DEFAULT_OUT = resolve(ROOT, '.aion-bench/cache-ttl.md');
 /**
  * Memória sintética do bot da sonda, sem dado real: 90 notas. O provedor só guarda em cache prefixos a partir de 1.024 tokens e em blocos de 64 (medido na phase 3), e a
  * medição compara com o pedido anterior inteiro, então o prefixo precisa ser grande (~4 mil tokens) para os blocos de borda pesarem pouco. Igual à da sonda `validate:cache`.

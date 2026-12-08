@@ -34,3 +34,9 @@ onlyBuiltDependencies:
 # arquivo no servidor de desenvolvimento do esbuild no Windows, que nunca usamos). Remover o override quando o `tsup` exigir >= 0.28.1.
 overrides:
   esbuild: ">=0.28.1"
+  # cross-spawn fixado em >= 7.1.2 (2026-12-05): o `eslint` ainda resolve 7.0.x, com injeção de comando e de argumento no Windows
+  # (advisory crítico e dois altos, corrigidos em 7.1.1). Só ferramenta de lint. Remover quando o `eslint` exigir >= 7.1.1.
+  "cross-spawn@>=7.0.0 <7.1.1": "^7.1.2"
+  # ws fixado em >= 8.23.1 (2026-12-05): o `pyodide` do sandbox resolve uma 8.x abaixo de 8.23.0 (DoS por respostas de pong sem limite,
+  # advisory alto). Remover quando o `pyodide` exigir >= 8.23.0.
+  "ws@>=8.0.0 <8.23.0": "^8.23.1"

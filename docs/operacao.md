@@ -723,7 +723,7 @@ A segunda forma lê a chave de `.env.provider` (fora do Git); `pnpm validate:cac
 pnpm validate:cache-ttl [--out <arquivo.md>]
 ```
 
-A chave vem de `AION_VALIDATE_PROVIDER_KEY` no ambiente ou em `.env.provider` (fora do Git), carregado se existir, e nunca é impressa nem gravada. A saída no stdout são linhas JSON só com identificadores e números; a falha sai no stderr como envelope `{ code, message, exitCode }` (códigos `PROVIDER_CACHE_TTL_*`). O resultado por intervalo e o T fixado (maior intervalo válido mais 10 minutos de folga, nunca abaixo dele) são gravados em `--out`, por padrão `.vibeflow/phases/phase-11-contexto-enxuto/cache-ttl.md`; falha do provedor reprova a sonda sem gravar nada e sem fixar T. A execução de 18/10/2026 viu o cache válido até 30 minutos e morto em 60, e fixou T em 40 minutos. Mudar o T do código exige nova medição e decisão do dono. O modo real gasta a assinatura do dono.
+A chave vem de `AION_VALIDATE_PROVIDER_KEY` no ambiente ou em `.env.provider` (fora do Git), carregado se existir, e nunca é impressa nem gravada. A saída no stdout são linhas JSON só com identificadores e números; a falha sai no stderr como envelope `{ code, message, exitCode }` (códigos `PROVIDER_CACHE_TTL_*`). O resultado por intervalo e o T fixado (maior intervalo válido mais 10 minutos de folga, nunca abaixo dele) são gravados em `--out`, por padrão `.aion-bench/cache-ttl.md`, fora do Git; falha do provedor reprova a sonda sem gravar nada e sem fixar T. A execução de 18/10/2026 viu o cache válido até 30 minutos e morto em 60, e fixou T em 40 minutos. Mudar o T do código exige nova medição e decisão do dono. O modo real gasta a assinatura do dono.
 
 ### Banco de testes com o modelo real (phase 15)
 

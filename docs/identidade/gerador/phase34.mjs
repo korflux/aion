@@ -1,7 +1,7 @@
 // Componentes que as phases 3 e 4 trazem para a conversa, já no padrão da Faísca, com todos os estados.
 // Phase 3: marcador de não lido, bloco cercado copiável e notificação do sistema.
 // Phase 4: ações da mensagem, versões, edição, complemento, retroceder, gerar outra resposta, execução de Python, saídas e anexo .xlsx.
-// As decisões de comportamento vêm de .vibeflow/phases/phase-3-.../design.md (aprovado) e phase-4-.../interview.md (confirmada, sem spec):
+// As decisões de comportamento vêm de .vibeflow/phases/phase-3-.../design.md (aprovado) e phase-4-.../interview.md (confirmada, sem spec), no git até o commit 9be278e:
 // os desenhos da phase 4 são proposta até o design dela ser aprovado.
 import { CARD_CSS, F, T, card, ic } from './appcomps.mjs';
 import { sparkInner } from './faisca.mjs';

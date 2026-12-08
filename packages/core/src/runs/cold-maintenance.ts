@@ -40,7 +40,7 @@ import { READ_ATTACHMENT_TOOL } from './read-attachment';
 
 /**
  * T da decisão 13: quanto tempo sem nenhuma chamada ao modelo faz a conversa ser fria. Valor fixado pela medição real do cache do OpenCode Go
- * (`.vibeflow/phases/phase-11-contexto-enxuto/cache-ttl.md`, 18/10/2026): o cache valeu até 30 minutos e estava morto em 60, então T = 30 + 10 de folga = 40 minutos. Nunca abaixo
+ * (`.vibeflow/phases/phase-11-contexto-enxuto/cache-ttl.md` no git até o commit 9be278e, 18/10/2026): o cache valeu até 30 minutos e estava morto em 60, então T = 30 + 10 de folga = 40 minutos. Nunca abaixo
  * do maior intervalo em que a sonda viu o cache valer (decisão 14); só muda com decisão do dono depois de nova medição (Ask first da spec).
  */
 export const COLD_AFTER_MS = 40 * 60_000;

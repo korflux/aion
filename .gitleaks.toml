@@ -3,6 +3,7 @@
 # Os execution.json das phases (VibeFlow) registram, por prova, o hash Git (SHA-1, 40 hex) de cada arquivo de entrada, no formato
 # "caminho/do/arquivo.ext": "<40 hex>". A regra generic-api-key confunde esses hashes com chaves quando o caminho contém "api" ou "auth"
 # (ex.: conversation-api.ts, auth.spec.ts). Conferido em 12/10/2026: os valores batem com `git hash-object` dos arquivos citados.
+# A pasta .vibeflow/ saiu do repositório em 2026-12-05, mas segue no histórico que o `gitleaks detect` varre; por isso a exceção fica.
 #
 # A exceção NÃO usa `paths`: no gitleaks uma allowlist por caminho pula o arquivo inteiro (inclusive um segredo real nele), mesmo com
 # condition AND. Ela vale só para a regra generic-api-key e só para a linha exatamente nesse formato (chave que é um nome de arquivo com

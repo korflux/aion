@@ -76,7 +76,7 @@ import { ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL, groupOpeningResults, parseGroupOp
 // ---------------------------------------------------------------------------------------------
 // Turno de sistema: textos-base do dono (interview da phase 3, "Texto-base do agente", e spec F7), REESCRITOS pelo laço do prompt da phase 15 (passo 15; decisão 6 da spec: o dono autorizou reescrever
 // tudo, inclusive o "Funcionamento do Aion"). Cada trecho só tem o tamanho que tem porque um corte mais fundo derrubou o acerto no banco de testes com o modelo real, ou porque o corte foi medido e o
-// acerto não caiu; o caminho de cortes, as repetições e as causas estão em `.vibeflow/phases/phase-15-custo-rotinas-gmail-grupos-ferramentas-prompt/passo-15.md`. Texto novo ou corte novo volta a ser
+// acerto não caiu; o caminho de cortes, as repetições e as causas estão em `.vibeflow/phases/phase-15-custo-rotinas-gmail-grupos-ferramentas-prompt/passo-15.md` (no git até o commit 9be278e). Texto novo ou corte novo volta a ser
 // medido lá (`tests/support/aion-bench.ts`, casos de otimização), nunca por frase em teste unitário (A35 prova o efeito de cada base, não a redação).
 // ---------------------------------------------------------------------------------------------
 
