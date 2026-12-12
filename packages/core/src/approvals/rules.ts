@@ -5,7 +5,6 @@
 //   1. o bot tem regra para a ação            -> vale a regra do bot (allow, deny ou ask);
 //   2. senão, a regra global não é neutra     -> vale a global;
 //   3. senão (global neutra ou ação sem regra) -> PERGUNTA.
-// O chat geral (T12) não tem regra de bot: passa `null` e só o global conta.
 import type { BotRule, GlobalRule, ResolvedRule } from '@aion/shared';
 
 export function resolveRule(botRule: BotRule | null | undefined, globalRule: GlobalRule | null | undefined): ResolvedRule {

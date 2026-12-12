@@ -30,9 +30,11 @@ describe('opções de janela', () => {
   });
 
   it('a preferência global e a atualização por escopo refletem a mesma allowlist (32k recusado, corpo estrito)', () => {
-    expect(contextPreferencesSchema.safeParse({ bots: 262144, generalChat: 524288 }).success).toBe(true);
-    expect(contextPreferencesSchema.safeParse({ bots: 32768, generalChat: 262144 }).success).toBe(false);
-    for (const scope of ['bots', 'general_chat'] as const) {
+    expect(contextPreferencesSchema.safeParse({ bots: 262144 }).success).toBe(true);
+    expect(contextPreferencesSchema.safeParse({ bots: 32768 }).success).toBe(false);
+    expect(contextPreferencesSchema.safeParse({ bots: 262144, generalChat: 524288 }).success).toBe(false);
+    expect(contextPreferenceUpdateSchema.safeParse({ scope: 'general_chat', windowTokens: 262144 }).success).toBe(false);
+    for (const scope of ['bots'] as const) {
       expect(contextPreferenceUpdateSchema.safeParse({ scope, windowTokens: 524288 }).success).toBe(true);
       expect(contextPreferenceUpdateSchema.safeParse({ scope, windowTokens: 32768 }).success).toBe(false);
       expect(contextPreferenceUpdateSchema.safeParse({ scope, windowTokens: 262144, extra: 1 }).success).toBe(false);

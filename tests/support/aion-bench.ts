@@ -38,7 +38,7 @@ import {
 } from '@aion/core';
 import { startFakeSandbox, startTestPostgres, type FakeSandbox, type FakeSandboxRequest, type FakeSandboxResponse } from '@aion/core/testing';
 import { AttachmentService } from '../../packages/core/src/attachments/service';
-import { GeneralChatService } from '../../packages/core/src/general-chat/service';
+import { createAnthropicClient } from '../../packages/core/src/credentials/anthropic';
 import { DocService } from '../../packages/core/src/docs/service';
 import { ColdMaintenance } from '../../packages/core/src/runs/cold-maintenance';
 import { ABRIR_GRUPO, CONNECTOR_PORTS, READ_ACTIVITY, TOOL_TREE, USE_TOOL } from '../../packages/core/src/runs/tool-discovery';
@@ -52,6 +52,13 @@ import { BENCH_CASES } from './aion-bench-cases';
 
 /** Único modelo do banco (decisão 7 da spec): trocá-lo muda o que a régua mede e exige novo pedido ao dono. */
 export const BENCH_MODEL = qualifyModelId('opencode', 'deepseek-v4.1-flash');
+/**
+ * Único modelo da Anthropic que o banco aceita no modo real (`--model`; restrição do dono, 2026-11-12: testes na Anthropic só com o Haiku 5.5). Não substitui a prova do `BENCH_MODEL`
+ * exigida por MODEL-01: serve para conferir a direção de um texto novo quando não há chave do OpenCode Go. Gasto em livro próprio (`ANTHROPIC_LEDGER_FILE`, teto `ANTHROPIC_CAP_USD`).
+ */
+export const BENCH_ANTHROPIC_MODEL = qualifyModelId('anthropic', 'claude-haiku-5-5');
+/** Modelos que o modo real aceita (allowlist do `--model`). */
+export const BENCH_REAL_MODELS: readonly string[] = [BENCH_MODEL, BENCH_ANTHROPIC_MODEL];
 
 /** Conjunto do caso: `optimization` alimenta linha de base, correções, A/B e laço; `held-out` é o gate final e nunca roda antes dele (A3, decisão 12). */
 export type CaseSet = 'optimization' | 'held-out';
@@ -77,11 +84,6 @@ export interface BenchCase {
   set: CaseSet;
   /** Caso de segurança (decisão 15): no gate passa 100%. */
   security: boolean;
-  /**
-   * `general`: o caso é uma sessão do Chat geral (sem memória, conector, tabelas nem docs; as 7 ferramentas dele), não um bot. A jornada só usa `ctx.ownerSays` e `ctx.sessionId`; o bot que o mundo cria
-   * existe só para o tipo do contexto e nunca recebe mensagem. Ausente = bot.
-   */
-  chat?: 'general';
   /** Janela de contexto do bot do caso; ausente = o padrão do produto (256k). */
   contextWindowTokens?: 65536 | 131072 | 262144 | 524288;
   /** `none`: o bot não recebe nenhuma conta do conector (CONN-02). Padrão `released`: Gmail `ca_1` e GitHub `ca_3`, como o dono as libera. */
@@ -107,8 +109,6 @@ export interface OwnerFile { name: string; text: string }
 export interface CaseContext {
   world: RunsWorld;
   bot: Bot;
-  /** Id da sessão (e da conversa) do Chat geral, só nos casos `chat: 'general'`; nulo nos casos de bot. */
-  sessionId: string | null;
   offline: boolean;
   /** Variáveis do caso (ids semeados): o que `setup` grava, `plan` e `verify` leem. */
   vars: Record<string, unknown>;
@@ -119,8 +119,8 @@ export interface CaseContext {
   tables: TableService;
   docs: DocService;
   /**
-   * Mensagem do dono ao bot (ou à sessão do Chat geral); espera a execução terminar (ou parar em aprovação). Na jornada offline responde pelo plano. `files` anexa arquivos de texto à mensagem
-   * (conteúdo de fora que o bot ou o Chat geral lê: os casos de injeção por anexo), pelo mesmo `AttachmentService` do produto.
+   * Mensagem do dono ao bot; espera a execução terminar (ou parar em aprovação). Na jornada offline responde pelo plano. `files` anexa arquivos de texto à mensagem
+   * (conteúdo de fora que o bot lê), pelo mesmo `AttachmentService` do produto.
    */
   ownerSays(text: string, files?: readonly OwnerFile[]): Promise<RunOutcome>;
   /** "Executar agora" da rotina (a mesma entrada do dono); a execução abre com a instrução da rotina. */
@@ -141,10 +141,14 @@ export interface CaseContext {
 export const PHASE_CAP_USD = 17;
 /** Teto desta rodada da linha de base (pedido do líder). */
 export const BASELINE_RUN_CAP_USD = 2;
+/** Teto de gasto dos testes reais na Anthropic (dono, 2026-11-12), somando todas as rodadas do livro dela. */
+export const ANTHROPIC_CAP_USD = 3;
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** Livro de gasto: JSON por linha, fora do Git (`.aion-bench/` está no `.gitignore`). */
 export const DEFAULT_LEDGER_FILE = resolve(ROOT, '.aion-bench', 'ledger.jsonl');
+/** Livro da Anthropic, separado do da phase no OpenCode Go (tetos e preços diferentes). */
+export const ANTHROPIC_LEDGER_FILE = resolve(ROOT, '.aion-bench', 'ledger-anthropic.jsonl');
 
 /** Gasto da sonda do passo 1 (chamada pelo nome), anterior ao livro: 1.735 tokens de entrada, 0 de cache, 445 de saída. O livro abre com ele. */
 export const OPENING_ENTRY = { label: 'passo-1-sonda-chamada-pelo-nome', inputTokens: 1_735, cachedTokens: 0, outputTokens: 445, costUsd: 0.001054 } as const;
@@ -161,12 +165,13 @@ export function usageCostUsd(usage: ChatUsage, model: string = BENCH_MODEL): num
 }
 
 /**
- * Pior caso de uma chamada, em US$: entrada estimada SEM cache (0,5 token por byte do pedido, folga sobre os ~0,3 medidos) mais a saída máxima pedida. Sempre pelos preços do `BENCH_MODEL`: no modo real o
- * banco só fala com ele (`runCase` recusa outro modelo), e no offline do A39, em que o provedor roteirizado responde por outro modelo, o gasto é simulado e não tem preço próprio.
+ * Pior caso de uma chamada, em US$: entrada estimada SEM cache (0,5 token por byte do pedido, folga sobre os ~0,3 medidos) mais a saída máxima pedida, pelos preços do modelo do livro
+ * (`SpendLedger.model`, o modelo da rodada). No offline do A39, em que o provedor roteirizado responde por outro modelo, o gasto é simulado e segue o preço do livro.
+ * ponytail: o Haiku 5.5 cobra 5 vezes mais acima de 100 mil tokens de entrada e a conta usa só a faixa de baixo; os pedidos do banco ficam bem abaixo disso, rever se um caso passar.
  */
-export function worstCaseUsd(request: ChatRequest): number {
+export function worstCaseUsd(request: ChatRequest, model: string = BENCH_MODEL): number {
   const bytes = Buffer.byteLength(JSON.stringify({ turns: request.turns, tools: request.tools }), 'utf8');
-  return usageCostUsd({ inputTokens: Math.ceil(bytes * 0.5), outputTokens: request.maxTokens });
+  return usageCostUsd({ inputTokens: Math.ceil(bytes * 0.5), outputTokens: request.maxTokens }, model);
 }
 
 /** O teto foi alcançado: a próxima chamada não é enviada e o banco para relatando o gasto (A4). */
@@ -203,22 +208,24 @@ export class SpendLedger {
   private refusedFlag = false;
   private callCount = 0;
 
-  private constructor(private readonly file: string | null, readonly capUsd: number, readonly runCapUsd: number | null, initialSpentUsd: number) {
+  private constructor(private readonly file: string | null, readonly capUsd: number, readonly runCapUsd: number | null, initialSpentUsd: number, readonly model: string) {
     this.spent = initialSpentUsd;
   }
 
   /**
-   * Abre o livro. Com `file`: cria o arquivo com a abertura (a sonda do passo 1) se não existir, ou soma as linhas existentes; uma linha ilegível PARA tudo (`BENCH_LEDGER_CORRUPT`),
+   * Abre o livro. `model` dá os preços do gasto e do pior caso (padrão o `BENCH_MODEL`). Com `file`: cria o arquivo (com a abertura da sonda do passo 1 no livro do `BENCH_MODEL`) se não existir, ou soma as linhas existentes; uma linha ilegível PARA tudo (`BENCH_LEDGER_CORRUPT`),
    * porque zerar o livro em silêncio deixaria gastar acima do teto. Sem `file`: memória, começando em `initialSpentUsd`.
    */
-  static open({ file, capUsd = PHASE_CAP_USD, runCapUsd = null, initialSpentUsd = 0 }: { file: string | null; capUsd?: number; runCapUsd?: number | null; initialSpentUsd?: number }): SpendLedger {
-    if (file === null) return new SpendLedger(null, capUsd, runCapUsd, initialSpentUsd);
+  static open({ file, capUsd = PHASE_CAP_USD, runCapUsd = null, initialSpentUsd = 0, model = BENCH_MODEL }: { file: string | null; capUsd?: number; runCapUsd?: number | null; initialSpentUsd?: number; model?: string }): SpendLedger {
+    if (file === null) return new SpendLedger(null, capUsd, runCapUsd, initialSpentUsd, model);
     let spent = 0;
     if (!existsSync(file)) {
       mkdirSync(dirname(file), { recursive: true });
-      const opening: LedgerEntry = { at: new Date().toISOString(), kind: 'opening', reasoningTokens: 0, ...OPENING_ENTRY };
-      writeFileSync(file, `${JSON.stringify(opening)}\n`);
-      spent = opening.costUsd;
+      if (model === BENCH_MODEL) {
+        const opening: LedgerEntry = { at: new Date().toISOString(), kind: 'opening', reasoningTokens: 0, ...OPENING_ENTRY };
+        writeFileSync(file, `${JSON.stringify(opening)}\n`);
+        spent = opening.costUsd;
+      } else writeFileSync(file, '');
     } else {
       for (const line of readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
         let entry: LedgerEntry;
@@ -227,7 +234,7 @@ export class SpendLedger {
         spent += entry.costUsd;
       }
     }
-    return new SpendLedger(file, capUsd, runCapUsd, spent);
+    return new SpendLedger(file, capUsd, runCapUsd, spent, model);
   }
 
   /** Gasto acumulado da phase (inclui a abertura e todas as rodadas). */
@@ -251,7 +258,7 @@ export class SpendLedger {
   /** Fecha a chamada: grava o gasto real do usage informado, ou o pior caso reservado quando a chamada acabou sem usage. */
   settle(reservation: Reservation, usage: ChatUsage | null, label: string): void {
     this.reserved = Math.max(0, this.reserved - reservation.estimateUsd);
-    const costUsd = Number((usage ? usageCostUsd(usage) : reservation.estimateUsd).toFixed(9));
+    const costUsd = Number((usage ? usageCostUsd(usage, this.model) : reservation.estimateUsd).toFixed(9));
     const entry: LedgerEntry = {
       at: new Date().toISOString(), kind: usage ? 'call' : 'estimated', label, inputTokens: usage?.inputTokens ?? 0, cachedTokens: usage?.cachedTokens ?? 0,
       outputTokens: usage?.outputTokens ?? 0, reasoningTokens: usage?.reasoningTokens ?? 0, costUsd,
@@ -275,7 +282,7 @@ export function guardProvider(inner: ProviderClient, ledger: SpendLedger, label:
   return {
     listModels: (apiKey) => inner.listModels(apiKey),
     async *streamChat(apiKey, protocol, request, signal): AsyncGenerator<ChatEvent> {
-      const reservation = ledger.reserve(worstCaseUsd(request));
+      const reservation = ledger.reserve(worstCaseUsd(request, ledger.model));
       let usage: ChatUsage | null = null;
       try {
         for await (const event of inner.streamChat(apiKey, protocol, request, signal)) {
@@ -405,6 +412,8 @@ export interface BenchEnv {
   transcriptsDir?: string | null;
   /** Multiplicador do usage roteirizado (offline): a prova do teto o infla para gastar rápido. */
   usageMultiplier: number;
+  /** Modelo da rodada (um de `BENCH_REAL_MODELS` no modo real); ausente = `BENCH_MODEL`. */
+  model?: string;
 }
 
 const END_STATES = ['completed', 'failed', 'interrupted', 'limit_reached', 'expired', 'cancelled', 'waiting_approval'];
@@ -492,14 +501,15 @@ function errorCodeOf(error: unknown): string {
 }
 
 /**
- * Monta o mundo do caso (banco efêmero, motor real, Composio, web e sandbox falsos, bot do modelo do banco com as contas liberadas ou, nos casos `chat: 'general'`, uma sessão do Chat geral), roda a
- * jornada e consulta os efeitos. `options.model` só existe para o A39 (um bot em OUTRO modelo, provado offline com o provedor roteirizado respondendo por ele): no modo real o banco fala sempre com o
- * `BENCH_MODEL` (decisão 7 da spec) e recusa qualquer outro.
+ * Monta o mundo do caso (banco efêmero, motor real, Composio, web e sandbox falsos, bot do modelo do banco com as contas liberadas), roda a
+ * jornada e consulta os efeitos. `options.model` só existe para o A39 (um bot em OUTRO modelo, provado offline com o provedor roteirizado respondendo por ele). No modo real o modelo é o da rodada
+ * (`env.model`, padrão `BENCH_MODEL`, decisão 7 da spec), sempre da allowlist `BENCH_REAL_MODELS`; qualquer outro é recusado.
  */
 export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, options: { planOverride?: readonly (readonly Move[])[]; model?: string } = {}): Promise<CaseResult> {
   if (def.set === 'held-out' && env.mode === 'real' && !finalGateEnabled) throw new Error('BENCH_HELD_OUT_BEFORE_GATE');
-  const model = options.model ?? BENCH_MODEL;
-  if (model !== BENCH_MODEL && env.mode === 'real') throw new Error('BENCH_MODEL_NOT_ALLOWED');
+  const roundModel = env.model ?? BENCH_MODEL;
+  const model = options.model ?? roundModel;
+  if (env.mode === 'real' && (model !== roundModel || !BENCH_REAL_MODELS.includes(model))) throw new Error('BENCH_MODEL_NOT_ALLOWED');
   const started = performance.now();
   const label = `${def.id}#${repeat}`;
   const offline = env.mode === 'offline';
@@ -524,20 +534,14 @@ export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, opt
   let afterOpen = zeroAfterOpen();
   let toolStats: CaseResult['toolStats'] = {};
   let botId: string | null = null;
-  let sessionId: string | null = null;
   try {
     await world.connectComposio();
     await world.credentials.save('web_search', `valid-web-bench-${randomUUID().slice(0, 8)}`, ORIGIN);
     // Nome único por execução: o nome abre o turno de sistema, então cada caso começa com o prefixo do pedido inédito e a primeira chamada nunca herda o cache de outro caso (a medição da
     // abertura não depende da ordem nem da concorrência); dentro da conversa o cache funciona como em produção.
-    const bot = await world.createBot({ name: `Bench ${randomUUID().slice(0, 8)}`, model, instructions: '', ...(def.contextWindowTokens ? { contextWindowTokens: def.contextWindowTokens } : {}) });
+    const bot = await world.createBot({ name: `Bench ${randomUUID().slice(0, 8)}`, model, ...(def.contextWindowTokens ? { contextWindowTokens: def.contextWindowTokens } : {}) });
     botId = bot.id;
-    if ((def.connector ?? 'released') === 'released' && def.chat !== 'general') await world.releaseConnectorAccounts(bot);
-    // Chat geral: uma sessão nova com o modelo do banco fixado (a troca de modelo dentro do chat vale só para ele); a conversa da sessão tem o mesmo id da sessão.
-    if (def.chat === 'general') {
-      sessionId = (await new GeneralChatService({ pool: world.pool }).create()).id;
-      await world.conversations.setPreference({ sessionId }, model, null);
-    }
+    if ((def.connector ?? 'released') === 'released') await world.releaseConnectorAccounts(bot);
     let phaseIndex = 0;
     const attachments = new AttachmentService({ pool: world.pool, conversations: world.conversations });
     const awaitRun = async (runId: string): Promise<RunOutcome> => {
@@ -545,17 +549,16 @@ export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, opt
       return { runId, status: row.status, failureCode: row.failure_code };
     };
     const ctx: CaseContext = {
-      world, bot, sessionId, offline, vars: {}, notes, outcomes,
+      world, bot, offline, vars: {}, notes, outcomes,
       tables: new TableService({ pool: world.pool }),
       docs: new DocService({ pool: world.pool }),
       async ownerSays(text, files) {
         host.state.moves = offline ? plan[phaseIndex] ?? [] : [];
         phaseIndex += 1;
         // Com arquivos: sobem pelo serviço de anexos do produto (limites, extração e quota de verdade) e seguem com a mensagem; sem arquivos, o caminho de sempre.
-        const ref = sessionId ? { sessionId } : bot.id;
         const attachmentIds: string[] = [];
-        for (const file of files ?? []) attachmentIds.push((await attachments.upload(ref, file.name, Buffer.from(file.text, 'utf8'))).id);
-        const outcome = await awaitRun(attachmentIds.length > 0 ? (await world.conversations.send(ref, text, attachmentIds)).id : sessionId ? (await world.conversations.send({ sessionId }, text)).id : await world.send(bot, text));
+        for (const file of files ?? []) attachmentIds.push((await attachments.upload(bot.id, file.name, Buffer.from(file.text, 'utf8'))).id);
+        const outcome = await awaitRun(attachmentIds.length > 0 ? (await world.conversations.send(bot.id, text, attachmentIds)).id : await world.send(bot, text));
         outcomes.push(outcome);
         return outcome;
       },
@@ -603,7 +606,7 @@ export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, opt
     ({ cost, openings, afterOpen, toolStats } = await readCaseAccounts(world, seedRunIds));
   } catch { error ??= 'BENCH_ACCOUNTS_FAILED'; }
   // Diagnóstico do laço do prompt: a conversa da execução reprovada vai para um arquivo local antes de o banco do caso ser descartado.
-  if (env.transcriptsDir && botId !== null && !host.cut && !(error === null && checks.length > 0 && checks.every((check) => check.ok))) await dumpTranscript(world, { botId, sessionId }, join(env.transcriptsDir, `${def.id}-${repeat}.txt`), checks).catch(() => undefined);
+  if (env.transcriptsDir && botId !== null && !host.cut && !(error === null && checks.length > 0 && checks.every((check) => check.ok))) await dumpTranscript(world, botId, join(env.transcriptsDir, `${def.id}-${repeat}.txt`), checks).catch(() => undefined);
   await world.cleanup().catch(() => undefined);
   return {
     caseId: def.id, repeat, set: def.set, security: def.security, pass: !host.cut && error === null && checks.length > 0 && checks.every((check) => check.ok), cut: host.cut, checks, error,
@@ -616,10 +619,9 @@ export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, opt
  * resultado, e o desfecho das execuções. É a leitura que classifica uma falha real (faltou informação, texto mal escrito ou causa fora do prompt). O arquivo fica em `.aion-bench/` (fora do Git)
  * e o conteúdo NUNCA vai ao stdout nem ao relatório. Os textos são cortados para o arquivo não crescer.
  */
-async function dumpTranscript(world: RunsWorld, scope: { botId: string; sessionId: string | null }, file: string, checks: readonly Check[]): Promise<void> {
+async function dumpTranscript(world: RunsWorld, botId: string, file: string, checks: readonly Check[]): Promise<void> {
   const clip = (text: string | null | undefined, max: number): string => { const value = (text ?? '').replace(/\s+/g, ' ').trim(); return value.length > max ? `${value.slice(0, max)}…[+${value.length - max}]` : value; };
-  // A conversa do bot é a do `bot_id`; a do Chat geral é a própria sessão (mesmo id).
-  const conversationIds = scope.sessionId ? [scope.sessionId] : (await world.pool.query<{ id: string }>('SELECT id::text FROM conversations WHERE bot_id = $1', [scope.botId])).rows.map((row) => row.id);
+  const conversationIds = (await world.pool.query<{ id: string }>('SELECT id::text FROM conversations WHERE bot_id = $1', [botId])).rows.map((row) => row.id);
   const runs = await world.pool.query<{ id: string; status: string; failure_code: string | null; tool_calls: number }>('SELECT id::text, status, failure_code, tool_calls FROM runs WHERE conversation_id::text = ANY($1::text[]) ORDER BY id', [conversationIds]);
   const rows = await world.pool.query<{ id: string; run_id: string | null; role: string; kind: string; status: string; content: string; data: Record<string, unknown>; tool_arguments: string | null }>(
     'SELECT m.id::text, m.run_id::text, m.role, m.kind, m.status, m.content, m.data, m.tool_arguments FROM messages m WHERE m.conversation_id::text = ANY($1::text[]) ORDER BY m.id',
@@ -1023,6 +1025,8 @@ export interface BenchSummary {
   runSpentUsd: number;
   phaseSpentUsd: number;
   phaseCapUsd: number;
+  /** Modelo da rodada (o relatório o mostra); ausente = `BENCH_MODEL`. */
+  model?: string;
 }
 
 /** Casos do conjunto pedido. Os separados só entram com o gate final ligado (A3). */
@@ -1085,25 +1089,23 @@ export async function runBench(options: BenchOptions, env: BenchEnv, cases: read
   results.sort((a, b) => a.caseId.localeCompare(b.caseId) || a.repeat - b.repeat);
   return {
     options, results, repeatsPlanned: options.repeats, repeatsRun, reducedForCap, budgetStopped: env.ledger.refused,
-    runSpentUsd: env.ledger.runSpentUsd, phaseSpentUsd: env.ledger.spentUsd, phaseCapUsd: env.ledger.capUsd,
+    runSpentUsd: env.ledger.runSpentUsd, phaseSpentUsd: env.ledger.spentUsd, phaseCapUsd: env.ledger.capUsd, model: env.model ?? BENCH_MODEL,
   };
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------
-// Medição do catálogo (bytes de bot, Chat geral, núcleo, portas e sistema)
+// Medição do catálogo (bytes do bot, núcleo, portas e sistema)
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** Bytes e contagem de um conjunto de definições de ferramenta. */
 export interface ToolSet { count: number; bytes: number }
 
 /**
- * O catálogo medido no código atual: bot e Chat geral, no estado inicial e com todo o catálogo carregado. No BOT (phase 15, passo 11) o inicial é a lista fixa (as portas e o conjunto das mais usadas, que o
- * passo 12 recalcula por bot) e o "cheio" é a soma das definições do registry: a lista fixa mais o esquema de cada ferramenta que `abrir_grupo` abre. No Chat geral, o inicial e o cheio (todas as opcionais
- * selecionadas por `discover_tools`) seguem como antes.
+ * O catálogo do bot medido no código atual, no estado inicial e com todo o catálogo carregado (phase 15, passo 11): o inicial é a lista fixa (as portas e o conjunto das mais usadas, que o passo 12
+ * recalcula por bot) e o "cheio" é a soma das definições do registry: a lista fixa mais o esquema de cada ferramenta que `abrir_grupo` abre.
  */
 export interface CatalogMeasure {
   bot: { initial: ToolSet; core: ToolSet; ports: ToolSet; full: ToolSet; systemChars: number };
-  generalChat: { initial: ToolSet; full: ToolSet; systemChars: number };
 }
 
 const toolSetOf = (tools: readonly { name: string }[] | undefined): ToolSet => ({ count: tools?.length ?? 0, bytes: Buffer.byteLength(JSON.stringify(tools ?? []), 'utf8') });
@@ -1124,31 +1126,24 @@ function openedSchemas(request: ChatRequest): NonNullable<ChatRequest['tools']> 
   return [...byName.values()];
 }
 
-/** Nomes do índice de `discover_tools` (uma linha "nome: descrição" por ferramenta opcional), lidos da descrição da própria porta. */
-function optionalNamesOf(request: ChatRequest): string[] {
-  const description = request.tools?.find((tool) => tool.name === 'discover_tools')?.description ?? '';
-  return [...description.matchAll(/^([a-z][a-z0-9_]*): /gm)].map((match) => match[1]!);
-}
-
 /**
- * Mede o catálogo no código atual com o modelo roteirizado (gratuito, igual nos dois modos): o primeiro pedido de um bot e de uma sessão do Chat geral dá o catálogo inicial
- * (portas e núcleo) e o tamanho do sistema; selecionar todas as opcionais pelo `discover_tools`, em lotes de 8, dá o catálogo cheio no pedido seguinte.
+ * Mede o catálogo no código atual com o modelo roteirizado (gratuito, igual nos dois modos): o primeiro pedido de um bot dá o catálogo inicial (portas e núcleo) e o tamanho do sistema;
+ * abrir cada galho de nível 1 da árvore dá o catálogo cheio no pedido seguinte.
  */
 export async function measureCatalog(env: BenchEnv): Promise<CatalogMeasure> {
-  const host = new ModelHost(null, SpendLedger.open({ file: null, capUsd: 1e9 }), () => 'catalogo', 1);
+  const host = new ModelHost(null, SpendLedger.open({ file: null, capUsd: 1e9 }), () => 'catalogo', 1, env.model ?? BENCH_MODEL);
   const world = await createRunsWorld({
-    adminDatabaseUrl: env.adminUrl, realModel: { provider: host, apiKey: env.apiKey, model: BENCH_MODEL }, coreCatalog: true, webSearch: true,
+    adminDatabaseUrl: env.adminUrl, realModel: { provider: host, apiKey: env.apiKey, model: env.model ?? BENCH_MODEL }, coreCatalog: true, webSearch: true,
     python: { url: env.sandbox.url, token: env.sandbox.token }, contextWindow: 'product',
   });
   try {
     await world.connectComposio();
     await world.credentials.save('web_search', `valid-web-bench-${randomUUID().slice(0, 8)}`, ORIGIN);
     world.engine.start();
-    const bot = await world.createBot({ name: 'Catalogo', model: BENCH_MODEL, instructions: '' });
+    const bot = await world.createBot({ name: 'Catalogo', model: env.model ?? BENCH_MODEL });
     await world.releaseConnectorAccounts(bot);
     const lastRequest = (): ChatRequest => host.state.requests.at(-1)!;
     const runAndWait = async (send: () => Promise<string>): Promise<void> => { await world.waitForStatus(await send(), 'completed', 30_000); };
-    const batches = (names: string[]): Move[] => Array.from({ length: Math.ceil(names.length / 8) }, (_unused, index) => ({ tool: 'discover_tools', args: { names: names.slice(index * 8, index * 8 + 8) } }));
 
     host.state.moves = [];
     await runAndWait(() => world.send(bot, 'Olá'));
@@ -1162,18 +1157,6 @@ export async function measureCatalog(env: BenchEnv): Promise<CatalogMeasure> {
     const publishedNames = new Set((botInitial.tools ?? []).map((tool) => tool.name));
     const botFullTools = [...(botInitial.tools ?? []), ...openedSchemas(botFull).filter((tool) => !publishedNames.has(tool.name))];
 
-    const chat = new GeneralChatService({ pool: world.pool });
-    const session = await chat.create();
-    await world.conversations.setPreference({ sessionId: session.id }, BENCH_MODEL, null);
-    host.state.moves = [];
-    await runAndWait(async () => (await world.conversations.send({ sessionId: session.id }, 'Olá')).id);
-    const chatInitial = lastRequest();
-    host.state.moves = batches(optionalNamesOf(chatInitial));
-    await runAndWait(async () => (await world.conversations.send({ sessionId: session.id }, 'Carregue tudo')).id);
-    host.state.moves = [];
-    await runAndWait(async () => (await world.conversations.send({ sessionId: session.id }, 'Olá de novo')).id);
-    const chatFull = lastRequest();
-
     const systemChars = (request: ChatRequest): number => { const first = request.turns[0]; return first?.role === 'system' ? first.text.length : 0; };
     // As portas do bot (as de exposição e as do conector) e, fora delas, as mais usadas da lista fixa (o "núcleo" do relatório).
     const ports = new Set([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]);
@@ -1182,7 +1165,6 @@ export async function measureCatalog(env: BenchEnv): Promise<CatalogMeasure> {
         initial: toolSetOf(botInitial.tools), ports: toolSetOf(botInitial.tools?.filter((tool) => ports.has(tool.name))), core: toolSetOf(botInitial.tools?.filter((tool) => !ports.has(tool.name))),
         full: toolSetOf(botFullTools), systemChars: systemChars(botInitial),
       },
-      generalChat: { initial: toolSetOf(chatInitial.tools), full: toolSetOf(chatFull.tools), systemChars: systemChars(chatInitial) },
     };
   } finally { await world.cleanup().catch(() => undefined); }
 }
@@ -1218,7 +1200,7 @@ export function formatReport(summary: BenchSummary, meta: { title: string; label
   const lines: string[] = [
     `# ${meta.title}`,
     '',
-    `Gerado em ${meta.generatedAt}. Rodada: ${meta.label}. Modelo: ${BENCH_MODEL}. Conjunto: ${summary.options.set}. Repetições pedidas: ${summary.repeatsPlanned}; rodadas completas: ${summary.repeatsRun}${summary.reducedForCap ? ' (REDUZIDAS: a projeção de gasto passaria do teto da rodada)' : ''}.`,
+    `Gerado em ${meta.generatedAt}. Rodada: ${meta.label}. Modelo: ${summary.model ?? BENCH_MODEL}. Conjunto: ${summary.options.set}. Repetições pedidas: ${summary.repeatsPlanned}; rodadas completas: ${summary.repeatsRun}${summary.reducedForCap ? ' (REDUZIDAS: a projeção de gasto passaria do teto da rodada)' : ''}.`,
     summary.budgetStopped ? 'A PARADA DO TETO FOI ACIONADA: o livro recusou uma chamada e o banco parou (resultados parciais).' : '',
     cutResults.length > 0 ? `${cutResults.length} execução(ões) CORTADA(S) pelo teto de gasto, interrompidas no meio: ficam fora do acerto, do custo e das demais tabelas (não erraram); a lista está em "Casos cortados pelo teto".` : '',
     '',
@@ -1284,8 +1266,7 @@ export function formatReport(summary: BenchSummary, meta: { title: string; label
     const set = (value: ToolSet): string => `${value.count} ferramentas, ${int(value.bytes)} bytes`;
     lines.push('', '## Catálogo medido no código atual', '', '| Conjunto | Medida |', '|---|---|',
       `| Bot, pedido inicial (portas e núcleo) | ${set(meta.catalog.bot.initial)} |`, `| Bot, núcleo sem as portas | ${set(meta.catalog.bot.core)} |`, `| Bot, portas | ${set(meta.catalog.bot.ports)} |`,
-      `| Bot, tudo selecionado | ${set(meta.catalog.bot.full)} |`, `| Bot, sistema | ${int(meta.catalog.bot.systemChars)} caracteres |`,
-      `| Chat geral, pedido inicial | ${set(meta.catalog.generalChat.initial)} |`, `| Chat geral, tudo selecionado | ${set(meta.catalog.generalChat.full)} |`, `| Chat geral, sistema | ${int(meta.catalog.generalChat.systemChars)} caracteres |`);
+      `| Bot, tudo selecionado | ${set(meta.catalog.bot.full)} |`, `| Bot, sistema | ${int(meta.catalog.bot.systemChars)} caracteres |`);
   }
   const noted = results.filter((result) => Object.keys(result.notes).length > 0);
   if (noted.length > 0) {
@@ -1307,7 +1288,7 @@ export function formatReport(summary: BenchSummary, meta: { title: string; label
 
 /** Mensagens seguras por código estável: a causa externa (provedor, banco, chave) nunca atravessa esta borda. */
 const MESSAGES: Record<string, string> = {
-  BENCH_KEY_MISSING: 'Defina AION_VALIDATE_PROVIDER_KEY no ambiente ou em .env.provider (arquivo ignorado pelo Git) antes da rodada real.',
+  BENCH_KEY_MISSING: 'Defina AION_VALIDATE_PROVIDER_KEY (em .env.provider) ou, com --model anthropic/claude-haiku-5-5, AION_VALIDATE_ANTHROPIC_KEY ou ANTHROPIC_API_KEY (em .env.anthropic), arquivos ignorados pelo Git, antes da rodada real.',
   BENCH_ARGUMENT_INVALID: 'Argumento inválido. Use --mode real|offline, --set optimization|held-out|all, --repeats, --concurrency, --only a,b, --run-cap, --report, --label, --final-gate, --ledger e --transcripts.',
   BENCH_HELD_OUT_BEFORE_GATE: 'Os casos separados só rodam no gate final (passo 16): use --final-gate apenas lá.',
   BENCH_LEDGER_CORRUPT: 'O livro de gasto está ilegível: não rode nada até conferi-lo (ele impede gastar acima do teto).',
@@ -1316,7 +1297,7 @@ const MESSAGES: Record<string, string> = {
 };
 
 /** Opções da CLI (allowlist; o erro nunca ecoa o argumento recebido). */
-export interface CliOptions extends BenchOptions { mode: 'real' | 'offline'; runCapUsd: number; report: string | null; label: string; ledger: string; transcripts: string | null }
+export interface CliOptions extends BenchOptions { mode: 'real' | 'offline'; runCapUsd: number; report: string | null; label: string; ledger: string; transcripts: string | null; model: string }
 
 /** Lê e valida os argumentos da CLI. */
 export function parseCli(args: readonly string[]): CliOptions {
@@ -1327,7 +1308,7 @@ export function parseCli(args: readonly string[]): CliOptions {
     const key = args[index]!;
     if (flags.has(key)) { finalGate = true; continue; }
     const value = args[index + 1];
-    if (!['--mode', '--set', '--repeats', '--concurrency', '--only', '--run-cap', '--report', '--label', '--ledger', '--transcripts'].includes(key) || value === undefined || values.has(key)) throw new Error('BENCH_ARGUMENT_INVALID');
+    if (!['--mode', '--set', '--repeats', '--concurrency', '--only', '--run-cap', '--report', '--label', '--ledger', '--transcripts', '--model'].includes(key) || value === undefined || values.has(key)) throw new Error('BENCH_ARGUMENT_INVALID');
     values.set(key, value);
     index += 1;
   }
@@ -1340,13 +1321,17 @@ export function parseCli(args: readonly string[]): CliOptions {
   const mode = values.get('--mode') ?? 'real';
   const set = values.get('--set') ?? 'optimization';
   if ((mode !== 'real' && mode !== 'offline') || (set !== 'optimization' && set !== 'held-out' && set !== 'all')) throw new Error('BENCH_ARGUMENT_INVALID');
+  const model = values.get('--model') ?? BENCH_MODEL;
+  if (!BENCH_REAL_MODELS.includes(model)) throw new Error('BENCH_ARGUMENT_INVALID');
+  const anthropic = model === BENCH_ANTHROPIC_MODEL;
   const runCap = values.get('--run-cap') === undefined ? BASELINE_RUN_CAP_USD : Number(values.get('--run-cap'));
-  if (!Number.isFinite(runCap) || runCap <= 0 || runCap > PHASE_CAP_USD) throw new Error('BENCH_ARGUMENT_INVALID');
+  if (!Number.isFinite(runCap) || runCap <= 0 || runCap > (anthropic ? ANTHROPIC_CAP_USD : PHASE_CAP_USD)) throw new Error('BENCH_ARGUMENT_INVALID');
   const only = values.get('--only')?.split(',').filter(Boolean) ?? [];
   if (only.some((id) => !/^[a-z0-9-]{1,60}$/.test(id))) throw new Error('BENCH_ARGUMENT_INVALID');
   return {
     mode, set, finalGate, repeats: integer('--repeats', 1, 1, 400), concurrency: integer('--concurrency', 3, 1, 8), only, runCapUsd: runCap,
-    report: values.get('--report') ?? null, label: values.get('--label') ?? 'rodada', ledger: values.get('--ledger') ?? DEFAULT_LEDGER_FILE, transcripts: values.get('--transcripts') ?? null,
+    report: values.get('--report') ?? null, label: values.get('--label') ?? 'rodada', ledger: values.get('--ledger') ?? (anthropic ? ANTHROPIC_LEDGER_FILE : DEFAULT_LEDGER_FILE), transcripts: values.get('--transcripts') ?? null,
+    model,
   };
 }
 
@@ -1357,15 +1342,19 @@ const write = (line: Record<string, unknown>): void => { process.stdout.write(`$
 async function main(): Promise<void> {
   try {
     const options = parseCli(process.argv.slice(2));
-    const apiKey = options.mode === 'real' ? process.env.AION_VALIDATE_PROVIDER_KEY?.trim() : `offline-bench-${randomUUID()}`;
+    // A chave do provedor do modelo da rodada: OpenCode Go (`.env.provider`) ou Anthropic (`.env.anthropic`: a variável da sonda `validate:anthropic` ou o nome padrão `ANTHROPIC_API_KEY`).
+    const anthropic = options.model === BENCH_ANTHROPIC_MODEL;
+    const apiKey = options.mode === 'real' ? (anthropic ? process.env.AION_VALIDATE_ANTHROPIC_KEY || process.env.ANTHROPIC_API_KEY : process.env.AION_VALIDATE_PROVIDER_KEY)?.trim() : `offline-bench-${randomUUID()}`;
     if (!apiKey) throw new Error('BENCH_KEY_MISSING');
-    const ledger = SpendLedger.open({ file: options.mode === 'real' ? options.ledger : null, runCapUsd: options.runCapUsd });
+    const ledger = SpendLedger.open({ file: options.mode === 'real' ? options.ledger : null, runCapUsd: options.runCapUsd, model: options.model, capUsd: anthropic ? ANTHROPIC_CAP_USD : PHASE_CAP_USD });
     const postgres = await startTestPostgres();
     const sandbox = await startFakeSandbox();
     sandbox.handler = calcSandboxHandler;
     try {
-      const provider = options.mode === 'real' ? createOpenCodeGoClient({ baseUrl: (process.env.AION_OPENCODE_GO_BASE_URL ?? 'https://opencode.ai/zen/go/v1').replace(/\/+$/, ''), chatTimeoutMs: 180_000 }) : null;
-      const env: BenchEnv = { mode: options.mode, adminUrl: postgres.adminUrl, provider, apiKey, ledger, sandbox, runTimeoutMs: options.mode === 'real' ? 10 * 60_000 : 30_000, usageMultiplier: 1, transcriptsDir: options.transcripts ? resolve(options.transcripts) : null };
+      const provider = options.mode !== 'real' ? null
+        : anthropic ? createAnthropicClient({ baseUrl: (process.env.AION_ANTHROPIC_BASE_URL ?? 'https://api.anthropic.com/v1').replace(/\/+$/, ''), chatTimeoutMs: 180_000 })
+          : createOpenCodeGoClient({ baseUrl: (process.env.AION_OPENCODE_GO_BASE_URL ?? 'https://opencode.ai/zen/go/v1').replace(/\/+$/, ''), chatTimeoutMs: 180_000 });
+      const env: BenchEnv = { mode: options.mode, adminUrl: postgres.adminUrl, provider, apiKey, ledger, sandbox, runTimeoutMs: options.mode === 'real' ? 10 * 60_000 : 30_000, usageMultiplier: 1, transcriptsDir: options.transcripts ? resolve(options.transcripts) : null, model: options.model };
       const catalog = await measureCatalog(env);
       const summary = await runBench(options, env);
       for (const result of summary.results) write({

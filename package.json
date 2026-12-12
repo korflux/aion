@@ -19,7 +19,7 @@
     "validate:anthropic": "node --env-file-if-exists=.env.anthropic --import tsx tests/support/validate-anthropic.ts",
     "validate:cache-ttl": "node --env-file-if-exists=.env.provider --import tsx tests/support/validate-cache-ttl.ts",
     "validate:tool-by-name": "node --env-file-if-exists=.env.provider --import tsx tests/support/validate-tool-by-name.ts",
-    "bench": "node --env-file-if-exists=.env.provider --import tsx tests/support/aion-bench.ts",
+    "bench": "node --env-file-if-exists=.env.provider --env-file-if-exists=.env.anthropic --import tsx tests/support/aion-bench.ts",
     "bench:baseline": "node --env-file-if-exists=.env.provider --import tsx tests/support/aion-bench.ts --mode real --set optimization --repeats 8 --concurrency 4 --run-cap 2 --label linha-de-base --report .aion-bench/baseline.md",
     "validate:compaction": "node --env-file-if-exists=.env.validate.local --import tsx tests/support/validate-compaction.ts",
     "report:cost": "node --env-file-if-exists=.env.report.local --import tsx tests/support/report-cost.ts",

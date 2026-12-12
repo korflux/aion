@@ -6,7 +6,7 @@
 //   presença. Vale enquanto renovada há menos de `PRESENCE_TTL_MS` e enquanto a sessão não venceu (`sessions.expires_at`); revogar a sessão
 //   apaga a linha (cascade da 0021).
 // - A leitura é por conversa e só avança (GREATEST no banco, à prova de requisições fora de ordem entre aparelhos).
-// - Anti-IDOR: a conversa precisa existir (bot existente, arquivado ou não, ou sessão do Chat geral ainda não apagada); a mensagem de
+// - Anti-IDOR: a conversa precisa existir (agente existente, arquivado ou não); a mensagem de
 //   `readThrough` precisa pertencer a ela.
 // - Sem auditoria e sem log de conteúdo: é um sinal de alto volume e sem risco (Contratos), e só ids passam por aqui.
 import { PRESENCE_TTL_MS, PRESENCE_WRITES_PER_MINUTE, type PresenceUpdate } from '@aion/shared';
@@ -55,12 +55,15 @@ export async function readThroughOf(db: Queryable, conversationId: string): Prom
  * bots (`BotService.list`, phase 5 T5) concordam sobre o que a conversa tem de novo porque as duas leem daqui.
  * Os avisos `routine_confirmed`, `routine_refused` e `routine_edited` não são novidade: registram o que o PRÓPRIO dono acabou de fazer (confirmar, recusar ou
  * editar uma rotina do bot) e existem para o bot saber disso. Já o cartão de rotina criada ou alterada pelo bot (`routine_proposal`, `routine_change`) é novidade.
+ * `soul_updated` (Alma atualizada ou proposta, migration 0056) também não é novidade: o aprendizado aparece na conversa como uma linha discreta, sem bolinha nem
+ * aviso (plano "agentes com perfil", A16). `agent_naming` e `agent_named` (a pergunta do nome e a resposta, AGENT-01) registram o que o próprio dono
+ * acabou de fazer ao criar o agente.
  */
-export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'routine_confirmed', 'routine_refused', 'routine_edited')))";
+export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'soul_updated', 'agent_naming', 'agent_named', 'routine_confirmed', 'routine_refused', 'routine_edited')))";
 
 /**
- * Expressão SQL (booleana) "esta conversa tem novidade não lida" (T5; F4/A7; Suposição 5 da spec): FONTE ÚNICA da regra, usada pela lista de bots e
- * pela lista de sessões do Chat geral, cada uma no SELECT que já monta a lista (uma subconsulta por linha no índice `messages_timeline`, sem N+1).
+ * Expressão SQL (booleana) "esta conversa tem novidade não lida" (T5; F4/A7; Suposição 5 da spec): FONTE ÚNICA da regra, usada pela lista de agentes,
+ * no SELECT que já monta a lista (uma subconsulta por linha no índice `messages_timeline`, sem N+1).
  *
  * Novidade = mensagem posterior à posição de leitura que seja a resposta CONCLUÍDA do bot (`text` do assistente em `done`) ou um cartão de sistema
  * (todo cartão é visível ao dono e nasce `done`). Não contam as mensagens do dono, o texto ainda em escrita (`streaming`, que passa a contar quando
@@ -102,19 +105,14 @@ export class PresenceService {
   /**
    * Aplica uma escrita de presença e leitura da sessão `sessionId` (a do cookie). Lança RATE_LIMITED, NOT_FOUND (conversa inexistente) e
    * VALIDATION_FAILED (`readThrough` que não é mensagem desta conversa). Tudo numa transação que trava a conversa em modo compartilhado:
-   * a exclusão do bot ou a retenção do Chat geral espera ou acontece antes, nunca no meio (sem chave estrangeira quebrada).
+   * a exclusão do agente espera ou acontece antes, nunca no meio (sem chave estrangeira quebrada).
    */
   async update(sessionId: string, input: PresenceUpdate): Promise<void> {
     // Conta a escrita no limite da sessão ANTES de qualquer consulta ao banco (abuso custa o mínimo).
     this.limiter.consume(sessionId);
     const at = this.now();
     await withTransaction(this.pool, async (tx) => {
-      const conversation = await tx.query<{ id: string }>(
-        input.conversationKind === 'bot'
-          ? 'SELECT id FROM conversations WHERE bot_id = $1 FOR SHARE'
-          : 'SELECT id FROM conversations WHERE id = $1 AND bot_id IS NULL FOR SHARE',
-        [input.conversationId],
-      );
+      const conversation = await tx.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id = $1 FOR SHARE', [input.botId]);
       const conversationId = conversation.rows[0]?.id;
       if (!conversationId) throw new DomainError('NOT_FOUND');
 

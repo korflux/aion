@@ -1,11 +1,11 @@
-// Prova da leitura tolerante dos argumentos das ferramentas (fonte única: `tool-arguments.ts`), do catálogo core sempre publicado
+// Prova da leitura tolerante dos argumentos das ferramentas (fonte única: `tool-arguments.ts`), da lista fixa do bot
 // (`tool-discovery.ts`) e do guia de uso. Três níveis:
 //   1. a função pura: campo de objeto/lista que chega como TEXTO com JSON é decodificado e revalidado pelo schema; o que não é JSON do tipo
 //      esperado, o texto legítimo, o limite de tamanho e a profundidade seguem como erro ou intactos;
-//   2. as ferramentas reais (`table_create`, `table_write`, `propose_routine`, `discover_tools`): o formato que o modelo errou na conversa real
+//   2. as ferramentas reais (`table_create`, `table_write`, `propose_routine`): o formato que o modelo errou na conversa real
 //      agora passa, e o erro que sobra diz o que se esperava, sem ecoar o valor;
-//   3. o motor real com o provedor falso: a mesma chamada com texto no lugar de objeto executa (tabela, escrita, ação do conector) e o catálogo
-//      core vai ao modelo sem `discover_tools`.
+//   3. o motor real com o provedor falso: a mesma chamada com texto no lugar de objeto executa (tabela, escrita, ação do conector) e a lista
+//      fixa do bot (portas e mais usadas) vai ao modelo.
 import { randomUUID } from 'node:crypto';
 import { tableCreateSchema, tableWriteSchema } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
@@ -19,12 +19,10 @@ import { proposeRoutineTool } from './propose-routine';
 import { readAttachmentTool } from './read-attachment';
 import { getRoutineTool, listRoutinesTool, proposeRoutineChangeTool } from './routine-tools';
 import { searchHistoryTool } from './search-history';
-import { updateObjectiveTool } from './update-objective';
-import { RUN_PYTHON_TOOL } from './run-python';
-import { GeneralChatService } from '../general-chat/service';
+import { editSoulTool } from './edit-soul';
 import { createRunsWorld, type RunsWorld } from './test-support';
 import { describeArgumentIssues, modelJsonSchema, parseToolArguments, TOOL_ARGUMENTS_MAX_BYTES } from './tool-arguments';
-import { ABRIR_GRUPO, CORE_TOOLS, DEFAULT_MOST_USED, DISCOVER_TOOLS, READ_ACTIVITY, USE_TOOL, readToolSelectionHistory } from './tool-discovery';
+import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 
 /** Teto de regressão, em caracteres, das definições que o bot publica no pedido inicial (portas e mais usadas, ~20,7 mil medidos em 07/11/2026 sem conector; o catálogo core de antes pesava até 29.000). */
 const TOOLS_CHARS_CEILING = 22_000;
@@ -149,7 +147,7 @@ describe('mensagem de erro: o que se esperava, sem ecoar o valor', () => {
   });
 
   it('A21: o catálogo interno tem uma só forma de paginação (offset, limit e nextOffset) e um só nome para o id de anexo; cursor opaco fica só nas ferramentas de tabela', () => {
-    const catalog = [searchHistoryTool, readAttachmentTool, editMemoryTool, updateObjectiveTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, activityReadTool, ...tableTools, ...docTools];
+    const catalog = [searchHistoryTool, readAttachmentTool, editMemoryTool, editSoulTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, activityReadTool, ...tableTools, ...docTools];
     const params = (handler: ToolHandler) => Object.keys((handler.definition.parameters.properties as Record<string, unknown> | undefined) ?? {});
     // Nenhuma outra forma de continuar uma página existe: before/nextBefore, page, after e afins foram trocados por offset.
     const foreign = catalog.filter((handler) => params(handler).some((name) => /^(before|after|page|pageToken|startAfter|since|from|nextBefore)$/u.test(name)));
@@ -246,17 +244,9 @@ describe('ferramentas reais aceitam o formato que o modelo errou na conversa rea
       expect(published, name).toContain('"minLength":8,"maxLength":36');
     }
   });
-
-  it('a seleção de discover_tools com names em texto vale também na releitura do catálogo da conversa', async () => {
-    const db = (toolArguments: string | null) => ({ query: async () => ({ rows: [{ tool_arguments: toolArguments }], rowCount: 1 }) }) as never;
-    expect((await readToolSelectionHistory(db(JSON.stringify({ names: JSON.stringify(['table_update', 'get_routine']) })), '1')).names).toEqual(['table_update', 'get_routine']);
-    expect((await readToolSelectionHistory(db(JSON.stringify({ names: ['table_update'] })), '1')).names).toEqual(['table_update']);
-    expect((await readToolSelectionHistory(db(JSON.stringify({ names: 'table_update' })), '1')).names).toEqual([]);
-    expect((await readToolSelectionHistory(db(null), '1')).names).toEqual([]);
-  });
 });
 
-describe('motor real: chamada com texto no lugar de objeto executa; catálogo core sem discover_tools', () => {
+describe('motor real: chamada com texto no lugar de objeto executa; lista fixa do bot', () => {
   /** Resultado (texto) da atividade da execução. */
   const activityOf = async (world: RunsWorld, runId: string) =>
     (await world.pool.query<{ status: string; content: string }>("SELECT status, content FROM messages WHERE run_id=$1 AND kind='activity' ORDER BY id", [runId])).rows;
@@ -310,7 +300,7 @@ describe('motor real: chamada com texto no lugar de objeto executa; catálogo co
     }
   });
 
-  it('com o catálogo core ligado, o bot publica as portas e as mais usadas (tabelas, memória e rotinas) e o resto mora na árvore de grupos; o Chat geral segue com as core e discover_tools', async () => {
+  it('com o catálogo core ligado, o bot publica as portas e as mais usadas (tabelas, memória e rotinas) e o resto mora na árvore de grupos', async () => {
     const world = await createRunsWorld({ coreCatalog: true });
     try {
       world.engine.start();
@@ -323,9 +313,7 @@ describe('motor real: chamada com texto no lugar de objeto executa; catálogo co
       expect(offered).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
       // O índice da árvore (seção "Ferramentas fora da sua lista" do turno de sistema, phase 15, passo 12) lista o catálogo inteiro por galho, sem marcar o que já está na lista: estrutura de tabela, importação, exclusões, gestão de rotinas, docs.
       const index = request.messages[0]!.content;
-      for (const name of ['table_update', 'get_routine', 'table_delete_table', 'doc_list', 'table_import_attachment', 'update_objective', 'search_history', ...DEFAULT_MOST_USED]) expect(index).toContain(name);
-      // Nenhuma core do Chat geral se perde por deriva de nome: cada uma está na lista ou no índice do bot (run_python só com o sandbox, que este mundo não tem).
-      for (const name of [...CORE_TOOLS].filter((item) => item !== RUN_PYTHON_TOOL)) expect(offered.includes(name) || index.includes(name), name).toBe(true);
+      for (const name of ['table_update', 'get_routine', 'table_delete_table', 'doc_list', 'table_import_attachment', 'edit_soul', 'search_history', ...DEFAULT_MOST_USED]) expect(index).toContain(name);
 
       // Custo do catálogo base publicado (reenviado a cada etapa; estável, então fica em cache): teto de regressão em caracteres (o catálogo core de antes pesava até 29.000).
       const toolsChars = JSON.stringify(request.tools.map((entry) => entry.function)).length;
@@ -335,14 +323,6 @@ describe('motor real: chamada com texto no lugar de objeto executa; catálogo co
       const run = await world.send(bot, tableMarker('table_list', {}));
       await world.waitForStatus(run, 'completed');
       expect((await activityOf(world, run))[0]).toMatchObject({ status: 'completed' });
-
-      // Chat geral: só as core que existem lá (sem memória, objetivo, rotinas nem tabelas).
-      await world.pool.query('UPDATE app_settings SET general_chat_context_window_tokens = 131072');
-      const session = await new GeneralChatService({ pool: world.pool }).create();
-      await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-      await world.waitForStatus((await world.conversations.send({ sessionId: session.id }, 'oi')).id, 'completed');
-      const general = (world.conversationRequests().at(-1)!.body as { tools: { function: { name: string } }[] }).tools.map((entry) => entry.function.name);
-      expect(general).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'search_history', 'read_attachment']);
     } finally {
       await world.cleanup();
     }

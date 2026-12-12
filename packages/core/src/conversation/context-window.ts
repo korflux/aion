@@ -7,19 +7,18 @@ import { resolveModelChoice } from './model-choice';
 
 /** Globais independentes; não carrega idioma, nome ou outros dados do dono para resolver orçamento. */
 export async function readContextPreferences(db: Queryable): Promise<ContextPreferences> {
-  const found = await db.query<{ bot_context_window_tokens: ContextWindowTokens; general_chat_context_window_tokens: ContextWindowTokens }>(
-    'SELECT bot_context_window_tokens, general_chat_context_window_tokens FROM app_settings');
-  return { bots: found.rows[0]?.bot_context_window_tokens ?? DEFAULT_CONTEXT_WINDOW, generalChat: found.rows[0]?.general_chat_context_window_tokens ?? DEFAULT_CONTEXT_WINDOW };
+  const found = await db.query<{ bot_context_window_tokens: ContextWindowTokens }>('SELECT bot_context_window_tokens FROM app_settings');
+  return { bots: found.rows[0]?.bot_context_window_tokens ?? DEFAULT_CONTEXT_WINDOW };
 }
 
 /** Relê preferência, herança e escolha efetiva em cada preparação; preserva a precedência de modelo existente. */
 export async function resolveConversationContextWindow(db: Queryable, conversationId: string): Promise<ContextWindowResolution> {
-  const found = await db.query<{ bot_id: string | null; context_window_tokens: ContextWindowTokens | null }>(
-    'SELECT c.bot_id, b.context_window_tokens FROM conversations c LEFT JOIN bots b ON b.id = c.bot_id WHERE c.id = $1', [conversationId]);
+  const found = await db.query<{ context_window_tokens: ContextWindowTokens | null }>(
+    'SELECT b.context_window_tokens FROM conversations c JOIN bots b ON b.id = c.bot_id WHERE c.id = $1', [conversationId]);
   const row = found.rows[0];
   if (!row) throw new DomainError('NOT_FOUND');
   const preferences = await readContextPreferences(db);
   const choice = await resolveModelChoice(db, conversationId);
-  const override = row.bot_id === null ? null : row.context_window_tokens;
-  return resolveContextWindow(override ?? (row.bot_id === null ? preferences.generalChat : preferences.bots), override === null ? 'global' : 'bot', choice.model, readModelContextCapacity(choice.model));
+  const override = row.context_window_tokens;
+  return resolveContextWindow(override ?? preferences.bots, override === null ? 'global' : 'bot', choice.model, readModelContextCapacity(choice.model));
 }

@@ -3,12 +3,14 @@
 // Tudo que o sistema conta na conversa fora da fala do bot (F6, F7, F9, F11, F12, F13), em DUAS formas (phase 18, A12 a A15; as molduras estão em `card-frame.tsx`):
 //   - CARTÃO neutro (`SystemCard`), só para o que pede uma decisão ou uma retomada do dono: aprovação (`approval-card.tsx`), rotina criada ou alterada e a proposta antiga
 //     (`routine-card.tsx`), falha, limite atingido e a execução de rotina que falhou, estourou o limite ou expirou;
-//   - LINHA discreta (`SystemLine`), para o que só informa: execução interrompida, modelo sem ferramentas, memória e objetivo atualizados, rotina executada com sucesso (ou iniciada
-//     ou interrompida), rotina perdida e os avisos de rotina confirmada, recusada ou editada. Desfazer e "Ver rotina" ficam na própria linha.
+//   - LINHA discreta (`SystemLine`), para o que só informa: execução interrompida, modelo sem ferramentas, memória, Alma e objetivo (cartão antigo) atualizados, nome definido,
+//     rotina executada com sucesso (ou iniciada ou interrompida), rotina perdida e os avisos de rotina confirmada, recusada ou editada. Desfazer, aplicar e "Ver rotina" ficam na
+//     própria linha.
+// A pergunta do nome do agente (`agent_naming`) é a exceção: é desenhada como fala do agente, com o campo da resposta (`agent-naming-card.tsx`).
 // Os próximos tipos entram como novos casos de `SystemCardMessage`, escolhendo uma das duas formas, sem criar outra moldura.
 //
 // Faísca nos cartões (F1 e F7 da phase 5): só falha e limite atingido (aqui, `error`), a aprovação pendente (`waiting`, em `approval-card.tsx`) e a rotina que falhou
-// (o estado do desfecho, em `routine-card.tsx`) mostram a Faísca, do bot ou do Aion no Chat geral; as linhas nunca a mostram (mantêm o ícone). Cada
+// (o estado do desfecho, em `routine-card.tsx`) mostram a Faísca na cor do agente; as linhas nunca a mostram (mantêm o ícone). Cada
 // cartão decide se mostra e com que estado; a moldura (`card-frame.tsx`) decide o movimento.
 import type { Bot, CardView } from '@aion/shared';
 import { Gauge, Square, TriangleAlert, Wrench } from 'lucide-react';
@@ -17,8 +19,10 @@ import { useModelEntry } from '@/components/models/use-models';
 import { Button } from '@/components/ui/button';
 import { ApprovalCardView } from './approval-card';
 import { SystemCard, SystemLine } from './card-frame';
+import { AgentNamedLine, AgentNamingCardView } from './agent-naming-card';
 import { ObjectiveCardView } from './objective';
 import { MemoryCardView } from './memory-card';
+import { SoulCardView } from './soul-card';
 import {
   RoutineChangeCardView,
   RoutineConfirmedCardView,
@@ -67,10 +71,9 @@ function ModelWithoutToolsLine({ model }: { model: string }) {
 
 /**
  * Corpo do cartão conforme o tipo. `bot` é o dono da conversa (o id para o desfazer da memória e a rotina proposta; a cor para a Faísca dos cartões que a
- * mostram); nulo no chat geral, que não tem bot: lá a Faísca é a do Aion (`--faisca`), a aprovação só oferece "permitir uma vez" e "negar" e os cartões de
- * memória e de rotina nem são gerados. `onRetry` só vem para a última falha, quando a conversa está livre.
+ * mostram). `onRetry` só vem para a última falha, quando a conversa está livre.
  */
-export function SystemCardMessage({ message, bot, onRetry, objectiveVersion }: { message: CardView; bot: Bot | null; onRetry?: () => void; objectiveVersion?: number }) {
+export function SystemCardMessage({ message, bot, onRetry }: { message: CardView; bot: Bot; onRetry?: () => void }) {
   const card = message.card;
   switch (card.type) {
     case 'run_interrupted':
@@ -95,17 +98,23 @@ export function SystemCardMessage({ message, bot, onRetry, objectiveVersion }: {
     case 'approval':
       return <ApprovalCardView card={card} bot={bot} />;
     case 'objective_updated':
-      return bot === null ? null : <ObjectiveCardView card={card} cardId={message.id} botId={bot.id} currentVersion={objectiveVersion} />;
+      return <ObjectiveCardView card={card} />;
     case 'memory_updated':
-      return bot === null ? null : <MemoryCardView card={card} cardId={message.id} botId={bot.id} />;
+      return <MemoryCardView card={card} cardId={message.id} botId={bot.id} />;
+    case 'soul_updated':
+      return <SoulCardView card={card} cardId={message.id} botId={bot.id} />;
+    case 'agent_naming':
+      return <AgentNamingCardView card={card} cardId={message.id} botId={bot.id} />;
+    case 'agent_named':
+      return <AgentNamedLine card={card} />;
     case 'routine_run':
       return <RoutineRunCardView card={card} bot={bot} />;
     case 'routine_missed':
       return <RoutineMissedCardView card={card} />;
     case 'routine_proposal':
-      return bot === null ? null : <RoutineProposalCardView card={card} cardId={message.id} botId={bot.id} />;
+      return <RoutineProposalCardView card={card} cardId={message.id} botId={bot.id} />;
     case 'routine_change':
-      return bot === null ? null : <RoutineChangeCardView card={card} cardId={message.id} />;
+      return <RoutineChangeCardView card={card} cardId={message.id} botId={bot.id} />;
     case 'routine_confirmed':
       return <RoutineConfirmedCardView card={card} />;
     // Avisos da phase 10 (o dono recusou ou editou, pelo cartão, o que o bot aplicou): uma linha, sem ações, como o "confirmada".

@@ -142,8 +142,8 @@ export interface RunRow {
   context_operation_id?: string | null;
   id: string;
   conversation_id: string;
-  /** Nulo na execução de uma sessão do chat geral (conversa sem bot). */
-  bot_id: string | null;
+  /** O motor e as telas só leem execuções de agente; as do antigo Chat geral (nulo, até a limpeza C4) ficam fora das consultas. */
+  bot_id: string;
   status: RunStatus;
   input: string;
   trigger_message_id: string | null;

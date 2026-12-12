@@ -1,4 +1,4 @@
-// Marcador de não lido (phase 3, F4/A7; design "Tela: Lista de bots", "Lista do Chat geral" e "Navegação"): a bolinha de 8 px em `--info`, igual nas
+// Marcador de não lido (phase 3, F4/A7; design "Tela: Lista de bots" e "Navegação"): a bolinha de 8 px em `--info`, igual nas
 // listas, na barra de ícones e no botão "Abrir menu". É decorativa (`aria-hidden`); quem a usa põe a novidade no nome acessível: nas listas, o
 // `sr-only` de `UNREAD_LABEL` dentro do link; na navegação, o sufixo `UNREAD_NAV_SUFFIX` no `aria-label`.
 import { cn } from '@/lib/cn';

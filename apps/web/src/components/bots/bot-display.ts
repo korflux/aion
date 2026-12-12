@@ -25,7 +25,7 @@ export interface LiveStateLine {
 
 /**
  * Texto de estado do item da lista de bots (design "Lista de bots"): "Livre", "Trabalhando…", "Aguardando aprovação", "Concluiu agora", "Última execução
- * falhou", e, para o bot que dorme, o MOTIVO: "Arquivado" ou "Rotinas pausadas" (a Faísca dormindo sozinha não o diz). Sem horário: o estado vem sem
+ * falhou", e, para o bot que dorme, o MOTIVO: "Arquivado" ou "Tarefas pausadas" (a Faísca dormindo sozinha não o diz). Sem horário: o estado vem sem
  * data e o "concluído" dura só 60 s.
  */
 export function liveStateLine({ runState, archivedAt }: Pick<BotSummary, 'runState' | 'archivedAt'>): LiveStateLine {
@@ -39,7 +39,7 @@ export function liveStateLine({ runState, archivedAt }: Pick<BotSummary, 'runSta
     case 'error':
       return { text: 'Última execução falhou', className: 'text-danger' };
     case 'sleep':
-      return { text: archivedAt !== null ? 'Arquivado' : 'Rotinas pausadas', className: 'text-muted' };
+      return { text: archivedAt !== null ? 'Arquivado' : 'Tarefas pausadas', className: 'text-muted' };
     case 'idle':
       return { text: 'Livre', className: 'text-muted' };
   }

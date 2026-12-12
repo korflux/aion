@@ -1,4 +1,4 @@
-// Ferramentas internas `web_search` e `web_fetch` (F7 da phase 1, T9): o bot e o Chat geral pesquisam na internet e leem páginas pela Parallel
+// Ferramentas internas `web_search` e `web_fetch` (F7 da phase 1, T9): o agente pesquisa na internet e leem páginas pela Parallel
 // (`credentials/parallel.ts`). São ferramentas INTERNAS e isentas de aprovação, com URL livre (SEC-04); o dono audita pela atividade da conversa,
 // que mostra as URLs completas, e pelo log do servidor, que também as registra (sem chave).
 //

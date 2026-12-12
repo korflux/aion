@@ -121,10 +121,10 @@ describe('download dos arquivos gerados pelo Python', () => {
       expect(denied.headers['cache-control']).toBe('no-store');
       expect(denied.rawPayload.includes(bytes)).toBe(false);
     }
-    // Outra conversa não alcança o arquivo (anti-IDOR pela rota da sessão).
+    // Outra conversa não alcança o arquivo (anti-IDOR pela rota de outro agente).
     const id = await seedGenerated('isolado.csv', 'csv', Buffer.from('x\n'));
-    const session = await api.chat.create();
-    const other = await api.app.inject({ method: 'GET', url: `/api/chat/sessions/${session.id}/attachments/${id}/content`, headers: { cookie: auth.cookie } });
+    const otherBot = (await api.app.inject({ method: 'POST', url: '/api/bots', headers: { cookie: auth.cookie, origin: ORIGIN, 'x-csrf-token': auth.csrfToken }, payload: { name: 'Outro dono', color: '#60A5FA' } })).json<{ id: string }>();
+    const other = await api.app.inject({ method: 'GET', url: `/api/bots/${otherBot.id}/attachments/${id}/content`, headers: { cookie: auth.cookie } });
     expect(other.json()).toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
     expect(other.headers['cache-control']).toBe('no-store');
     // A listagem do dono mostra a origem (tipo `generated`) e o formato, sem conteúdo.

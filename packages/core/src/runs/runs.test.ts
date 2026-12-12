@@ -468,7 +468,7 @@ describe('retomada do ponto em que parou', () => {
     expect(timeline[2]?.content).toBe('parte1 parte2 parte3 parte4 parte5 parte6 parte7 parte8 ');
     // A etapa foi refeita do zero: o texto parcial descartado não volta ao modelo.
     const resumedRequest = w().conversationRequests().at(-1)?.body?.messages as { role: string; content?: string }[];
-    expect(resumedRequest.filter((turn) => !turn.content?.startsWith('# Objetivo do bot (')).map((turn) => turn.role)).toEqual(['system', 'user']);
+    expect(resumedRequest.map((turn) => turn.role)).toEqual(['system', 'user']);
     // O dono vê o descarte pelo mesmo caminho de tudo (evento com o estado atual da linha) e o snapshot o esconde.
     const conversationId = await conversations.conversationIdOf(bot.id);
     const { updates } = await conversations.updatesSince(conversationId, '0');
@@ -552,7 +552,7 @@ describe('retomada do ponto em que parou', () => {
     await expect(held('00000000-0000-4000-8000-000000000000')).rejects.toBeInstanceOf(LeaseLostError);
 
     // O TextWriter de um dono antigo não grava nada: a escrita falha na conferência e o erro aparece ao fechar.
-    const stale = new TextWriter({ pool, conversationId, runId, owner: '00000000-0000-4000-8000-000000000000', step: 1, flushMs: 5, now: () => new Date() });
+    const stale = new TextWriter({ pool, conversationId, botId: bot.id, runId, owner: '00000000-0000-4000-8000-000000000000', step: 1, flushMs: 5, now: () => new Date() });
     stale.push('texto de quem perdeu a posse');
     await expect(stale.finish()).rejects.toBeInstanceOf(LeaseLostError);
     expect((await w().timeline(bot)).length).toBe(0);
@@ -600,7 +600,7 @@ describe('retomada do ponto em que parou', () => {
     expect(timeline.map((entry) => `${entry.kind}:${entry.status}`)).toEqual(['text:done', 'activity:failed', 'text:discarded', 'text:done']);
     expect(timeline[1]?.content).toContain('reinício do serviço');
     // O modelo viu a chamada interrompida com o resultado de erro, e não o texto pela metade.
-    const request = (w().conversationRequests().at(-1)?.body?.messages as { role: string; content?: string; tool_calls?: unknown[] }[]).filter((turn) => !turn.content?.startsWith('# Objetivo do bot ('));
+    const request = (w().conversationRequests().at(-1)?.body?.messages as { role: string; content?: string; tool_calls?: unknown[] }[]);
     expect(request.map((turn) => turn.role)).toEqual(['system', 'user', 'assistant', 'tool']);
     expect(request[3]?.content).toContain('reinício do serviço');
     // Contou a chamada e o tempo que já estavam gravados.
@@ -936,16 +936,16 @@ describe('tokens de raciocínio no ledger de chamadas', () => {
   });
 });
 
-// Phase 15, passo 2 (A5): cada chamada ao modelo grava no ledger o hash de cada bloco do prefixo do pedido (sistema, objetivo, ferramentas, histórico, e o histórico até o início de cada
+// Phase 15, passo 2 (A5): cada chamada ao modelo grava no ledger o hash de cada bloco do prefixo do pedido (sistema, ferramentas, histórico, e o histórico até o início de cada
 // rodada) e o effort, e nunca o conteúdo. É o que separa, nas aberturas de rodada, qual bloco quebrou o cache. As esperas vêm do pedido que o provedor falso de fato recebeu.
 describe('A5: hash por bloco do pedido no ledger de chamadas', () => {
-  it('a chamada principal grava os hashes do sistema, do objetivo, das ferramentas e do histórico e o effort, sem conteúdo da conversa, e o histórico das rodadas localiza o ponto em que o prefixo cresce', async () => {
+  it('a chamada principal grava os hashes do sistema, das ferramentas e do histórico e o effort (o do objetivo fica NULL desde a Alma), sem conteúdo da conversa, e o histórico das rodadas localiza o ponto em que o prefixo cresce', async () => {
     const world = await createRunsWorld();
     try {
       const bot = await world.createBot({ model: 'opencode/glm-5.1' });
       await world.models.test('opencode/glm-5.1');
       await world.conversations.setPreference(bot.id, 'opencode/glm-5.1', 'high');
-      await world.pool.query("UPDATE bot_objectives SET content = 'Acompanhar a fatura confidencial do dono', version = 1 WHERE bot_id = $1", [bot.id]);
+      await world.pool.query("UPDATE bot_souls SET content = 'Acompanhar a fatura confidencial do dono', version = 1 WHERE bot_id = $1", [bot.id]);
       const requests: ChatRequest[] = [];
       vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, _protocol, request) {
         requests.push(structuredClone(request));
@@ -957,18 +957,18 @@ describe('A5: hash por bloco do pedido no ledger de chamadas', () => {
       for (const text of ['Primeira pergunta sigilosa', 'Segunda pergunta sigilosa']) await world.waitForStatus(await world.send(bot, text), 'completed');
       expect(requests).toHaveLength(2);
 
-      type Row = { system_hash: string; objective_hash: string; tools_hash: string; history_hash: string; history_turns: number; history_round_hashes: string[]; history_prior_hash: string; effort: string };
+      type Row = { system_hash: string; objective_hash: string | null; tools_hash: string; history_hash: string; history_turns: number; history_round_hashes: string[]; history_prior_hash: string; effort: string };
       const rows = (await world.pool.query<Row>("SELECT system_hash, objective_hash, tools_hash, history_hash, history_turns, history_round_hashes, history_prior_hash, effort FROM model_call_usage WHERE purpose = 'main' ORDER BY created_at, id")).rows;
       expect(rows).toHaveLength(2);
 
-      // O esperado sai do pedido recebido, calculado aqui peça por peça: sistema no turno 0, objetivo no turno 1 e o resto é histórico.
-      const history = requests.map((request) => request.turns.slice(2));
+      // O esperado sai do pedido recebido, calculado aqui peça por peça: sistema no turno 0 (com a Alma) e o resto é histórico.
+      const history = requests.map((request) => request.turns.slice(1));
       expect(requests[0]!.turns[0]!.role).toBe('system');
-      expect(requests[0]!.turns[1]!.text).toContain('Acompanhar a fatura confidencial do dono');
+      expect(requests[0]!.turns[0]!.text).toContain('Acompanhar a fatura confidencial do dono');
       requests.forEach((request, index) => {
         expect(rows[index]).toMatchObject({
           system_hash: contextFingerprint(request.turns[0]!.text),
-          objective_hash: contextFingerprint(request.turns[1]!.text),
+          objective_hash: null,
           tools_hash: contextFingerprint(request.tools),
           history_hash: contextFingerprint(history[index]),
           history_turns: history[index]!.length,
@@ -986,12 +986,12 @@ describe('A5: hash por bloco do pedido no ledger de chamadas', () => {
       expect(rows.map((row) => row.history_prior_hash)).toEqual([contextFingerprint([]), contextFingerprint(history[1]!.slice(0, 2))]);
 
       // Prefixo estável entre as duas chamadas: os blocos de cima ficam iguais e só o histórico muda, o que o diagnóstico da queda de cache precisa distinguir.
-      expect(rows[1]).toMatchObject({ system_hash: rows[0]!.system_hash, objective_hash: rows[0]!.objective_hash, tools_hash: rows[0]!.tools_hash, effort: 'high' });
+      expect(rows[1]).toMatchObject({ system_hash: rows[0]!.system_hash, tools_hash: rows[0]!.tools_hash, effort: 'high' });
       expect(rows[1]!.history_hash).not.toBe(rows[0]!.history_hash);
 
       // Só hash, contagem e effort: nada do que o dono ou o bot escreveram vai para a linha.
       for (const row of rows) {
-        for (const hash of [row.system_hash, row.objective_hash, row.tools_hash, row.history_hash, row.history_prior_hash, ...row.history_round_hashes]) expect(hash).toMatch(/^[0-9a-f]{64}$/);
+        for (const hash of [row.system_hash, row.tools_hash, row.history_hash, row.history_prior_hash, ...row.history_round_hashes]) expect(hash).toMatch(/^[0-9a-f]{64}$/);
         expect(JSON.stringify(row)).not.toMatch(/sigilosa|reservada|confidencial/i);
       }
     } finally {
@@ -1000,7 +1000,7 @@ describe('A5: hash por bloco do pedido no ledger de chamadas', () => {
     }
   });
 
-  it('modelo sem ferramentas e sem effort grava NULL na lista e no effort e continua gravando sistema, objetivo e histórico', async () => {
+  it('modelo sem ferramentas e sem effort grava NULL na lista e no effort e continua gravando sistema e histórico', async () => {
     const world = await createRunsWorld();
     try {
       const bot = await world.createBot({ model: 'opencode/glm-5.3-flash' });
@@ -1011,8 +1011,7 @@ describe('A5: hash por bloco do pedido no ledger de chamadas', () => {
       const rows = (await world.pool.query<{ system_hash: string | null; objective_hash: string | null; tools_hash: string | null; effort: string | null; history_turns: number }>("SELECT system_hash, objective_hash, tools_hash, effort, history_turns FROM model_call_usage WHERE purpose = 'main'")).rows;
       expect(rows).toHaveLength(1);
       expect(rows[0]!.system_hash).toMatch(/^[0-9a-f]{64}$/);
-      expect(rows[0]!.objective_hash).toMatch(/^[0-9a-f]{64}$/);
-      expect(rows[0]).toMatchObject({ tools_hash: null, effort: null, history_turns: 1 });
+      expect(rows[0]).toMatchObject({ objective_hash: null, tools_hash: null, effort: null, history_turns: 1 });
     } finally {
       await world.cleanup();
     }

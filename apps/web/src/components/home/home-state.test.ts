@@ -54,14 +54,14 @@ describe('saudação pelo fuso do dono', () => {
 });
 
 describe('resumo do momento', () => {
-  it('junta bots trabalhando e aprovações com " · ", no singular e no plural', () => {
-    expect(momentSummary({ working: 2, approvals: 1 })).toBe('2 bots trabalhando · 1 aprovação');
-    expect(momentSummary({ working: 1, approvals: 3 })).toBe('1 bot trabalhando · 3 aprovações');
+  it('junta agentes trabalhando e aprovações com " · ", no singular e no plural', () => {
+    expect(momentSummary({ working: 2, approvals: 1 })).toBe('2 agentes trabalhando · 1 aprovação');
+    expect(momentSummary({ working: 1, approvals: 3 })).toBe('1 agente trabalhando · 3 aprovações');
   });
 
   it('omite a parte zerada e, sem nenhuma, diz "Tudo em dia"', () => {
     expect(momentSummary({ working: 0, approvals: 2 })).toBe('2 aprovações');
-    expect(momentSummary({ working: 3, approvals: 0 })).toBe('3 bots trabalhando');
+    expect(momentSummary({ working: 3, approvals: 0 })).toBe('3 agentes trabalhando');
     expect(momentSummary({ working: 0, approvals: 0 })).toBe('Tudo em dia');
   });
 

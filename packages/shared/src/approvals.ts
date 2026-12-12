@@ -139,6 +139,27 @@ export const approvalOutcomeSchema = z.object({
 });
 export type ApprovalOutcome = z.infer<typeof approvalOutcomeSchema>;
 
+/** Página do histórico de aprovações de um agente (aba Aprovações do perfil, A7). */
+export const APPROVAL_HISTORY_PAGE_SIZE = 20;
+
+/** Consulta do histórico: o agente (obrigatório) e o cursor, que é o id da última aprovação da página anterior. */
+export const approvalHistoryQuerySchema = z.strictObject({ botId: z.uuid(), cursor: approvalIdSchema.optional() });
+
+/** Uma aprovação já resolvida (aprovada, negada, expirada ou cancelada): só metadados, nunca os argumentos da ação. `messageId` é o cartão na conversa. */
+export const approvalHistoryItemSchema = z.object({
+  id: approvalIdSchema,
+  status: approvalStatusSchema.exclude(['pending']),
+  decision: approvalDecisionSchema.nullable(),
+  actionLabel: z.string(),
+  accountLabel: z.string().optional(),
+  decidedAt: z.iso.datetime(),
+  messageId: approvalIdSchema.nullable(),
+});
+export type ApprovalHistoryItem = z.infer<typeof approvalHistoryItemSchema>;
+
+export const approvalHistoryPageSchema = z.object({ items: z.array(approvalHistoryItemSchema), nextCursor: approvalIdSchema.nullable() });
+export type ApprovalHistoryPage = z.infer<typeof approvalHistoryPageSchema>;
+
 /** Pendências abertas (não expiradas): o número do badge da barra. */
 export const pendingApprovalsSchema = z.object({ count: z.number().int().nonnegative() });
 export type PendingApprovals = z.infer<typeof pendingApprovalsSchema>;

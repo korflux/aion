@@ -141,7 +141,7 @@ export function ArtifactPanel({ target, guard, onClose }: { target: ArtifactTarg
       </header>
       {/* O corpo é a container query `panel`: o editor de tabela decide grade x lista pela largura DO PAINEL (a grade usa breakpoints de viewport fora daqui). */}
       <div className="@container/panel min-h-0 flex-1 overflow-y-auto">
-        {target.type === 'doc' ? <DocView docId={target.id} embedded={embedded} /> : <TableEditor tableId={target.id} parentHref="/artefatos" embedded={embedded} />}
+        {target.type === 'doc' ? <DocView docId={target.id} embedded={embedded} /> : <TableEditor tableId={target.id} parentHref="/" embedded={embedded} />}
       </div>
     </aside>
   );

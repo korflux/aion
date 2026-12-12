@@ -22,7 +22,7 @@ async function createBot(page: Page, name: string, color = '#60A5FA'): Promise<s
   const unique = uniqueBotName(name);
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers: await apiHeaders(page),
-    data: { name: unique, color, instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
+    data: { name: unique, color, model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
   });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -115,7 +115,7 @@ test('o dono edita a memória do bot: contador, limite, salvar e última altera�
   const headerFaisca = page.getByRole('heading', { name: `Memória de ${uniqueBotName('Memorioso')}`, level: 1 }).locator('..').locator('svg.faisca');
   expect(await faiscaLook(headerFaisca)).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#60A5FA' });
   const box = editor(page, `Memória de ${uniqueBotName('Memorioso')}`);
-  await expect(box).toHaveAttribute('placeholder', 'Anotações que o bot deve lembrar');
+  await expect(box).toHaveAttribute('placeholder', 'Anotações que o agente deve lembrar');
   await expect(page.getByText('0 / 8.000')).toBeVisible();
   await expect(page.getByText('Ainda sem alterações.')).toBeVisible();
   await expect(save(page)).toBeDisabled();
@@ -415,7 +415,7 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
   await card.getByRole('button', { name: 'Desfazer' }).click();
   await expect(card.getByText('Desfeita', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Desfazer' })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Memória do bot' }).click();
+  await page.getByRole('link', { name: 'Memória do agente' }).click();
   await expect(page.getByRole('heading', { name: `Memória de ${uniqueBotName('Anotador')}`, level: 1 })).toBeVisible();
   await expect(editor(page, `Memória de ${uniqueBotName('Anotador')}`)).toHaveValue('');
   await page.getByRole('button', { name: 'Histórico' }).click();
@@ -425,7 +425,7 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
   await expect(history(page).getByRole('button', { name: /Versão 1/ })).toContainText(uniqueBotName('Anotador')); // a edição do bot, com o nome dele
   await history(page).getByRole('button', { name: 'Fechar histórico' }).click();
 
-  // Memória que mudou depois da edição do bot: o Desfazer daquele cartão é recusado (apagaria o que veio depois).
+  // Memória que mudou depois da edição do bot: o Desfazer daquele cartão é recusado (apagaria o que veio depois) e o cartão passa a dizer "Já mudou depois".
   const headers = await apiHeaders(page);
   await page.goto(`/bots/${botId}`);
   await composer(page).fill('[memoria:Segunda nota.] anote');
@@ -433,7 +433,12 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
   await expect(memoryCards(page)).toHaveCount(2);
   await putMemory(page, `/api/bots/${botId}/memory`, 'O dono reescreveu tudo.', headers);
   await memoryCards(page).last().getByRole('button', { name: 'Desfazer' }).click();
-  await expect(page.getByText(/A memória mudou depois desta edição/)).toBeVisible();
+  await expect(memoryCards(page).last().getByText('Já mudou depois')).toBeVisible();
+  await expect(memoryCards(page).last().getByRole('button', { name: 'Desfazer' })).toHaveCount(0);
+  // Ao reabrir, a tela já compara a versão do cartão com a atual e nem oferece o Desfazer.
+  await page.reload();
+  await expect(memoryCards(page).last().getByText('Já mudou depois')).toBeVisible();
+  await expect(memoryCards(page).last().getByRole('button', { name: 'Desfazer' })).toHaveCount(0);
   expect(await (await page.context().request.get(`${ORIGIN}/api/bots/${botId}/memory`, { headers: await apiHeaders(page) })).json()).toMatchObject({
     content: 'O dono reescreveu tudo.',
   });
@@ -455,14 +460,18 @@ test('as regras globais (a antiga memória global) são editadas só pelo dono: 
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', PROVIDER_KEY);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/bots');
-  await page.getByRole('link', { name: 'Configurações', exact: true }).click();
-  await page.getByRole('complementary').getByRole('link', { name: 'Personalização' }).click();
-  await expect(page).toHaveURL(/\/configuracoes\/personalizacao$/);
-  await expect(page.getByRole('heading', { name: 'Personalização', level: 1 })).toBeVisible();
-  await expect(page.getByText('Regras que todos os bots e o Chat geral leem em toda execução, antes das regras de cada bot. Só você edita; cada salvamento vira uma versão restaurável.')).toBeVisible();
-  // Sem bot não há Faísca: o cabeçalho das regras globais mantém o ícone de globo.
-  await expect(page.getByRole('heading', { name: 'Personalização', level: 1 }).locator('..').locator('svg.faisca')).toHaveCount(0);
+  // Parte do Início: no desktop `/bots` leva sozinho à conversa do último agente, e um clique durante esse redirecionamento se perderia.
+  await page.goto('/');
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Regras globais', exact: true }).click();
+  await expect(page).toHaveURL('/?config=regras');
+  const title = dialog.getByRole('heading', { name: 'Regras globais', level: 2, exact: true });
+  await expect(title).toBeVisible();
+  await expect(page.getByText('Regras que todos os agentes leem em toda execução, antes das regras de cada agente. Só você edita; cada salvamento vira uma versão restaurável.')).toBeVisible();
+  // Sem bot não há Faísca na seção das regras globais.
+  await expect(title.locator('..').locator('svg.faisca')).toHaveCount(0);
   const box = editor(page, 'Regras globais');
   const text = `Idioma: português. Registro ${Date.now()}`;
   await box.fill(text);
@@ -480,13 +489,13 @@ test('as regras globais (a antiga memória global) são editadas só pelo dono: 
   await composer(page).press('Enter');
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/Encontrei: .*"code":"VALIDATION_FAILED".*Argumentos inválidos/)).toBeVisible();
   await expect(memoryCards(page)).toHaveCount(0);
-  await page.goto('/configuracoes/regras-globais'); // a rota antiga redireciona para Personalização
-  await expect(page).toHaveURL(/\/configuracoes\/personalizacao$/);
+  await page.goto('/configuracoes/regras-globais'); // a rota antiga leva à seção Regras globais do modal
+  await expect(page).toHaveURL('/?config=regras');
   await expect(box).toHaveValue(text);
 
   // 375 px.
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByRole('heading', { name: 'Personalização', level: 1 })).toBeVisible();
+  await expect(dialog.getByRole('heading', { name: 'Regras globais', level: 2, exact: true }).first()).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'memoria-global-375');

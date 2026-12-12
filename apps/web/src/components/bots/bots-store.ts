@@ -71,7 +71,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 // --- Releitura periódica compartilhada (F10 passo 2; não lido, phase 3 F4) ----------------------------------------------------
-// O relógio é o `createLivePoll` (lib/live-poll), o mesmo da lista do Chat geral. Além do painel e do cabeçalho da conversa, a barra de ícones também
+// O relógio é o `createLivePoll` (lib/live-poll). Além do painel e do cabeçalho da conversa, a barra de ícones também
 // assina (a bolinha de Bots vale em qualquer seção), e continua havendo uma releitura só por ciclo.
 
 /** Intervalo até a próxima releitura: curto se algum bot está em movimento, longo caso contrário. */

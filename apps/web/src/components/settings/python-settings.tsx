@@ -3,7 +3,7 @@
 // Configurações → Conexões → Python (phase 4, F11; phase 5, T4; design "Execução de Python (Configurações)"), o último cartão da área Conexões: um cartão com o estado do serviço sandbox, conferido pelo
 // SERVIDOR a cada leitura (`GET /api/settings/python`, saúde com prazo de 3 s). O navegador nunca fala com o sandbox nem recebe o endereço ou o token.
 //
-// Três estados: "Disponível" (os bots e o Chat geral podem executar Python), "Não instalado" (sem a configuração no servidor; o resto do Aion
+// Três estados: "Disponível" (os agentes podem executar Python), "Não instalado" (sem a configuração no servidor; o resto do Aion
 // funciona igual) e "Indisponível agora" (configurado, mas não respondeu), este com "Verificar de novo", que repete a conferência sem tirar o cartão
 // da tela. Layout e estados de carga e erro são os da página de Pesquisa na web.
 import type { PythonStatus } from '@aion/shared';
@@ -18,12 +18,12 @@ const STATES: Record<PythonStatus['status'], { tone: BadgeTone; badge: string; t
   available: {
     tone: 'success',
     badge: 'Disponível',
-    text: 'Os bots e o Chat geral podem executar Python isolado para cálculos e análise de arquivos, sem acesso à internet.',
+    text: 'Os agentes podem executar Python isolado para cálculos e análise de arquivos, sem acesso à internet.',
   },
   not_installed: {
     tone: 'neutral',
     badge: 'Não instalado',
-    text: 'O serviço sandbox não está configurado. Os bots funcionam normalmente sem Python. Veja "Serviço sandbox" em docs/operacao.md para instalar.',
+    text: 'O serviço sandbox não está configurado. Os agentes funcionam normalmente sem Python. Veja "Serviço sandbox" em docs/operacao.md para instalar.',
   },
   unavailable: {
     tone: 'warning',

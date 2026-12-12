@@ -43,6 +43,6 @@ export const closeApprovalNotification = (approvalId: string): Promise<void> => 
 
 /** Fecha as notificações de uma conversa (o dono a abriu e está olhando): respostas, rotinas e aprovações dela, pelo caminho de abertura. */
 export function closeConversationNotifications(source: ConversationSource): Promise<void> {
-  const path = `${source.kind === 'bot' ? '/bots' : '/chat'}/${source.id}`;
+  const path = `/bots/${source.botId}`;
   return closeNotifications((notification) => openPathOf(notification) === path);
 }

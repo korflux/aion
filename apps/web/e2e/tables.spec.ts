@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tableCopyMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import type { DataTable, TableColumnInput, TableRecord } from '@aion/shared';
 import type { Page, TestInfo } from '@playwright/test';
-import { ORIGIN, apiHeaders, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage } from './support/fixtures';
+import { ORIGIN, apiHeaders, openSettings, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -32,7 +32,7 @@ test('T8: rotina executa trabalho genérico sobre tabelas e a repetição conser
   await run();
   const repeated = await (await page.request.post(`${ORIGIN}/api/tables/${target.id}/query`, { headers, data: {} })).json() as { records: TableRecord[]; totalCount: number };
   expect(repeated.totalCount).toBe(2); expect(repeated.records.find((row) => row.id === rows.records[0]!.id)?.values[done!.id]).toBe(true);
-  await page.setViewportSize({ width: 375, height: 812 }); await page.goto(`/bots/${bot.id}/tabelas/${target.id}`);
+  await page.setViewportSize({ width: 375, height: 812 }); await page.goto(`/tabelas/${target.id}`);
   await expect(page.getByRole('button', { name: /Título: Revisar campanha/ })).toBeVisible();
   await expect(page.getByRole('button', { name: /Título: Conferir materiais/ })).toBeVisible();
   await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await attachShot(page, info, 'T8-tarefas-genericas-375');
@@ -46,7 +46,7 @@ async function captureManagement(page: Page, info: TestInfo, name: string) {
 
 test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir último bot preserva a tabela', async ({ page }, info) => {
   const { bot, table, headers } = await fixture(page, 'Criador de tabela preservada', [{ name: 'Descrição', type: 'text' }]);
-  const otherResponse = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Bot colaborador arquivado'), color: '#FCA5A5', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
+  const otherResponse = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Bot colaborador arquivado'), color: '#FCA5A5', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
   expect(otherResponse.status()).toBe(201); const other = await otherResponse.json() as { id: string; name: string };
   expect((await page.request.post(`${ORIGIN}/api/bots/${other.id}/archive`, { headers })).status()).toBe(200);
   await seed(page, table, headers, [{ values: { [table.columns[0]!.id]: 'Mantido depois do bot' } }]);
@@ -54,24 +54,20 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   expect(destinationResponse.status()).toBe(201); const destination = await destinationResponse.json() as DataTable;
   expect((await page.request.patch(`${ORIGIN}/api/tables/${table.id}`, { headers, data: { operationId: randomUUID(), expectedSchemaVersion: 1, columns: [...table.columns, { name: 'Dependência demonstrativa', type: 'relation', targetTableId: destination.id, cardinality: 'one' }] } })).status()).toBe(200);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/configuracoes/atividade-e-arquivos');
-  // Phase 14 (A3, A29): a entrada de Configurações → Atividade e arquivos agora é "Artefatos", a lista única de tabelas e docs.
-  await page.getByRole('link', { name: /Artefatos Consultar, compartilhar/ }).click();
-  // A29: a lista geral antiga não tinha "Nova tabela" (só a por bot tinha); a lista única reúne as duas e a criação pede o bot, então o botão passa a existir aqui.
-  await expect(page.getByRole('button', { name: 'Nova tabela' })).toBeVisible();
-  const tableLink = page.locator(`a[href="/artefatos/tabelas/${table.id}"]`);
-  const row = page.getByRole('listitem').filter({ has: tableLink });
-  await row.getByRole('button', { name: 'Compartilhar Pedidos fictícios', exact: true }).click();
+  // A área Artefatos saiu (plano "agentes com perfil"): o compartilhamento abre na página própria da tabela, com o mesmo painel.
+  const tablePage = `/tabelas/${table.id}`;
+  await page.goto(tablePage);
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: 'Compartilhar · Pedidos fictícios', exact: true });
   await expect(drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true })).toBeVisible();
-  await expect(drawer.getByRole('link', { name: destination.name })).toHaveAttribute('href', `/configuracoes/tabelas/${destination.id}`);
+  await expect(drawer.getByRole('link', { name: destination.name })).toHaveAttribute('href', `/tabelas/${destination.id}`);
   await drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true }).check();
   await expectNoA11yViolations(page); await captureManagement(page, info, 'T7-D6-compartilhar-1280');
   await page.setViewportSize({ width: 375, height: 812 }); await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await captureManagement(page, info, 'T7-D6-compartilhar-375');
   await drawer.getByRole('link', { name: destination.name }).click();
   await expect(drawer.getByRole('alert')).toContainText('Sua seleção foi preservada');
   await expect(drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true })).toBeChecked();
-  await expect(page).toHaveURL(/\/artefatos$/);
+  await expect(page).toHaveURL(new RegExp(`${tablePage}$`));
   const current = await (await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).json() as DataTable;
   expect((await page.request.put(`${ORIGIN}/api/tables/${table.id}/access`, { headers, data: { operationId: randomUUID(), expectedVersion: current.version, botIds: [] } })).status()).toBe(200);
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
@@ -94,7 +90,7 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${destination.id}`, { headers })).json()).botIds).toEqual([other.id]);
   const unavailableResponse = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Selecionado que foi removido'), color: '#60A5FA', model: 'opencode/glm-5.1' } });
   expect(unavailableResponse.status()).toBe(201); const unavailable = await unavailableResponse.json() as { id: string; name: string };
-  await row.getByRole('button', { name: 'Compartilhar Pedidos fictícios', exact: true }).click();
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   await drawer.getByRole('checkbox', { name: unavailable.name, exact: true }).check();
   expect((await page.request.post(`${ORIGIN}/api/bots/${unavailable.id}/archive`, { headers })).status()).toBe(200);
   expect((await page.request.delete(`${ORIGIN}/api/bots/${unavailable.id}`, { headers, data: { confirmName: unavailable.name } })).status()).toBe(204);
@@ -102,22 +98,25 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   await expect(drawer.getByRole('alert')).toBeVisible();
   await expect(drawer.getByRole('checkbox', { name: unavailable.name, exact: true })).toBeChecked();
   await drawer.getByRole('button', { name: 'Recarregar revisão' }).click();
-  await expect(drawer.getByText('Há bots removidos na sua seleção.', { exact: false })).toBeVisible();
+  await expect(drawer.getByText('Há agentes removidos na sua seleção.', { exact: false })).toBeVisible();
   await expect(drawer.getByRole('button', { name: 'Salvar compartilhamento' })).toBeDisabled();
   await drawer.getByRole('button', { name: 'Remover seleção indisponível 1' }).click();
   await expect(drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true })).toBeChecked();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
-  await row.getByRole('button', { name: 'Compartilhar Pedidos fictícios', exact: true }).click();
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   await drawer.getByRole('checkbox', { name: uniqueBotName('Criador de tabela preservada'), exact: true }).uncheck();
   await drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true }).uncheck();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).json()).botIds).toEqual([]);
   expect((await (await page.request.get(`${ORIGIN}/api/bots/${bot.id}/tables`, { headers })).json()).tables.some((item: { id: string }) => item.id === table.id)).toBe(false);
-  // A29: "Sem bot" era um botão da lista geral e agora é uma opção do seletor "Filtrar por bot" da lista única.
-  await page.getByRole('combobox', { name: 'Filtrar por bot', exact: true }).selectOption({ label: 'Sem bot' }); await expect(tableLink).toBeVisible();
-  await row.getByRole('button', { name: 'Compartilhar Pedidos fictícios', exact: true }).click();
+  // Sem bot, a tabela aparece em "Itens sem agente" (Configurações → Atividade e armazenamento), que leva à página própria, onde se compartilha de novo.
+  const orphanLink = (await openSettings(page, 'dados')).getByRole('region', { name: 'Itens sem agente' }).locator(`a[href="${tablePage}"]`);
+  await expect(orphanLink).toBeVisible();
+  await orphanLink.click();
+  await expect(page).toHaveURL(new RegExp(`${tablePage}$`));
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   await drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true }).check();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
@@ -135,14 +134,15 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
     await expect(popup).toHaveCount(0);
     expect((await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).status()).toBe(200);
   }
-  await page.goto('/artefatos'); await page.getByRole('combobox', { name: 'Filtrar por bot', exact: true }).selectOption({ label: 'Sem bot' });
-  await expect(tableLink).toBeVisible();
-  // A3 (decisão 19): o pai fixo de Artefatos no celular é o Início, e não mais Configurações → Atividade e arquivos (o pai da lista geral antiga).
-  await expect(page.getByRole('link', { name: 'Voltar', exact: true }).last()).toHaveAttribute('href', '/');
+  // Excluídos os dois bots, a tabela continua em "Itens sem agente".
+  const orphanAfter = (await openSettings(page, 'dados')).getByRole('region', { name: 'Itens sem agente' }).locator(`a[href="${tablePage}"]`);
+  await expect(orphanAfter).toBeVisible();
   await page.setViewportSize({ width: 375, height: 812 }); await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await captureManagement(page, info, 'T7-D6-orfa-375');
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/records`, { headers })).json()).records[0].values[table.columns[0]!.id]).toBe('Mantido depois do bot');
-  await tableLink.click();
+  await orphanAfter.click();
   await expect(page.getByRole('heading', { name: 'Pedidos fictícios', exact: true })).toBeVisible();
+  // O pai fixo da página da tabela é o Início (a tabela pode ser de vários agentes ou de nenhum).
+  await expect(page.getByRole('link', { name: 'Voltar', exact: true }).last()).toHaveAttribute('href', '/');
 });
 
 test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclusões reais sem cascata', async ({ page }, info) => {
@@ -155,7 +155,7 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
   let popup = page.getByRole('dialog', { name: 'Excluir tabela', exact: true });
   await expect(popup.getByRole('button', { name: 'Cancelar' })).toBeFocused();
-  await expect(popup.getByRole('link', { name: source.name })).toHaveAttribute('href', `/configuracoes/tabelas/${source.id}`);
+  await expect(popup.getByRole('link', { name: source.name })).toHaveAttribute('href', `/tabelas/${source.id}`);
   await expect(popup.getByRole('button', { name: 'Excluir tabela', exact: true })).toBeDisabled();
   await expectNoA11yViolations(page); await captureManagement(page, info, 'T7-D7-impedimentos-1280');
   await popup.getByRole('button', { name: 'Cancelar' }).click();
@@ -213,27 +213,28 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   metadata = await (await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).json() as DataTable;
   expect(metadata.columns).toHaveLength(2);
   // A definição externa precisa ser removida explicitamente antes da tabela alvo. A própria operação continua revalidando.
-  await page.goto(`/configuracoes/tabelas/${source.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
+  // Depois de excluir, a página da tabela volta ao pai fixo dela, o Início.
+  await page.goto(`/tabelas/${source.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
   await page.getByRole('dialog', { name: `Excluir tabela · ${source.name}`, exact: true }).getByRole('button', { name: 'Excluir tabela', exact: true }).click();
-  await expect(page).toHaveURL(/\/artefatos$/);
-  await page.goto(`/configuracoes/tabelas/${table.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+  await page.goto(`/tabelas/${table.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
   popup = page.getByRole('dialog', { name: 'Excluir tabela · Pedidos fictícios', exact: true });
   await expect(popup).toContainText('1 registro(s) afetado(s).'); await captureManagement(page, info, 'T7-D7-tabela-impacto-320');
   await popup.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
-  await expect(page).toHaveURL(/\/artefatos$/); expect((await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).status()).toBe(404);
+  await expect.poll(() => new URL(page.url()).pathname).toBe('/'); expect((await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).status()).toBe(404);
 });
 
 /** Bot/definições são criados pela mesma API autenticada do editor, com dados exclusivamente fictícios. */
 async function fixture(page: Page, name: string, columns: TableColumnInput[]) {
   await ensureCredential(page, 'provider', 'valid-e2e-tables-1111');
   const headers = await apiHeaders(page);
-  const created = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
+  const created = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
   expect(created.status()).toBe(201);
-  const bot = await created.json() as { id: string };
+  const bot = await created.json() as { id: string; name: string };
   const response = await page.request.post(`${ORIGIN}/api/bots/${bot.id}/tables`, { headers, data: { name: 'Pedidos fictícios', description: 'Dados demonstrativos, sem informações pessoais.', operationId: randomUUID(), columns } });
   expect(response.status()).toBe(201);
   const table = await response.json() as DataTable;
-  return { bot, table, headers, href: `/bots/${bot.id}/tabelas/${table.id}` };
+  return { bot, table, headers, href: `/tabelas/${table.id}` };
 }
 
 /** Lote de registros tipados; os IDs devolvidos são a evidência de persistência verificada após a UI. */
@@ -261,15 +262,15 @@ test('criar tabela vazia, primeira coluna e registro sem persistir formulário c
   const { bot, headers } = await fixture(page, 'Tabelas criação', []);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/bots/${bot.id}`);
-  // Phase 14 (A3): o ícone "Tabelas do bot" do cabeçalho virou "Artefatos", e a lista por bot é a lista única de Artefatos.
-  await page.getByRole('link', { name: 'Artefatos', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Artefatos', exact: true })).toBeVisible();
+  // O ícone do cabeçalho leva à Biblioteca do agente (docs, tabelas e arquivos dele), no lugar da antiga área Artefatos.
+  await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
+  await expect(page.getByRole('heading', { name: `Biblioteca de ${bot.name}`, exact: true })).toBeVisible();
   await attachShot(page, info, 'T5-D1-lista-1280');
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/bots/${bot.id}`);
-  await page.getByRole('button', { name: 'Mais ações do bot', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Artefatos', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Artefatos', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mais ações do agente', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Biblioteca', exact: true }).click();
+  await expect(page.getByRole('heading', { name: `Biblioteca de ${bot.name}`, exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, info, 'T5-D1-lista-375');
@@ -277,8 +278,8 @@ test('criar tabela vazia, primeira coluna e registro sem persistir formulário c
   await page.getByRole('button', { name: 'Nova tabela', exact: true }).click();
   await page.getByLabel('Nome', { exact: true }).fill('Catálogo demonstrativo');
   await page.getByLabel('Descrição (opcional)').fill('Uma tabela criada na interface.');
-  // A29: a lista única não é mais por bot, então "Nova tabela" pede o bot a que a tabela nasce associada (TAB-01).
-  await page.getByLabel('Bot', { exact: true }).selectOption(bot.id);
+  // Aberta pela Biblioteca, "Nova tabela" já traz o agente dela marcado (TAB-01: a tabela nasce associada a um bot).
+  await expect(page.getByLabel('Agente', { exact: true })).toHaveValue(bot.id);
   await expectNoA11yViolations(page);
   await attachShot(page, info, 'T5-D1-criar-1280');
   await page.setViewportSize({ width: 320, height: 640 });
@@ -364,7 +365,7 @@ test('grade em 768 e 1280: setas, Enter/F2/Escape/Tab, zero/falso e conflito rea
   expect(problems.filter((problem) => problem !== `409 POST /api/tables/${table.id}/records`)).toEqual([]);
 });
 
-test('mobile 375/320: campos completos, relações em várias páginas, foco aninhado e rota geral idêntica', async ({ page }, info) => {
+test('mobile 375/320: campos completos, relações em várias páginas, foco aninhado e a página reaberta pelo link direto', async ({ page }, info) => {
   const problems = watchPage(page);
   const { table: targets, bot, headers } = await fixture(page, 'Tabelas relações', [{ name: 'Cliente', type: 'text' }, { name: 'Nome alternativo', type: 'text' }]);
   const targetRows = await seed(page, targets, headers, Array.from({ length: 45 }, (_, index) => ({ values: { [targets.columns[0]!.id]: null, [targets.columns[1]!.id]: `Cliente fictício ${String(index + 1).padStart(2, '0')}` } })));
@@ -375,7 +376,7 @@ test('mobile 375/320: campos completos, relações em várias páginas, foco ani
   const [name, quantity, boolean, money, relation, date, time, datetime] = table.columns;
   await seed(page, table, headers, [{ values: { [name!.id]: 'Pedido com texto completo\n' + 'é'.repeat(2000), [quantity!.id]: '0', [boolean!.id]: false, [money!.id]: '12.3', [relation!.id]: [initiallySelected.id], [date!.id]: '2026-10-10', [time!.id]: '12:30', [datetime!.id]: '2026-10-10T15:30:00Z' } }]);
   await page.setViewportSize({ width: 375, height: 812 });
-  await page.goto(`/bots/${bot.id}/tabelas/${table.id}`);
+  await page.goto(`/tabelas/${table.id}`);
   await expect(page.getByRole('grid')).toBeHidden();
   await expect(page.getByText('Quantidade:')).toBeVisible();
   await expect(page.getByText('Ativo:')).toBeVisible();
@@ -433,13 +434,14 @@ test('mobile 375/320: campos completos, relações em várias páginas, foco ani
   await expect(page.locator(`#record-${relation!.id}`)).toBeFocused();
   await page.getByRole('button', { name: 'Fechar', exact: true }).click();
   await expect(drawer).toHaveCount(0);
-  await page.goto(`/configuracoes/tabelas/${table.id}`);
+  // A página da tabela é uma só (`/tabelas/:id`, com as antigas por bot e de Configurações redirecionadas): reaberta pelo link direto, mostra a relação salva.
+  await page.goto(`/tabelas/${table.id}`);
   await page.getByRole('button', { name: /Pedido com texto completo/ }).click();
   await expect(page.locator(`#record-${relation!.id}`)).toContainText('Registro #');
   await expectNoA11yViolations(page);
   await attachShot(page, info, 'T5-D2-registro-geral-320');
   await page.getByRole('button', { name: 'Fechar', exact: true }).click();
-  await expect(page.getByRole('link', { name: 'Voltar', exact: true })).toHaveAttribute('href', '/artefatos');
+  await expect(page.getByRole('link', { name: 'Voltar', exact: true })).toHaveAttribute('href', '/');
   expect(problems).toEqual([]);
 });
 

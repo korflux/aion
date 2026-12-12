@@ -23,7 +23,7 @@ function render(overrides: Partial<Parameters<typeof Composer>[0]> = {}): string
           disabledReason="Configure um provedor."
           model={MODEL}
           onModelChange={() => undefined}
-          source={{ kind: 'session', id: 's1' }}
+          source={{ botId: 's1' }}
           onSend={async () => ({ ok: true })}
           onSent={() => undefined}
           contextPanel={<button type="button" aria-label="Contexto: 12%" />}

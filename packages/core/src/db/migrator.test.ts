@@ -716,6 +716,189 @@ describe('migrations', () => {
     expect(migration.destructive).toBeFalsy(); // aditiva: roda no deploy sem o pedido do dono
   });
 
+  it('0056 junta instruções e objetivo na Alma sem cortar texto, guarda a versão 1 do dono, separa as versões por documento, e o rollback só roda sem perda', async () => {
+    const pool = await freshPool();
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0056_agent_soul')!;
+    await migrateTestDatabase(pool, { migrations: MIGRATIONS.filter((candidate) => candidate.id < migration.id) });
+    // Antes da 0056: quatro bots com as combinações de instruções e objetivo (o pior caso no limite dos dois) e uma memória versionada.
+    const bots: Record<string, string> = {};
+    const legacy: [string, string, string][] = [
+      ['Ambos', 'Responda curto.', 'Fechar o trimestre.'],
+      ['Instrucoes', 'Só instruções.', ''],
+      ['Objetivo', '', 'Só objetivo.'],
+      ['Vazio', '', ''],
+      ['Cheio', 'i'.repeat(8000), 'o'.repeat(2000)],
+    ];
+    for (const [name, instructions, objective] of legacy) {
+      const id = randomUUID();
+      bots[name] = id;
+      await pool.query("INSERT INTO bots (id, name, name_key, color, instructions, created_at, updated_at) VALUES ($1, $2, lower($2), '#60A5FA', $3, '2026-01-02T03:04:05Z', now())", [id, name, instructions]);
+      await pool.query('INSERT INTO bot_memories (bot_id, created_at) VALUES ($1, now())', [id]);
+      await pool.query('INSERT INTO bot_objectives (bot_id, content, version) VALUES ($1, $2, $3)', [id, objective, objective === '' ? 0 : 1]);
+    }
+    await pool.query("INSERT INTO memory_versions (bot_id, version, content, author, added, removed, created_at) VALUES ($1, 1, 'fato', 'bot', 1, 0, now())", [bots.Ambos]);
+    await pool.query("UPDATE bot_memories SET content = 'fato', version = 1 WHERE bot_id = $1", [bots.Ambos]);
+
+    expect(await migrateTestDatabase(pool, { migrations: upTo(migration.id) })).toEqual([migration.id]);
+    const souls = async () =>
+      Object.fromEntries(
+        (await pool.query<{ name: string; content: string; version: number; updated_by: string | null }>('SELECT b.name, s.content, s.version, s.updated_by FROM bot_souls s JOIN bots b ON b.id = s.bot_id')).rows.map((row) => [row.name, row]),
+      );
+    const after = await souls();
+    expect(after.Ambos).toMatchObject({ content: 'Responda curto.\n\n## Objetivo\nFechar o trimestre.', version: 1, updated_by: 'owner' });
+    expect(after.Instrucoes).toMatchObject({ content: 'Só instruções.', version: 1 });
+    expect(after.Objetivo).toMatchObject({ content: '## Objetivo\nSó objetivo.', version: 1 });
+    expect(after.Vazio).toMatchObject({ content: '', version: 0, updated_by: null });
+    // O pior caso passa do limite da regra (10.000) e entra inteiro: a migração nunca corta texto.
+    expect(after.Cheio!.content).toHaveLength(10014);
+    // A versão 1 de cada Alma não vazia está no histórico, separada da memória do mesmo bot, que continua intacta.
+    const versions = (await pool.query<{ bot_id: string; document: string; version: number; author: string; added: number }>('SELECT bot_id, document, version, author, added FROM memory_versions ORDER BY document, version')).rows;
+    expect(versions.filter((row) => row.document === 'memory')).toEqual([{ bot_id: bots.Ambos, document: 'memory', version: 1, author: 'bot', added: 1 }]);
+    expect(versions.filter((row) => row.document === 'soul')).toHaveLength(4);
+    expect(versions.find((row) => row.document === 'soul' && row.bot_id === bots.Ambos)).toMatchObject({ version: 1, author: 'owner', added: 4 });
+    // Memória e Alma do mesmo bot têm numeração própria; a global só pode ser memória.
+    await pool.query("INSERT INTO memory_versions (bot_id, document, version, content, author, added, removed, created_at) VALUES ($1, 'soul', 2, 'x', 'bot', 1, 1, now())", [bots.Ambos]);
+    await expect(pool.query("INSERT INTO memory_versions (bot_id, document, version, content, author, added, removed, created_at) VALUES ($1, 'soul', 2, 'y', 'bot', 1, 1, now())", [bots.Ambos])).rejects.toMatchObject({ code: '23505' });
+    await expect(pool.query("INSERT INTO memory_versions (bot_id, document, version, content, author, added, removed, created_at) VALUES (NULL, 'soul', 1, 'y', 'owner', 1, 0, now())")).rejects.toMatchObject({ code: '23514' });
+    await expect(pool.query("INSERT INTO memory_versions (bot_id, version, content, author, added, removed, created_at) VALUES ($1, 2, $2, 'bot', 1, 0, now())", [bots.Ambos, 'm'.repeat(8001)])).rejects.toMatchObject({ code: '23514' });
+    // Nome e aprendizado: os bots antigos já têm nome (nunca perguntam), e a chave nasce ligada.
+    expect((await pool.query('SELECT count(*)::int AS total FROM bots WHERE named_at = created_at')).rows[0]).toEqual({ total: 5 });
+    expect((await pool.query('SELECT soul_autolearn FROM app_settings')).rows).toEqual([{ soul_autolearn: true }]);
+
+    // Com a Alma mudada depois da migração, o rollback recusa e não toca em nada.
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/Preserve a Alma/);
+    await pool.query("DELETE FROM memory_versions WHERE document = 'soul' AND version = 2");
+    await pool.query("UPDATE bot_souls SET content = 'outro texto' WHERE bot_id = $1", [bots.Instrucoes]);
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/Preserve a Alma/);
+    await pool.query("UPDATE bot_souls SET content = 'Só instruções.' WHERE bot_id = $1", [bots.Instrucoes]);
+    // Um cartão da Alma na conversa também segura o rollback (o código antigo não saberia desenhá-lo).
+    const conversation = (await pool.query<{ id: string }>('INSERT INTO conversations (bot_id, created_at) VALUES ($1, now()) RETURNING id', [bots.Ambos])).rows[0]!.id;
+    const card = (await pool.query<{ id: string }>("INSERT INTO messages (conversation_id, role, kind, status, content, data, created_at) VALUES ($1, 'system', 'card', 'done', '', '{\"type\":\"soul_updated\"}', now()) RETURNING id", [conversation])).rows[0]!.id;
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/Preserve os cartões/);
+    await pool.query('DELETE FROM messages WHERE id = $1', [card]);
+
+    // Sem perda: o rollback apaga só o que a 0056 criou, roda duas vezes e a reaplicação recria a Alma igual.
+    await pool.query(migration.rollback);
+    await pool.query(migration.rollback);
+    await pool.query('DELETE FROM schema_migrations WHERE id = $1', [migration.id]);
+    expect(await userTables(pool)).not.toContain('bot_souls');
+    expect((await pool.query('SELECT bot_id, version, content FROM memory_versions')).rows).toEqual([{ bot_id: bots.Ambos, version: 1, content: 'fato' }]);
+    expect((await pool.query("SELECT count(*)::int AS total FROM information_schema.columns WHERE (table_name = 'bots' AND column_name = 'named_at') OR (table_name = 'app_settings' AND column_name = 'soul_autolearn')")).rows[0]).toEqual({ total: 0 });
+    expect(await migrateTestDatabase(pool, { migrations: upTo(migration.id) })).toEqual([migration.id]);
+    expect((await souls()).Ambos).toMatchObject({ content: 'Responda curto.\n\n## Objetivo\nFechar o trimestre.', version: 1 });
+  });
+
+  it('0057 acrescenta kept_at aos anexos, e o rollback recusa enquanto houver arquivo guardado na Biblioteca', async () => {
+    const pool = await freshPool();
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0057_library_kept_files')!;
+    await migrateTestDatabase(pool, { migrations: upTo(migration.id) });
+    const column = async () => (await pool.query("SELECT is_nullable FROM information_schema.columns WHERE table_name = 'attachments' AND column_name = 'kept_at'")).rows;
+    expect(await column()).toEqual([{ is_nullable: 'YES' }]);
+    // Arquivo guardado: o rollback recusa (sem `kept_at` a limpeza dos pendentes o apagaria) e nada muda.
+    const conversation = (await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id')).rows[0]!.id;
+    const file = (await pool.query<{ id: string }>("INSERT INTO attachments (conversation_id, kind, name, original_bytes, stored_bytes, extracted_text, kept_at) VALUES ($1, 'document', 'nota.txt', 4, 4, 'nota', now()) RETURNING id", [conversation])).rows[0]!.id;
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/Preserve os arquivos guardados/);
+    expect(await column()).toEqual([{ is_nullable: 'YES' }]);
+    // Sem arquivo guardado, o rollback passa, repete sem erro e a reaplicação devolve a coluna.
+    await pool.query('UPDATE attachments SET kept_at = NULL WHERE id = $1', [file]);
+    await pool.query(migration.rollback);
+    await pool.query(migration.rollback);
+    expect(await column()).toEqual([]);
+    expect((await pool.query('SELECT count(*)::int AS total FROM attachments')).rows[0]).toEqual({ total: 1 });
+    await pool.query(migration.up);
+    expect(await column()).toEqual([{ is_nullable: 'YES' }]);
+  });
+
+  it('0058 transforma as sessões salvas do Chat geral em docs sem agente pelo caminho ativo, respeita os limites dos docs e o rollback apaga só o que criou', async () => {
+    const pool = await freshPool();
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0058_general_chat_sessions_to_docs')!;
+    await migrateTestDatabase(pool, { migrations: MIGRATIONS.filter((candidate) => candidate.id < migration.id) });
+    const conversation = async (fields: { saved?: boolean; title?: string | null; bot?: boolean } = {}) => {
+      const botId = fields.bot ? (await pool.query<{ id: string }>("INSERT INTO bots (id, name, name_key, color, created_at, updated_at) VALUES ($1, 'Alfa', 'alfa', '#60A5FA', now(), now()) RETURNING id", [randomUUID()])).rows[0]!.id : null;
+      return (await pool.query<{ id: string }>('INSERT INTO conversations (bot_id, title, saved, created_at) VALUES ($1, $2, $3, now()) RETURNING id', [botId, botId ? null : (fields.title ?? null), botId ? false : (fields.saved ?? false)])).rows[0]!.id;
+    };
+    const owner = async (conversationId: string, content: string, extra: { parentRunId?: string; versionSeq?: number; runId?: string; opens?: boolean; status?: string } = {}) =>
+      (await pool.query<{ id: string }>(
+        "INSERT INTO messages (conversation_id, role, kind, status, opens_round, run_id, parent_run_id, version_seq, content, created_at) VALUES ($1, 'user', 'text', $2, $3, $4, $5, $6, $7, now()) RETURNING id",
+        [conversationId, extra.status ?? 'done', extra.opens ?? true, extra.runId ?? null, extra.parentRunId ?? null, extra.versionSeq ?? null, content],
+      )).rows[0]!.id;
+    const run = async (conversationId: string, triggerId: string, versionSeq: number | null = null) =>
+      (await pool.query<{ id: string }>("INSERT INTO runs (conversation_id, bot_id, status, input, trigger_message_id, version_seq, created_at) VALUES ($1, NULL, 'completed', 'x', $2, $3, now()) RETURNING id", [conversationId, triggerId, versionSeq])).rows[0]!.id;
+    const reply = async (conversationId: string, runId: string, content: string, kind: 'text' | 'activity' = 'text') => {
+      await pool.query(
+        "INSERT INTO messages (conversation_id, role, kind, status, step, run_id, content, created_at) VALUES ($1, 'assistant', $2, $3, 1, $4, $5, now())",
+        [conversationId, kind, kind === 'text' ? 'done' : 'completed', runId, content],
+      );
+    };
+
+    // Sessão salva com duas versões da primeira mensagem (vale a segunda), uma resposta antiga fora do caminho, uma atividade, um complemento e uma descartada.
+    const plan = await conversation({ saved: true, title: 'Plano' });
+    const first = await owner(plan, 'pergunta antiga', { versionSeq: 1 });
+    await reply(plan, await run(plan, first), 'resposta antiga');
+    const firstNew = await owner(plan, 'pergunta nova', { versionSeq: 2 });
+    const answerRun = await run(plan, firstNew);
+    await reply(plan, answerRun, 'resultado da busca', 'activity');
+    await reply(plan, answerRun, 'resposta nova');
+    const second = await owner(plan, 'segunda', { parentRunId: answerRun });
+    const secondRun = await run(plan, second);
+    await owner(plan, 'complemento', { runId: secondRun, opens: false });
+    await owner(plan, 'descartada', { runId: secondRun, opens: false, status: 'discarded' });
+    await reply(plan, secondRun, 'final');
+    // Sessão salva longa: duas respostas de 60.000 caracteres não cabem num doc só e viram "parte 2"; a sem título vira "Chat geral".
+    const long = await conversation({ saved: true });
+    const longOpen = await owner(long, 'resuma');
+    const longRun = await run(long, longOpen);
+    await reply(long, longRun, 'a'.repeat(60_000));
+    await reply(long, longRun, 'b'.repeat(60_000));
+    // Fora da conversão: sessão temporária, sessão salva vazia e a conversa de um agente.
+    await owner(await conversation({ saved: false, title: 'Temporária' }), 'não vira doc');
+    await conversation({ saved: true, title: 'Vazia' });
+    await owner(await conversation({ bot: true }), 'conversa do agente');
+
+    const docs = async () => (await pool.query<{ title: string; content: string; version: number; updated_by: string }>('SELECT title, content, version, updated_by FROM docs ORDER BY title')).rows;
+    expect(await migrateTestDatabase(pool, { migrations: upTo(migration.id) })).toEqual([migration.id]);
+    const created = await docs();
+    expect(created.map((doc) => doc.title)).toEqual(['Chat geral', 'Chat geral (parte 2)', 'Plano']);
+    expect(created.find((doc) => doc.title === 'Plano')).toEqual({
+      title: 'Plano',
+      content: '**Você:** pergunta nova\n\n**Aion:** resposta nova\n\n**Você:** segunda\n\n**Você:** complemento\n\n**Aion:** final',
+      version: 1,
+      updated_by: 'owner',
+    });
+    expect(created.find((doc) => doc.title === 'Chat geral')?.content).toBe(`**Você:** resuma\n\n**Aion:** ${'a'.repeat(60_000)}`);
+    expect(created.find((doc) => doc.title === 'Chat geral (parte 2)')?.content).toBe(`**Aion:** ${'b'.repeat(60_000)}`);
+    // Sem agente, com a versão 1 no histórico e um recibo só de metadados por doc.
+    expect((await pool.query('SELECT count(*)::int AS total FROM doc_bot_access')).rows[0]).toEqual({ total: 0 });
+    expect((await pool.query("SELECT count(*)::int AS total FROM doc_versions WHERE version = 1 AND author = 'owner'")).rows[0]).toEqual({ total: 3 });
+    const receipts = (await pool.query<{ result: Record<string, unknown> }>("SELECT result FROM doc_mutation_receipts WHERE actor = 'migration:0058' ORDER BY result->>'part'")).rows;
+    expect(receipts).toHaveLength(3);
+    for (const receipt of receipts) expect(Object.keys(receipt.result).sort()).toEqual(['conversationId', 'part']);
+    // Repetível: o SQL de novo não duplica, e as sessões continuam intactas.
+    await pool.query(migration.up);
+    expect(await docs()).toHaveLength(3);
+    expect((await pool.query('SELECT count(*)::int AS total FROM conversations WHERE bot_id IS NULL')).rows[0]).toEqual({ total: 4 });
+
+    // Rollback: recusa enquanto o dono tiver editado um dos docs; sem edição, apaga só os docs dela, repete sem erro e a reaplicação os recria.
+    await pool.query("INSERT INTO docs (id, title, content, updated_by) VALUES ($1, 'Do dono', 'texto', 'owner')", [randomUUID()]);
+    await pool.query("UPDATE docs SET version = 2 WHERE title = 'Plano'");
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/Preserve os docs das sessões do Chat geral/);
+    expect(await docs()).toHaveLength(4);
+    await pool.query("UPDATE docs SET version = 1 WHERE title = 'Plano'");
+    await pool.query(migration.rollback);
+    await pool.query(migration.rollback);
+    expect((await docs()).map((doc) => doc.title)).toEqual(['Do dono']);
+    expect((await pool.query("SELECT count(*)::int AS total FROM doc_mutation_receipts WHERE actor = 'migration:0058'")).rows[0]).toEqual({ total: 0 });
+    await pool.query(migration.up);
+    expect((await docs()).map((doc) => doc.title)).toEqual(['Chat geral', 'Chat geral (parte 2)', 'Do dono', 'Plano']);
+
+    // Sem vagas para as partes: para com o erro e não grava nada.
+    await pool.query(migration.rollback);
+    await pool.query("INSERT INTO docs (id, title, updated_by) SELECT gen_random_uuid(), 'Ocupa ' || n, 'owner' FROM generate_series(1, 98) n");
+    await expect(pool.query(migration.up)).rejects.toThrow(/precisam de 3 docs novos e só há 1 vaga\(s\)/);
+    expect((await pool.query('SELECT count(*)::int AS total FROM docs')).rows[0]).toEqual({ total: 99 });
+    expect((await pool.query("SELECT count(*)::int AS total FROM doc_mutation_receipts WHERE actor = 'migration:0058'")).rows[0]).toEqual({ total: 0 });
+  });
+
   it('0041 acrescenta o modelo do resumo (nulo, com CHECK de tamanho) sem tocar no resto de app_settings, e o rollback remove só essa coluna', async () => {
     const pool = await freshPool();
     const migration = MIGRATIONS.find((candidate) => candidate.id === '0041_summary_model')!;

@@ -1,9 +1,8 @@
 // Prova de que o worker se conecta à fila e a consome: um job `system.ping` enviado por outro cliente do
-// pg-boss é concluído pelo worker. Prova também o job diário de retenção da memória (T8: agendado e executado), o das versões dos docs (phase 14, passo 2: idem), o de retenção das sessões do
-// chat geral (T12: agendado e executado, apaga só a sessão temporária vencida) e que o worker
-// recusa subir sem DATABASE_URL. Prova também o agendador das rotinas (T9): uma rotina vencida no banco vira uma execução na fila do bot, e a limpeza fria (phase 11, T7):
+// pg-boss é concluído pelo worker. Prova também o job diário de retenção da memória (T8: agendado e executado), o das versões dos docs (phase 14, passo 2: idem) e que o worker
+// recusa subir sem DATABASE_URL. Prova também que a partida tira o agendamento órfão `chat.retention` do Chat geral removido. Prova também o agendador das rotinas (T9): uma rotina vencida no banco vira uma execução na fila do bot, e a limpeza fria (phase 11, T7):
 // o laço do worker marca, sozinho, os resultados antigos da conversa que esfriou e não toca a quente.
-import { CHAT_RETENTION_CRON, CHAT_RETENTION_QUEUE, DOC_RETENTION_CRON, DOC_RETENTION_QUEUE, MEMORY_RETENTION_CRON, MEMORY_RETENTION_QUEUE, MigrationError, SYSTEM_PING_QUEUE, createBoss, createPool } from '@aion/core';
+import { DOC_RETENTION_CRON, DOC_RETENTION_QUEUE, MEMORY_RETENTION_CRON, MEMORY_RETENTION_QUEUE, MigrationError, SYSTEM_PING_QUEUE, createBoss, createPool } from '@aion/core';
 import { createTestDatabase, migrateTestDatabase, type TestDatabase } from '@aion/core/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { startWorker, type WorkerRuntime } from './bootstrap';
@@ -55,6 +54,28 @@ describe('worker e fila', () => {
       expect((await pool.query('SELECT id FROM attachments WHERE conversation_id=$1', [conversation])).rows).toEqual([{ id: fresh }]);
     } finally { await client.stop({ graceful: false, timeout: 2_000 }); await pool.end(); }
   });
+  it('na partida, tira o agendamento e a fila `chat.retention` que a versão com o Chat geral deixou no banco do pg-boss, e partir de novo não falha', async () => {
+    const client = createBoss(database.url, 'worker-test-legacy-chat-client');
+    let second: WorkerRuntime | undefined;
+    try {
+      await client.start();
+      await client.createQueue('chat.retention');
+      await client.schedule('chat.retention', '45 3 * * *', null, { tz: 'America/Sao_Paulo' });
+      await client.send('chat.retention', {});
+      expect(await client.getSchedules('chat.retention')).toHaveLength(1);
+      for (let run = 0; run < 2; run++) {
+        second = await startWorker({ NODE_ENV: 'test', DATABASE_URL: database.url, AION_MASTER_KEY: MASTER_KEY, LOG_LEVEL: 'silent' });
+        await second.close();
+        second = undefined;
+        expect(await client.getQueue('chat.retention')).toBeNull();
+        expect(await client.getSchedules('chat.retention')).toEqual([]);
+      }
+    } finally {
+      await second?.close();
+      await client.stop({ graceful: false, timeout: 2_000 });
+    }
+  });
+
   it('consome jobs da fila de sistema e conclui o ping enviado por outro cliente', async () => {
     const client = createBoss(database.url, 'worker-test-client');
     await client.start();
@@ -138,42 +159,6 @@ describe('worker e fila', () => {
       const left = async (docId: string) => (await pool.query<{ min: number; total: string }>('SELECT min(version), count(*) AS total FROM doc_versions WHERE doc_id = $1', [docId])).rows[0];
       expect(await left(many)).toMatchObject({ min: 6, total: '50' });
       expect(await left(few)).toMatchObject({ min: 1, total: '10' });
-    } finally {
-      await client.stop({ graceful: false, timeout: 2_000 });
-      await pool.end();
-    }
-  });
-
-  it('agenda a retenção diária das sessões do chat geral e executa o job: apaga a sessão temporária vencida e mantém a salva, a recente e a conversa de bot', async () => {
-    const pool = createPool(database.url, { applicationName: 'worker-test-chat', max: 2 });
-    const client = createBoss(database.url, 'worker-test-chat-client');
-    try {
-      const session = async (days: number, saved: boolean): Promise<string> =>
-        (await pool.query<{ id: string }>('INSERT INTO conversations (created_at, saved) VALUES (now() - make_interval(days => $1), $2) RETURNING id', [days, saved])).rows[0]!.id;
-      const expired = await session(8, false);
-      const savedOld = await session(30, true);
-      const recent = await session(2, false);
-      const bot = await pool.query<{ id: string }>(
-        `INSERT INTO bots (name, name_key, color, created_at, updated_at) VALUES ('Antigo', 'antigo', '#60A5FA', now(), now()) RETURNING id`,
-      );
-      const botConversation = (
-        await pool.query<{ id: string }>("INSERT INTO conversations (bot_id, created_at) VALUES ($1, now() - interval '90 days') RETURNING id", [bot.rows[0]!.id])
-      ).rows[0]!.id;
-
-      await client.start();
-      const schedules = await client.getSchedules(CHAT_RETENTION_QUEUE);
-      expect(schedules).toHaveLength(1);
-      expect(schedules[0]).toMatchObject({ name: CHAT_RETENTION_QUEUE, cron: CHAT_RETENTION_CRON });
-
-      const id = await client.send(CHAT_RETENTION_QUEUE, {});
-      let state = 'created';
-      for (let i = 0; i < 40 && state !== 'completed'; i += 1) {
-        state = (await client.getJobById(CHAT_RETENTION_QUEUE, id!))?.state ?? 'ausente';
-        if (state !== 'completed') await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-      expect(state).toBe('completed');
-      const left = (await pool.query<{ id: string }>('SELECT id FROM conversations WHERE id = ANY($1::uuid[])', [[expired, savedOld, recent, botConversation]])).rows.map((row) => row.id);
-      expect(left.sort()).toEqual([savedOld, recent, botConversation].sort());
     } finally {
       await client.stop({ graceful: false, timeout: 2_000 });
       await pool.end();

@@ -1,6 +1,6 @@
 'use client';
 
-// Olhar da Faísca que segue o cursor: o hook de cliente das telas de destaque, a conversa vazia (do bot e do Chat geral) e o login. Quem usa
+// Olhar da Faísca que segue o cursor: o hook de cliente das telas de destaque, a conversa vazia do agente e o login. Quem usa
 // guarda o elemento da Faísca num `ref`, chama `useGaze(ref)` e entrega o resultado à prop `gaze` da `Faisca` (ou do `BotAvatar`):
 //
 //   const ref = useRef<HTMLDivElement>(null);

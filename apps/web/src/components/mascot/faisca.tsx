@@ -7,9 +7,10 @@
 // Quem não tem bot nem é o Aion não usa a Faísca (ver `BotAvatar`, o ponto único de escolha entre a Faísca e o marcador de inicial).
 // Estado: sempre o que `mascotStateOfRunStatus` e `botRunStateOf` (packages/shared/src/live-state.ts) devolvem; a tela não inventa estado.
 // Níveis: 48 px ou mais completo (pelo, miolo e brilho da estrela, dedinhos, ícone flutuante); de 24 a 47 px liso; abaixo de 24 px o avatar do bot é o
-// marcador de inicial e o Chat geral nunca usa marcador (decisão do design). O estado também sempre vai em texto ao lado: a Faísca é decorativa.
-// Movimento: só `working` e `waiting` rodam laços, e nunca com `still` (listas e qualquer Faísca que não seja o foco da tela). `enter` anima a entrada
-// uma vez (login, estados vazios, erros); `gaze` desloca o rosto em direção ao cursor (só ocioso e aguardando; ver use-gaze.ts). Com
+// marcador de inicial e o Aion nunca usa marcador (decisão do design). O estado também sempre vai em texto ao lado: a Faísca é decorativa.
+// Movimento: só `working` e `waiting` rodam laços, salvo com `alive` (A4: o perfil e o topo da conversa, onde a Faísca respira em qualquer estado), e nunca
+// com `still` (listas e qualquer Faísca que não seja o foco da tela). `enter` anima a entrada uma vez (login, estados vazios, erros); `hop` é um contador de
+// pulos: cada valor novo acima de zero toca o pulo uma vez (o toque na Faísca do perfil); `gaze` desloca o rosto em direção ao cursor (só ocioso e aguardando; ver use-gaze.ts). Com
 // `prefers-reduced-motion` nada se mexe (a regra global de globals.css zera as animações) e os "z" do sono continuam visíveis.
 // Acessibilidade: `aria-hidden` sem rótulo; com `label` vira uma imagem nomeada.
 import type { CSSProperties } from 'react';
@@ -30,6 +31,10 @@ export interface FaiscaProps {
   still?: boolean;
   /** Anima a entrada (pop com leve salto), uma vez ao montar. Para telas vazias, login e erros. */
   enter?: boolean;
+  /** Laços de movimento em qualquer estado (A4), para a Faísca que é o foco da tela (perfil e topo da conversa). `still` vence. */
+  alive?: boolean;
+  /** Contador de pulos: cada valor novo acima de zero toca o pulo uma vez (toque na Faísca viva). Zero ou ausente, nenhum pulo. */
+  hop?: number;
   /** Para onde olhar, de -1 a 1 em cada eixo. Só vale ocioso ou aguardando; `null` deixa o olhar à frente. */
   gaze?: { x: number; y: number } | null;
   className?: string;
@@ -37,7 +42,7 @@ export interface FaiscaProps {
 
 const clamp1 = (value: number): number => Math.max(-1, Math.min(1, value));
 
-export function Faisca({ color = FAISCA_AION_COLOR, state = 'idle', size = 96, label, still = false, enter = false, gaze = null, className }: FaiscaProps) {
+export function Faisca({ color = FAISCA_AION_COLOR, state = 'idle', size = 96, label, still = false, enter = false, alive = false, hop = 0, gaze = null, className }: FaiscaProps) {
   const rich = faiscaDetailOf(size) === 'full';
   // O filtro de pelo precisa de um id próprio por desenho (vários podem estar na mesma página); `useId` traz ":" e "«", que não servem em `url(#...)`.
   const furId = `faisca-fur-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
@@ -55,7 +60,7 @@ export function Faisca({ color = FAISCA_AION_COLOR, state = 'idle', size = 96, l
       className={cn('faisca', className)}
       data-state={state}
       data-detail={rich ? 'full' : 'small'}
-      data-still={faiscaMoves(state, still) ? undefined : ''}
+      data-still={faiscaMoves(state, still, alive) ? undefined : ''}
       data-enter={enter ? '' : undefined}
       data-look={looking ? '' : undefined}
       role={label ? 'img' : undefined}
@@ -64,7 +69,8 @@ export function Faisca({ color = FAISCA_AION_COLOR, state = 'idle', size = 96, l
       focusable="false"
     >
       {rich ? <FaiscaFurFilter id={furId} /> : null}
-      <g className="fa-enter">
+      {/* O `key` remonta o grupo a cada pulo, para a animação de uma vez tocar de novo sem estado de animação no componente. */}
+      <g className="fa-enter" key={hop} data-hop={hop > 0 && !still ? '' : undefined}>
         <ellipse className="fa-ground" cx="60" cy="114" rx="31" ry="4.2" />
         <g className="fx-bob">
           <FaiscaAntenna state={state} rich={rich} />

@@ -1,7 +1,6 @@
 'use client';
 
-// Hook da presença e leitura da conversa aberta (phase 3, T2; F1/A2): liga o informante de `presence.ts` aos eventos da página. Usado por
-// `useConversation`, então vale igual para a conversa do bot e para a sessão do Chat geral.
+// Hook da presença e leitura da conversa aberta (phase 3, T2; F1/A2): liga o informante de `presence.ts` aos eventos da página. Usado por `useConversation`.
 //
 // Eventos: `visibilitychange`, `focus` e `blur` reconferem visibilidade e foco; `pagehide` (fechar, recarregar, ir para outro site ou entrar
 // no bfcache) encerra na hora, com a requisição `keepalive`; `pageshow` (voltar do bfcache) reconfere. Trocar de conversa ou desmontar a tela
@@ -10,10 +9,13 @@
 // Toda leitura aceita pelo servidor também apaga a bolinha de não lido desta conversa nos stores das listas (phase 3, F4: "na hora em que a conversa é
 // lida neste aparelho"), sem esperar o próximo ciclo de releitura. Estar presente (conversa aberta, visível e em foco) também fecha as notificações dela neste
 // aparelho (phase 16, A10; `close-notifications.ts`): o dono já está vendo o que elas avisavam.
+// Com o modal de Configurações aberto (`?config=`) a conversa fica por baixo, coberta: não conta como presença (NOTIF-01, "visível e em foco"). Isso também
+// evita renovar a presença de um agente que o dono acabou de excluir pelo editor do modal.
+import { useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
+import { SETTINGS_PARAM } from '@/components/settings/settings-sections';
 import { ApiError } from '@/lib/api-client';
 import { markBotRead } from '@/components/bots/bots-store';
-import { markChatSessionRead } from '@/components/chat/chat-store';
 import { useSession } from '@/lib/session-context';
 import { reportPresence, type ConversationSource } from './conversation-api';
 import { closeConversationNotifications } from '@/components/push/close-notifications';
@@ -22,6 +24,7 @@ import { createPresenceReporter, type PresenceOutcome } from './presence';
 /** Informa presença e leitura desta conversa enquanto `ready` (conversa carregada); `readThrough` é a mensagem mais recente mostrada. */
 export function usePresence(source: ConversationSource, readThrough: string | null, ready: boolean): void {
   const { csrfToken } = useSession();
+  const covered = useSearchParams().has(SETTINGS_PARAM);
   // A leitura muda a cada mensagem; o informante a lê na hora de cada envio sem se refazer (nem reiniciar a presença).
   const latestRead = useRef(readThrough);
   useEffect(() => {
@@ -33,7 +36,7 @@ export function usePresence(source: ConversationSource, readThrough: string | nu
     const report = async (present: boolean, read: string | null): Promise<PresenceOutcome> => {
       try {
         await reportPresence(source, present, read, csrfToken);
-        if (read !== null) (source.kind === 'bot' ? markBotRead : markChatSessionRead)(source.id);
+        if (read !== null) markBotRead(source.botId);
         if (present) void closeConversationNotifications(source);
         return 'ok';
       } catch (error) {
@@ -43,7 +46,7 @@ export function usePresence(source: ConversationSource, readThrough: string | nu
     };
     const reporter = createPresenceReporter({
       report,
-      isActive: () => document.visibilityState === 'visible' && document.hasFocus(),
+      isActive: () => !covered && document.visibilityState === 'visible' && document.hasFocus(),
       readThrough: () => latestRead.current,
     });
 
@@ -61,5 +64,5 @@ export function usePresence(source: ConversationSource, readThrough: string | nu
       window.removeEventListener('pageshow', reporter.sync);
       reporter.stop();
     };
-  }, [source, csrfToken, ready]);
+  }, [source, csrfToken, ready, covered]);
 }

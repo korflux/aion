@@ -267,11 +267,11 @@ describe('Anthropic pela API (phase 17; A1, A3, A4, A6)', () => {
       expect(json<Entry>(tested).test).toMatchObject({ status: 'ok', effortLevels: ['low', 'medium', 'high', 'xhigh', 'max'] });
       expect(anthropicCalls().slice(before).every((request) => request.key === ANTHROPIC_KEY && request.bearer === false)).toBe(true);
       expect((await send('PATCH', '/api/models/favorite', { model: 'anthropic/claude-haiku-5-5', favorite: true })).statusCode).toBe(200);
-      const bot = await send('POST', '/api/bots', { name: 'Bot Claude', color: '#60A5FA', instructions: '', model: 'anthropic/claude-haiku-5-5', effort: 'high', stepLimit: 25 });
+      const bot = await send('POST', '/api/bots', { name: 'Bot Claude', color: '#60A5FA', model: 'anthropic/claude-haiku-5-5', effort: 'high', stepLimit: 25 });
       expect(bot.statusCode).toBe(201);
       expect(json<{ model: string; effort: string }>(bot)).toMatchObject({ model: 'anthropic/claude-haiku-5-5', effort: 'high' });
       // O modelo sem a lista dele, ou de outro provedor com o id errado, é recusado sem chegar ao provedor.
-      expect(errorOf(await send('POST', '/api/bots', { name: 'Bot X', color: '#60A5FA', instructions: '', model: 'anthropic/glm-5.1', effort: null, stepLimit: 25 })).code).toBe('MODEL_UNAVAILABLE');
+      expect(errorOf(await send('POST', '/api/bots', { name: 'Bot X', color: '#60A5FA', model: 'anthropic/glm-5.1', effort: null, stepLimit: 25 })).code).toBe('MODEL_UNAVAILABLE');
 
       // A4: remover a chave da Anthropic registra só a máscara, tira o provedor do catálogo e nenhuma chamada sai com a chave removida.
       expect((await send('DELETE', '/api/credentials/anthropic')).statusCode).toBe(204);

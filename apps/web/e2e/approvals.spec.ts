@@ -3,8 +3,8 @@
 // envia e lista na mesma etapa, [github] abre uma issue (ver packages/core/src/testing/fake-upstreams.ts).
 //
 // Cobre: o cartão pendente (ação, app, parâmetros, "Expira em", selo "Aguardando aprovação" e badge da barra), permitir uma vez
-// por teclado (Enter no botão), negar, sempre permitir pelo menu (e a regra aparecendo na seção "Aprovações do bot", onde também
-// se altera e se remove), a tela Aprovações (grupos por app, controle segmentado com setas, busca, bots com regra própria), parar a
+// por teclado (Enter no botão), negar, sempre permitir pelo menu (e a regra aparecendo na seção "Aprovações do agente", onde também
+// se altera e se remove), as regras globais na seção Permissões de Configurações (grupos por app, controle segmentado com setas, busca, bots com regra própria), parar a
 // execução que espera, o badge com 3 pendências e o layout em 375 px, com axe em cada estado. A chave do Composio e as regras
 // são estado global, então o arquivo é serial e roda no projeto `chromium-approvals`, depois da conversa.
 //
@@ -28,6 +28,8 @@ import {
   faiscaLook,
   releaseConnectorAccounts,
   runningAnimations,
+  openHomePending,
+  openSettings,
   openWorkLine,
   test,
   watchPage,
@@ -74,7 +76,7 @@ test('D7: categoria interna de tabelas permite, nega e sempre permite sem amplia
   const subsequent = await propose('Executado pela regra do bot');
   await expect.poll(async () => (await records()).some((row) => row.id === subsequent.id)).toBe(false);
   await expect(pendingCard(page)).toHaveCount(0);
-  await page.goto('/aprovacoes');
+  await openSettings(page, 'permissoes');
   const group = page.getByRole('region', { name: 'Tabelas do Aion', exact: true });
   await expect(group).toContainText('Categorias internas do Aion.');
   await page.setViewportSize({ width: 375, height: 812 }); await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await attachShot(page, info, 'T7-D7-regras-375');
@@ -99,7 +101,7 @@ async function prepare(page: Page): Promise<void> {
   await ensureCredential(page, 'connector', CONNECTOR_KEY, { replace });
   credentialsSeeded = true;
   const headers = await apiHeaders(page);
-  // A ação só consta na lista depois que a tela Aprovações a registra (ou de um uso); antes disso a regra global não existe e o PUT é ignorado.
+  // A ação só consta na lista depois que a seção Permissões a registra (ou de um uso); antes disso a regra global não existe e o PUT é ignorado.
   await page.context().request.put(`${ORIGIN}/api/approval-rules/${SEND_EMAIL}`, { headers, data: { value: 'neutral' } });
 }
 
@@ -113,7 +115,7 @@ async function createBot(page: Page, name: string, color = '#60A5FA', model = 'o
   const headers = await apiHeaders(page);
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers,
-    data: { name: unique, color, instructions: '', model, effort: null, stepLimit: 25 },
+    data: { name: unique, color, model, effort: null, stepLimit: 25 },
   });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   const botId = ((await response.json()) as { id: string }).id;
@@ -217,7 +219,7 @@ test('o cartão pendente mostra a ação e pausa a execução; permitir uma vez 
   await expect(headerBadge(page)).toBeVisible();
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Aguardando aprovação')).toBeVisible();
   await expect(page.getByTestId('approvals-badge')).toHaveText('1');
-  await expect(page.getByRole('link', { name: 'Aprovações, 1 pendente' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Agentes, 1 pendente/ })).toBeVisible(); // o número de pendentes vai no ícone Agentes (plano "agentes com perfil")
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-pendente-1440');
 
@@ -260,9 +262,8 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-conta-1440');
 
-  // "Aguardando você": a mesma conta na linha da pendência.
-  await page.goto('/aprovacoes');
-  const waiting = page.getByRole('region', { name: 'Aguardando você' });
+  // "Aguardando você" (no Início): a mesma conta na linha da pendência.
+  const waiting = await openHomePending(page);
   const row = waiting.getByRole('link').filter({ hasText: uniqueBotName('Conta própria') });
   await expect(row).toContainText('Send Email');
   await expect(row.getByText(accountNote, { exact: true })).toBeVisible();
@@ -303,7 +304,7 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   await expect(accounts.getByText('Ativa', { exact: true })).toBeVisible();
   await expect(accounts.getByRole('button')).toHaveCount(0);
   await expect(accounts.getByRole('checkbox')).toHaveCount(0);
-  await expect(accounts.getByRole('link', { name: 'Configurações → Conexões' })).toHaveAttribute('href', '/configuracoes/conexoes');
+  await expect(accounts.getByRole('link', { name: 'Configurações → Conexões' })).toHaveAttribute('href', '?config=conexoes'); // troca a seção do modal (Agentes, com o editor) por Conexões, sobre a mesma conversa
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await accounts.scrollIntoViewIfNeeded(); // a seção fica abaixo da dobra do editor: a captura precisa mostrá-la
@@ -318,7 +319,7 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   // Bot sem nenhuma conta liberada: a seção diz que nenhuma está liberada (e que ele não usa o Composio).
   const bare = await createBot(page, 'Sem conta', '#9CA3AF', 'opencode/glm-5.1', []);
   await page.goto(`/bots/${bare}/editar`);
-  await expect(page.getByRole('region', { name: 'Contas do conector' }).getByText('Nenhuma conta liberada a este bot.')).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Contas do conector' }).getByText('Nenhuma conta liberada a este agente.')).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -350,9 +351,9 @@ test('negar não executa e o bot decide; "sempre permitir" grava a regra no bot,
 
   // Editor do bot: a regra própria aparece, muda no controle segmentado (por teclado) e some ao remover.
   await page.goto(`/bots/${trusting}/editar`);
-  const section = page.getByRole('region', { name: 'Aprovações do bot' });
+  const section = page.getByRole('region', { name: 'Aprovações do agente' });
   await expect(section.getByText(SEND_EMAIL)).toBeVisible();
-  const group = section.getByRole('radiogroup', { name: 'Regra do bot para Send Email · Gmail' });
+  const group = section.getByRole('radiogroup', { name: 'Regra do agente para Send Email · Gmail' });
   await expect(group.getByRole('radio', { name: 'Permitir' })).toBeChecked();
   await group.getByRole('radio', { name: 'Permitir' }).focus();
   await page.keyboard.press('ArrowRight');
@@ -360,11 +361,11 @@ test('negar não executa e o bot decide; "sempre permitir" grava a regra no bot,
   await expect(page.getByText('Regra de Send Email · Gmail: Perguntar')).toBeVisible();
   await expectNoA11yViolations(page);
   await section.getByRole('button', { name: 'Remover regra de Send Email · Gmail' }).click();
-  await expect(section.getByText('Este bot segue as regras globais.')).toBeVisible();
+  await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   expect(problems).toEqual([]);
 });
 
-test('a tela Aprovações agrupa as ações por app, mostra os bots com regra própria e altera a regra global', async ({ page }, testInfo) => {
+test('Permissões (Configurações) agrupa as ações por app, mostra os bots com regra própria e altera a regra global', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await prepare(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -384,12 +385,11 @@ test('a tela Aprovações agrupa as ações por app, mostra os bots com regra pr
     expect(rule.status()).toBe(200);
   }
 
-  await page.goto('/bots');
-  await page.getByRole('link', { name: 'Aprovações', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Aprovações', level: 1 })).toBeVisible();
-  await expect(page.getByText('A regra do bot sempre prevalece. Neutro deixa cada bot decidir.')).toBeVisible();
-  // O título está dentro da mesma coluna do conteúdo (alinhado à esquerda dela), e não na borda da tela.
-  const titleBox = await page.getByRole('heading', { name: 'Aprovações', level: 1 }).boundingBox();
+  // As regras globais por ação ficam na seção Permissões do modal de Configurações (a tela /aprovacoes saiu; as pendências estão no Início e no perfil do agente).
+  await openSettings(page, 'permissoes');
+  await expect(page.getByText('A regra do agente sempre prevalece. Neutro deixa cada agente decidir.')).toBeVisible();
+  // O título das regras está na mesma coluna do conteúdo (alinhado à esquerda dela), e não na borda do painel.
+  const titleBox = await page.getByRole('dialog').getByRole('heading', { name: 'Regras globais', level: 2, exact: true }).boundingBox();
   const searchBox = await page.getByRole('textbox', { name: 'Buscar ação' }).boundingBox();
   expect(Math.abs((titleBox?.x ?? 0) - (searchBox?.x ?? 999)), 'alinhamento do título com a coluna').toBeLessThanOrEqual(2);
   await expect(page.getByRole('heading', { name: 'Gmail', level: 3 })).toBeVisible();
@@ -437,12 +437,11 @@ test('a tela Aprovações agrupa as ações por app, mostra os bots com regra pr
   expect(problems).toEqual([]);
 });
 
-test('a tela Aprovações já lista as ações que nenhum bot usou e a regra pode ser definida antes do primeiro uso (T25)', async ({ page }, testInfo) => {
+test('Permissões (Configurações) já lista as ações que nenhum bot usou e a regra pode ser definida antes do primeiro uso (T25)', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await prepare(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/aprovacoes');
-  await expect(page.getByRole('heading', { name: 'Aprovações', level: 1 })).toBeVisible();
+  await openSettings(page, 'permissoes');
   // Nenhum teste deste projeto usa GMAIL_FETCH_EMAILS: a ação só consta porque o catálogo do Composio é registrado ao abrir a tela.
   const row = page.getByRole('listitem').filter({ hasText: 'GMAIL_FETCH_EMAILS' });
   await expect(row).toContainText('Fetch Emails · Gmail');
@@ -528,20 +527,16 @@ test('o badge conta as pendências de todos os bots e o cartão cabe em 375 px',
   // /bots abre a conversa de um bot: espera ela aparecer (com os cartões já entrando) antes do axe.
   await expect(page.getByRole('log', { name: 'Conversa' })).toBeVisible();
   await expect(page.getByTestId('approvals-badge')).toHaveText('3');
-  await expect(page.getByRole('link', { name: 'Aprovações, 3 pendentes' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Agentes, 3 pendentes/ })).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'badge-3-pendencias-1440');
 
-  // Aprovações (phase 5, T4): "Aguardando você" NO TOPO, com as 3 pendências (uma por bot), acima das regras globais; cada item abre a conversa do bot já no cartão.
-  await page.goto('/aprovacoes');
-  const waiting = page.getByRole('region', { name: 'Aguardando você' });
-  await expect(waiting.getByRole('link')).toHaveCount(3);
+  // Início: "Aguardando você" com as 3 pendências (uma por bot; as duas além da primeira por "Ver todas"); cada item abre a conversa do bot já no cartão.
+  const waiting = await openHomePending(page);
+  await expect(waiting.getByRole('list').getByRole('link')).toHaveCount(3);
   for (const name of ['Um', 'Dois', 'Três']) await expect(waiting.getByRole('link').filter({ hasText: uniqueBotName(name) })).toContainText('Send Email');
-  const waitingBox = (await waiting.boundingBox())!;
-  const rulesTitleBox = (await page.getByRole('heading', { level: 2, name: 'Regras globais' }).boundingBox())!;
-  expect(waitingBox.y + waitingBox.height, '"Aguardando você" fica acima das regras globais').toBeLessThanOrEqual(rulesTitleBox.y);
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'aprovacoes-aguardando-3-1440');
+  await attachShot(page, testInfo, 'inicio-aguardando-3-1440');
   await waiting.getByRole('link').filter({ hasText: uniqueBotName('Dois') }).click();
   await expect(page).toHaveURL(new RegExp(`/bots/${bots[1]}\\?mensagem=\\d+$`));
   const cardMessage = new URL(page.url()).searchParams.get('mensagem') ?? '';
@@ -578,9 +573,8 @@ test('o badge conta as pendências de todos os bots e o cartão cabe em 375 px',
   await expect
     .poll(async () => ((await (await page.context().request.get(`${ORIGIN}/api/approvals/pending-count`, { headers })).json()) as { count: number }).count, { timeout: 20_000 })
     .toBe(0);
-  await page.goto('/aprovacoes');
-  await expect(page.getByRole('region', { name: 'Aguardando você' })).toContainText('Nada aguardando você.'); // sem pendências: o texto no lugar dos itens
-  await expect(page.getByRole('region', { name: 'Aguardando você' }).getByRole('link')).toHaveCount(0);
+  // Sem pendências o Início não desenha a seção.
+  await expect(await openHomePending(page)).toHaveCount(0);
   await page.goto('/bots');
   await expect(page.getByTestId('approvals-badge')).toHaveCount(0);
   expect(problems).toEqual([]);
@@ -678,9 +672,8 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
   await page.setViewportSize({ width: 1440, height: 900 });
   const botId = await createBot(page, 'Em lote', '#4ADE80');
 
-  // Tela Aprovações: o total de ações conhecidas é o das linhas da lista; o lote vale para todas, mesmo com a busca filtrando.
-  await page.goto('/aprovacoes');
-  await expect(page.getByRole('heading', { name: 'Aprovações', level: 1 })).toBeVisible();
+  // Permissões (Configurações): o total de ações conhecidas é o das linhas da lista; o lote vale para todas, mesmo com a busca filtrando.
+  await openSettings(page, 'permissoes');
   const rows = page.getByRole('radiogroup', { name: /^Regra global de / });
   await expect(rows.first()).toBeVisible();
   const total = await rows.count();
@@ -722,28 +715,28 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
 
   // Editor do bot: sem regra nenhuma o lote cria a regra própria em TODAS as ações, que a lista passa a mostrar; "Neutro tudo" remove todas.
   await page.goto(`/bots/${botId}/editar`);
-  const section = page.getByRole('region', { name: 'Aprovações do bot' });
-  await expect(section.getByText('Este bot segue as regras globais.')).toBeVisible();
+  const section = page.getByRole('region', { name: 'Aprovações do agente' });
+  await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   const botGroup = section.getByRole('group', { name: 'Todas as ações' });
   await expect(botGroup.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Neutro tudo']);
-  const botRows = section.getByRole('radiogroup', { name: /^Regra do bot para / });
+  const botRows = section.getByRole('radiogroup', { name: /^Regra do agente para / });
   await botGroup.getByRole('button', { name: 'Perguntar tudo' }).click();
   await expect(page.getByText('Regra de todas as ações: Perguntar')).toBeVisible();
   await expect(botRows).toHaveCount(total);
   await expect(section.getByRole('radio', { name: 'Perguntar', checked: true })).toHaveCount(total);
   await botGroup.getByRole('button', { name: 'Permitir tudo' }).click();
-  await expect(page.getByRole('dialog', { name: 'Permitir tudo?' })).toContainText('Este bot passa a executar todas as ações conhecidas sem pedir aprovação');
+  await expect(page.getByRole('dialog', { name: 'Permitir tudo?' })).toContainText('Este agente passa a executar todas as ações conhecidas sem pedir aprovação');
   await page.getByRole('dialog', { name: 'Permitir tudo?' }).getByRole('button', { name: 'Permitir tudo' }).click();
   await expect(section.getByRole('radio', { name: 'Permitir', checked: true })).toHaveCount(total);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'editor-bot-tudo-1440');
-  // A tela Aprovações mostra o bot com regra própria em todas as ações (e a Faísca dele), e o "Neutro tudo" do bot as remove.
-  await page.goto('/aprovacoes');
+  // Permissões mostra o bot com regra própria em todas as ações (e a Faísca dele), e o "Neutro tudo" do bot as remove.
+  await openSettings(page, 'permissoes');
   await expect(page.getByText('Regra própria em:')).toHaveCount(total);
   await page.goto(`/bots/${botId}/editar`);
   await section.getByRole('button', { name: 'Neutro tudo' }).click();
-  await expect(page.getByText('Regras do bot removidas: vale a global')).toBeVisible();
-  await expect(section.getByText('Este bot segue as regras globais.')).toBeVisible();
+  await expect(page.getByText('Regras do agente removidas: vale a global')).toBeVisible();
+  await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   await expect(botRows).toHaveCount(0);
 
   // 375 px: os quatro botões em duas colunas, sem rolagem horizontal, com área de toque de 40 px.
@@ -753,7 +746,7 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
   expect(heights).toEqual([40, 40, 40, 40]);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'editor-bot-tudo-375');
-  await page.goto('/aprovacoes');
+  await openSettings(page, 'permissoes');
   await expect(page.getByRole('group', { name: 'Todas as ações' })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);

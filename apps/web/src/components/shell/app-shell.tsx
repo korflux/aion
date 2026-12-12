@@ -1,8 +1,8 @@
 'use client';
 
-// Shell de navegação autenticado (F17; phase 5, T6): barra de ícones + painel + conteúdo no desktop e, abaixo de 768 px, o conteúdo ocupando a tela com a barra inferior
-// (`TabBar`) nas quatro telas de aba. Não há mais cabeçalho do shell no celular: cada tela desenha o próprio cabeçalho (título e ação nas abas; "Voltar" para o pai fixo nas demais,
-// ver `back-link.tsx`), então o shell só reserva a área segura do topo.
+// Shell de navegação autenticado (F17; phase 5, T6): barra de ícones + painel + conteúdo no desktop e, abaixo de 768 px, só o conteúdo, sem barra inferior (A15 do plano
+// "agentes com perfil": o Início lista os agentes e tem a engrenagem no topo). Não há cabeçalho do shell no celular: cada tela desenha o próprio cabeçalho ("Voltar" para o
+// pai fixo, ver `back-link.tsx`), então o shell só reserva a área segura do topo.
 //
 // A troca desktop x mobile é 100 % CSS (`hidden md:flex` / `md:hidden`), então não há salto de layout nem divergência de hidratação. O JS só guarda estado de interação: painel
 // recolhido e largura. Entre 768 e 1024 px o painel começa recolhido (design), até o dono expandir.
@@ -10,23 +10,24 @@
 // Fundo (UI-06): o contêiner do shell é TRANSPARENTE de propósito. O fundo liso da página (`bg-app`) vem do `body` em globals.css, então não há segunda camada de cor aqui. A barra de
 // ícones também é transparente; só o painel lateral leva `bg-panel` (cor lisa), e o conteúdo mostra a página.
 //
-// Baseline mobile (design "Motion e baseline mobile"): altura em `100dvh` (acompanha a barra do navegador), área segura do topo aqui e a de baixo na barra inferior e no composer,
+// Baseline mobile (design "Motion e baseline mobile"): altura em `100dvh` (acompanha a barra do navegador), área segura do topo aqui e a de baixo no composer e nas telas,
 // `overscroll-behavior: none` na raiz e `contain` na área rolável.
 import { usePathname } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { PendingApprovalsProvider } from '@/components/approvals/pending-approvals';
+import { SettingsModal } from '@/components/settings/settings-modal';
 import { SettingsProvider } from '@/components/settings/settings-provider';
 import { NotificationNotice } from '@/components/push/notification-notice';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { IconRail } from './icon-rail';
-import { sectionForPath } from './nav-config';
+import { panelSectionForPath, sectionForPath } from './nav-config';
 import { PANEL_DEFAULT_WIDTH, SectionPanel } from './section-panel';
-import { TabBar } from './tab-bar';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const active = sectionForPath(pathname);
+  const panelSection = panelSectionForPath(pathname);
   const isTablet = useMediaQuery('(min-width: 768px) and (max-width: 1023px)');
 
   // `null` = seguir o padrão do breakpoint (recolhido em tablet); true/false = escolha explícita do dono.
@@ -50,12 +51,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="hidden md:flex">
             <IconRail
               active={active}
+              hasPanel={panelSection !== null}
               panelCollapsed={collapsed}
               onExpandPanel={() => setCollapsedChoice(false)}
             />
-            {active?.panel && !collapsed ? (
+            {panelSection && !collapsed ? (
               <SectionPanel
-                section={active}
+                section={panelSection}
                 width={panelWidth}
                 onCollapse={() => setCollapsedChoice(true)}
                 onResize={setPanelWidth}
@@ -70,10 +72,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               {children}
             </main>
           </div>
-
-          {/* Celular: a barra inferior das quatro abas (some nas demais telas e com o teclado aberto). */}
-          <TabBar />
         </div>
+        {/* O modal de Configurações mora na casca e abre sobre qualquer tela pela query `?config=`. */}
+        <SettingsModal />
       </PendingApprovalsProvider>
       </SettingsProvider>
     </TooltipProvider>

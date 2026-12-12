@@ -2,12 +2,11 @@
 //
 // O checkpoint é um PONTEIRO sobre linhas persistidas (`covered_message_ids`) mais o texto do resumo; compactar nunca apaga nem reescreve o histórico (phase 9).
 // Quando vale (CTX-09): só quando o conteúdo que ele cobre continua o mesmo, linha por linha (`coverage_fingerprint`), a origem de cada fonte continua autorizada
-// (`evidence_provenance`) e, no Chat geral, todas as linhas cobertas ainda estão no caminho ativo. Sistema, memória, Regras Globais, idioma, objetivo, catálogo,
+// (`evidence_provenance`). Sistema, memória, Regras Globais, idioma, objetivo, catálogo,
 // effort e janela NÃO entram: o resumo nunca os contém (são reinjetados atualizados em todo pedido), então editar qualquer um deles não custa um resumo novo.
 import { createHash, randomUUID } from 'node:crypto';
 import { DomainError } from '../errors';
 import type { Queryable } from '../db/pool';
-import { onPathSql, pathIds, readActivePath } from '../conversation/path';
 import type { ChatProtocol, ChatRequest, ChatUsage } from '../models/chat-protocols';
 import { coldMaskedSql, loadContextRows, type ContextRow } from './context';
 import { mergeEvidence, parseEvidence, validateEvidence, type EvidenceProvenance } from './evidence-provenance';
@@ -36,11 +35,9 @@ export function contextFingerprint(value: unknown): string {
 export interface RequestBlockHashes {
   /** Turno de sistema. */
   system: string | null;
-  /** Turno de objetivo do bot (`# Objetivo do bot`); `null` no Chat geral e no pedido de resumo. */
-  objective: string | null;
   /** Lista `tools` enviada, na ordem enviada; `null` quando o pedido não leva ferramentas. */
   tools: string | null;
-  /** Histórico inteiro: todo turno que não é o sistema nem o objetivo, na ordem do pedido. */
+  /** Histórico inteiro: todo turno que não é o sistema, na ordem do pedido. */
   history: string;
   historyTurns: number;
   /** Hash do histórico ANTES de cada turno que abre uma rodada, em ordem: o último é o histórico até o início da rodada atual. */
@@ -52,12 +49,10 @@ export interface RequestBlockHashes {
 
 /** Cabeçalho do turno que abre uma rodada (`currentDataBlock` em `context.ts`); é o que separa as rodadas no pedido, que não carrega `opens_round`. */
 const ROUND_OPENING_PREFIX = '# Dados\n';
-/** Início do turno de objetivo do bot, montado em `RunExecutor.loadContext` (mesma marca de `baseTurns`). */
-const OBJECTIVE_PREFIX = '# Objetivo do bot';
 
 /**
  * Impressão digital de cada bloco do pedido, para separar, nas aberturas de rodada, QUAL bloco quebrou o prefixo que o provedor reaproveita no cache (spec da phase 15, decisão 10):
- * sistema, objetivo, lista de ferramentas e histórico, na ordem em que o provedor os lê, mais o effort. Comparar duas chamadas da mesma conversa mostra o primeiro bloco que difere.
+ * sistema, lista de ferramentas e histórico, na ordem em que o provedor os lê, mais o effort. Comparar duas chamadas da mesma conversa mostra o primeiro bloco que difere.
  *
  * O histórico leva um vetor extra porque `history` sozinho só diz que ele mudou: `historyRoundHashes` guarda o hash do histórico até o início de cada rodada, então se a chamada B estende
  * a A, o histórico de A aparece como prefixo no vetor de B, e se não aparece a quebra está antes; comparar os vetores elemento a elemento diz em qual rodada ela ocorreu. É calculado numa
@@ -67,8 +62,7 @@ const OBJECTIVE_PREFIX = '# Objetivo do bot';
  */
 export function requestBlockHashes(request: Pick<ChatRequest, 'turns' | 'tools' | 'effort'>): RequestBlockHashes {
   const system = request.turns[0]?.role === 'system' ? request.turns[0] : null;
-  const objective = request.turns.find((turn) => turn.role === 'user' && turn.text.startsWith(OBJECTIVE_PREFIX)) ?? null;
-  const history = request.turns.filter((turn) => turn !== system && turn !== objective);
+  const history = request.turns.filter((turn) => turn !== system);
   const prefix = createHash('sha256').update('[');
   const historyRoundHashes: string[] = [];
   history.forEach((turn, index) => {
@@ -77,7 +71,6 @@ export function requestBlockHashes(request: Pick<ChatRequest, 'turns' | 'tools' 
   });
   return {
     system: system && contextFingerprint(system.text),
-    objective: objective && contextFingerprint(objective.text),
     tools: request.tools ? contextFingerprint(request.tools) : null,
     history: prefix.update(']').digest('hex'),
     historyTurns: history.length,
@@ -87,23 +80,17 @@ export function requestBlockHashes(request: Pick<ChatRequest, 'turns' | 'tools' 
   };
 }
 
-/**
- * Primeira cobertura herda cinco rodadas; depois mantém tudo novo até compactar, sem expiração por contagem. No Chat geral (sessão sem bot) TUDO aqui, as linhas e a
- * pergunta "há algo antes da cobertura?", considera só o CAMINHO ATIVO (CONV-01, `conversation/path.ts`): linhas de versões substituídas não entram no pedido nem
- * decidem se o prefixo da sessão está presente (O4 da phase 9; antes a pergunta olhava todas as ramificações).
- */
+/** Primeira cobertura herda cinco rodadas; depois mantém tudo novo até compactar, sem expiração por contagem. */
 export async function loadManagedContext(db: Queryable, conversationId: string): Promise<{ checkpoint: ContextCheckpoint; rows: ContextRow[]; wholeConversation: boolean }> {
   const initial = await loadContextRows(db, conversationId);
   const first = initial[0]?.id ?? '0';
   await db.query('INSERT INTO conversation_context(conversation_id,coverage_start) VALUES($1,$2) ON CONFLICT DO NOTHING', [conversationId, first]);
   const checkpoint = (await db.query<ContextCheckpoint>('SELECT revision,coverage_start::text,covered_message_ids::text[],summary,coverage_fingerprint,evidence_provenance FROM conversation_context WHERE conversation_id=$1', [conversationId])).rows[0]!;
-  const owner = (await db.query<{ bot_id: string | null }>('SELECT bot_id FROM conversations WHERE id=$1', [conversationId])).rows[0]!;
-  const path = owner.bot_id === null ? pathIds((await readActivePath(db, conversationId)).rounds) : null;
   // `cold_masked` (limpeza fria da phase 11, `cold-maintenance.ts`) acompanha cada linha mas NÃO entra em `coverageFingerprint`: mascarar um resultado muda só o que vai ao modelo, não o
   // conteúdo que um checkpoint cobre, então o checkpoint existente continua válido (CTX-09).
   const rows = (await db.query<ContextRow>(`SELECT m.id::text,m.run_id::text,m.role,m.kind,m.status,m.opens_round,m.step,m.content,m.data,m.tool_arguments,m.evidence_provenance,${coldMaskedSql('m')}
-    FROM messages m WHERE m.conversation_id=$1 AND m.id >= $2 AND m.status NOT IN ('streaming','discarded') ${path ? `AND ${onPathSql('m', 3, 4)}` : ''} ORDER BY m.id`, [conversationId, checkpoint.coverage_start, ...(path ? [path.messageIds, path.runIds] : [])])).rows;
-  const earlier = await db.query(`SELECT 1 FROM messages m WHERE m.conversation_id=$1 AND m.id<$2 AND m.status NOT IN ('streaming','discarded') ${path ? `AND ${onPathSql('m', 3, 4)}` : ''} LIMIT 1`, [conversationId, checkpoint.coverage_start, ...(path ? [path.messageIds, path.runIds] : [])]);
+    FROM messages m WHERE m.conversation_id=$1 AND m.id >= $2 AND m.status NOT IN ('streaming','discarded') ORDER BY m.id`, [conversationId, checkpoint.coverage_start])).rows;
+  const earlier = await db.query(`SELECT 1 FROM messages m WHERE m.conversation_id=$1 AND m.id<$2 AND m.status NOT IN ('streaming','discarded') LIMIT 1`, [conversationId, checkpoint.coverage_start]);
   return { checkpoint, rows, wholeConversation: !earlier.rowCount && !checkpoint.summary };
 }
 
@@ -113,11 +100,10 @@ export function coverageFingerprint(rows: readonly ContextRow[]): string {
 }
 
 /**
- * Revalida cobertura exata e suas fontes (CTX-09): acrescentar linhas ao fim não invalida; mudar uma linha coberta, removê-la ou, no Chat geral, tirá-la do caminho
- * ativo (`rows` já vem só do caminho) invalida; editar memória, Regras Globais, idioma, objetivo, modelo ou janela NÃO invalida. `rows` são as linhas ORIGINAIS do banco
+ * Revalida cobertura exata e suas fontes (CTX-09): acrescentar linhas ao fim não invalida; mudar uma linha coberta ou removê-la invalida; editar memória, Regras Globais, idioma, objetivo, modelo ou janela NÃO invalida. `rows` são as linhas ORIGINAIS do banco
  * (sem a saneação de evidência que o executor aplica ao pedido), as mesmas de que o `coverage_fingerprint` foi calculado.
  */
-export async function validCheckpoint(db: Queryable, conversationId: string, botId: string | null, checkpoint: ContextCheckpoint, rows: readonly ContextRow[]): Promise<boolean> {
+export async function validCheckpoint(db: Queryable, conversationId: string, botId: string, checkpoint: ContextCheckpoint, rows: readonly ContextRow[]): Promise<boolean> {
   if (!checkpoint.summary) return false;
   const covered = rows.filter((row) => checkpoint.covered_message_ids.includes(row.id!));
   const evidence = parseEvidence(checkpoint.evidence_provenance);
@@ -135,13 +121,13 @@ export async function commitContextSummary(db: Queryable, conversationId: string
 
 /**
  * Uma linha por tentativa paga; ausência/resultado incerto é explícito, cache nunca é subtraído da entrada. `blocks` (migration 0052) são os hashes do pedido enviado
- * (`requestBlockHashes`), gravados na abertura da linha junto com o resto da identidade da chamada; `null` deixa as colunas NULL (chamador que não os calcula).
+ * (`requestBlockHashes`; `objective_hash` fica nulo desde que o objetivo entrou na Alma, migration 0056), gravados na abertura da linha junto com o resto da identidade da chamada; `null` deixa as colunas NULL (chamador que não os calcula).
  */
 export async function startModelUsage(db: Queryable, conversationId: string, runId: string, purpose: 'main' | 'summary', model: string, protocol: ChatProtocol, at: Date, fingerprint: string | null = null, evidence: EvidenceProvenance | null = null, preparationId:string|null=null, blocks: RequestBlockHashes | null = null): Promise<string> {
   const id = randomUUID();
   try {
-    await db.query('INSERT INTO model_call_usage(id,conversation_id,run_id,purpose,model,protocol,created_at,request_fingerprint,evidence_provenance,preparation_id,system_hash,objective_hash,tools_hash,history_hash,history_turns,history_round_hashes,history_prior_hash,effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16::text[],$17,$18)',
-      [id, conversationId, runId, purpose, model, protocol, at, fingerprint, evidence === null ? null : JSON.stringify(evidence), preparationId, blocks?.system ?? null, blocks?.objective ?? null, blocks?.tools ?? null, blocks?.history ?? null, blocks?.historyTurns ?? null, blocks?.historyRoundHashes ?? null, blocks?.historyPriorHash ?? null, blocks?.effort ?? null]);
+    await db.query('INSERT INTO model_call_usage(id,conversation_id,run_id,purpose,model,protocol,created_at,request_fingerprint,evidence_provenance,preparation_id,system_hash,tools_hash,history_hash,history_turns,history_round_hashes,history_prior_hash,effort) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::text[],$16,$17)',
+      [id, conversationId, runId, purpose, model, protocol, at, fingerprint, evidence === null ? null : JSON.stringify(evidence), preparationId, blocks?.system ?? null, blocks?.tools ?? null, blocks?.history ?? null, blocks?.historyTurns ?? null, blocks?.historyRoundHashes ?? null, blocks?.historyPriorHash ?? null, blocks?.effort ?? null]);
   } catch (error) {
     if (purpose === 'summary' && (error as { code?: string }).code === '23505') throw new DomainError('CONTEXT_COMPACTION_FAILED');
     throw error;
@@ -163,7 +149,7 @@ export async function finishModelUsage(db: Queryable, id: string, usage: ChatUsa
  * Reserva linearizável por locks de origem já usados pelos mutadores (anexos, tabelas e docs); caller libera antes de tocar a rede. Fonte removida ou com acesso revogado depois da preparação
  * lança `CONTEXT_EVIDENCE_UNAVAILABLE` (não é falha de resumo: vale para a chamada principal também), e nada é enviado ao provedor.
  */
-export async function reserveModelSources(db: Queryable, conversationId: string, botId: string | null, evidence: EvidenceProvenance): Promise<void> {
+export async function reserveModelSources(db: Queryable, conversationId: string, botId: string, evidence: EvidenceProvenance): Promise<void> {
   if (evidence.attachments.length) await db.query('SELECT id FROM attachments WHERE id=ANY($1::bigint[]) ORDER BY id FOR SHARE', [evidence.attachments]);
   if (evidence.tables.length) await db.query('SELECT id FROM data_tables WHERE id=ANY($1::uuid[]) ORDER BY id FOR SHARE', [evidence.tables.map((table) => table.tableId)]);
   // Docs (phase 14, A33): o mesmo travamento das tabelas. A exclusão do doc e a revogação do acesso (que sobe `docs.access_version`) esperam esta leitura, então um doc lido pelo bot não some nem perde o

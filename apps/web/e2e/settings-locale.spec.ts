@@ -1,12 +1,13 @@
-// E2E das preferências gerais no navegador real, contra a pilha de produção. Configurações → Preferências (phase 5, T4; antes "Idioma e fuso", T28): o padrão (português do
+// E2E das preferências gerais no navegador real, contra a pilha de produção. Configurações → Geral (o modal do plano "agentes com perfil"; antes Preferências, phase 5, T4, e "Idioma e fuso", T28): o padrão (português do
 // Brasil, America/Sao_Paulo), cada campo (Idioma das respostas, Fuso horário) gravando AO MUDAR, sem botão Salvar, com "Salvo" ao lado do rótulo (região `aria-live`) e o valor
-// relido da API e depois de recarregar; e, com a gravação falhando (resposta simulada), o erro no campo com o valor MANTIDO e "Tentar de novo". Configurações → Personalização
-// (T10: "Como te chamar" saiu de Preferências): o nome grava ao mudar com "Salvo", é recusado acima de 40 caracteres e com caractere de controle (sem enviar nada), mantém o valor
-// e oferece "Tentar de novo" quando a gravação falha; Preferências já não o mostra (a saudação do Início com o nome está em `home.spec.ts`). Axe em cada estado, em 1440 e 375 px. O modelo do Chat
-// geral, o terceiro campo de Preferências, é provado em `general-chat.spec.ts` (precisa do provedor falso). As preferências são estado global (valem para todos os bots e para o
+// relido da API e depois de recarregar; e, com a gravação falhando (resposta simulada), o erro no campo com o valor MANTIDO e "Tentar de novo". "Como te chamar", na mesma
+// seção Geral (T10): o nome grava ao mudar com "Salvo", é recusado acima de 40 caracteres e com caractere de controle (sem enviar nada), mantém o valor
+// e oferece "Tentar de novo" quando a gravação falha (a saudação do Início com o nome está em `home.spec.ts`). Axe em cada estado, em 1440 e 375 px. O cartão Contexto tem
+// só "Contexto dos agentes" e "Modelo do resumo" (o Chat geral saiu, com a janela e o modelo padrão dele). As preferências são estado global (valem para todos os bots e para o
 // fuso padrão das rotinas novas), então cada teste devolve o padrão no fim, mesmo se falhar no meio.
 import type { Page } from '@playwright/test';
-import { ORIGIN, apiHeaders, apiLogin, attachShot, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, watchPage } from './support/fixtures';
+import { randomUUID } from 'node:crypto';
+import { openSettings, ORIGIN, apiHeaders, apiLogin, attachShot, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage } from './support/fixtures';
 
 // As preferências são globais: os testes do arquivo não podem rodar ao mesmo tempo (um mudaria o que o outro confere).
 test.describe.configure({ mode: 'serial' });
@@ -49,26 +50,26 @@ function countPuts(page: Page): () => number {
   return () => puts;
 }
 
-test('preferências: o padrão, idioma e fuso gravam ao mudar com "Salvo" e persistem sem desfazer o nome, "Como te chamar" não está mais aqui, e o layout em 375 px', async ({ page }, testInfo) => {
+test('Geral: o padrão, idioma e fuso gravam ao mudar com "Salvo" e persistem sem desfazer o nome, que fica na mesma seção, e o layout em 375 px', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   try {
     const headers = await restoreDefaults(page);
-    // O nome mora em Personalização, mas as três preferências vão juntas ao servidor: um nome já gravado prova que idioma e fuso não o desfazem.
+    // As três preferências vão juntas ao servidor: um nome já gravado prova que idioma e fuso não o desfazem.
     await page.context().request.put(`${ORIGIN}/api/settings`, { headers, data: { ...DEFAULTS, ownerName: 'Marco' } });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/bots');
-    await page.getByRole('link', { name: 'Configurações', exact: true }).click();
-    await page.getByRole('complementary').getByRole('link', { name: 'Preferências', exact: true }).click();
-    await expect(page).toHaveURL(/\/configuracoes\/preferencias$/);
-    await expect(page.getByRole('heading', { name: 'Preferências', level: 1 })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Preferências' })).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
+    await nav.getByRole('link', { name: 'Geral', exact: true }).click();
+    await expect(page).toHaveURL('/bots?config=geral');
+    await expect(dialog.getByRole('heading', { name: 'Geral', level: 2, exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
 
-    // O padrão é o de antes: português do Brasil e o fuso de Brasília; nenhum botão Salvar, e a tela mostra que horas são nesse fuso. "Como te chamar" saiu daqui (T10).
+    // O padrão é o de antes: português do Brasil e o fuso de Brasília; nenhum botão Salvar, e a tela mostra que horas são nesse fuso. "Como te chamar" mora na mesma seção.
     await expect(language(page)).toHaveValue('pt-BR');
     await expect(timeZone(page)).toHaveValue('America/Sao_Paulo');
-    await expect(ownerName(page)).toHaveCount(0);
-    await expect(page.getByRole('heading', { level: 2, name: 'Seu nome' })).toHaveCount(0);
-    await expect(page.getByText('Aparece na saudação do Início.')).toHaveCount(0);
+    await expect(ownerName(page)).toHaveValue('Marco');
     await expect(page.getByRole('button', { name: 'Salvar' })).toHaveCount(0);
     await expect(page.getByText(/Agora: .*\(GMT-03:00\)\./)).toBeVisible();
     await expect(savedMark(page)).toHaveCount(0);
@@ -95,7 +96,7 @@ test('preferências: o padrão, idioma e fuso gravam ao mudar com "Salvo" e pers
 
     // 375 px: sem rolagem horizontal, com os campos visíveis.
     await page.setViewportSize({ width: 375, height: 812 });
-    await expect(page.getByRole('heading', { name: 'Preferências', level: 1 })).toBeVisible();
+    await expect(dialog.getByRole('heading', { name: 'Geral', level: 2, exact: true }).first()).toBeVisible();
     await expect(timeZone(page)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -111,9 +112,9 @@ test('preferências: quando a gravação falha o erro aparece no campo, o valor 
   const problems = watchPage(page);
   try {
     const headers = await restoreDefaults(page);
-    await page.context().request.put(`${ORIGIN}/api/settings`, { headers, data: { ...DEFAULTS, ownerName: 'Marco' } }); // o nome (de Personalização) tem de sobreviver ao corpo completo do PUT
+    await page.context().request.put(`${ORIGIN}/api/settings`, { headers, data: { ...DEFAULTS, ownerName: 'Marco' } }); // o nome (da mesma seção) tem de sobreviver ao corpo completo do PUT
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/configuracoes/preferencias');
+    await openSettings(page, 'geral');
     await expect(language(page)).toHaveValue('pt-BR');
 
     let failing = true;
@@ -158,7 +159,7 @@ test('preferências: quando a gravação falha o erro aparece no campo, o valor 
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-// Modelo do resumo (phase 9, T4; A13, F6 passo 5): campo do cartão Contexto de Preferências, que grava ao mudar. Escolher um modelo VALIDADO exige um perfil de modelo testado
+// Modelo do resumo (phase 9, T4; A13, F6 passo 5): campo do cartão Contexto de Geral, que grava ao mudar. Escolher um modelo VALIDADO exige um perfil de modelo testado
 // no banco, e o único caminho para criá-lo é testar o modelo com a chave do provedor, que é estado GLOBAL (o spec de chaves a apaga e regrava em paralelo neste projeto, e o do
 // seletor assume os modelos ainda sem teste): por isso a prova da tela simula a LISTA de perfis e a gravação do modelo no navegador, e a recusa pelo servidor roda na API real.
 // A regra de gravação (só modelo validado, nulo, auditoria) e a persistência no banco estão provadas em `settings.test.ts` e `settings.routes.test.ts`.
@@ -188,7 +189,7 @@ test('preferências: "Modelo do resumo" lista só modelos validados, grava ao mu
   await apiLogin(page.context()); // sem criar nenhum estado: só a sessão do dono, que a tela exige
   await mockModelProfiles(page);
   // O servidor real responde as janelas (e prova que a leitura já traz `summaryModel`, nulo); a gravação do modelo e a releitura são simuladas com o estado guardado aqui.
-  let windows = { bots: 262144, generalChat: 262144 };
+  let windows = { bots: 262144 };
   let stored: string | null = null;
   let realSummaryModel: string | null | undefined;
   const puts: unknown[] = [];
@@ -201,14 +202,14 @@ test('preferências: "Modelo do resumo" lista só modelos validados, grava ao mu
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...windows, summaryModel: stored }) });
     }
     const real = await route.fetch();
-    const body = (await real.json()) as { bots: number; generalChat: number; summaryModel: string | null };
+    const body = (await real.json()) as { bots: number; summaryModel: string | null };
     realSummaryModel = body.summaryModel;
-    windows = { bots: body.bots, generalChat: body.generalChat };
+    windows = { bots: body.bots };
     return route.fulfill({ response: real, json: { ...body, summaryModel: stored } });
   });
 
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/configuracoes/preferencias');
+  await openSettings(page, 'geral');
   await expect(summaryModel(page)).toBeVisible();
   expect(realSummaryModel, 'a leitura real já traz o modelo do resumo, nulo por padrão').toBeNull();
 
@@ -217,8 +218,11 @@ test('preferências: "Modelo do resumo" lista só modelos validados, grava ao mu
   await expect(summaryModel(page).locator('option')).toHaveText([SUMMARY_DEFAULT, 'alfa-resumo', 'beta-sem-ferramentas', 'zeta-resumo']);
   await expect(page.getByText(SUMMARY_HELP)).toBeVisible();
   await expect(summaryModel(page)).toHaveAccessibleDescription(SUMMARY_HELP);
-  await expect(page.getByRole('combobox', { name: 'Contexto dos bots' })).toBeVisible(); // os campos de antes seguem no cartão
-  for (const name of ['Contexto dos bots', 'Contexto do Chat geral']) await expect(page.getByRole('combobox', { name }).locator('option')).toHaveText(['64k', '128k', '256k', '512k']); // as quatro opções (32k saiu na phase 11)
+  // A janela dos agentes segue no cartão, com as quatro opções (32k saiu na phase 11); a do Chat geral saiu com ele.
+  await expect(page.getByRole('combobox', { name: 'Contexto dos agentes' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Contexto dos agentes' }).locator('option')).toHaveText(['64k', '128k', '256k', '512k']);
+  await expect(page.getByRole('combobox', { name: 'Contexto do Chat geral' })).toHaveCount(0);
+  await expect(page.getByText('Modelo padrão do Chat geral')).toHaveCount(0); // nem o cartão do modelo padrão dele, em Geral
   await expect(savedMark(page)).toHaveCount(0);
   await expectNoA11yViolations(page);
   await showContextCard(page);
@@ -253,14 +257,15 @@ test('preferências: "Modelo do resumo" lista só modelos validados, grava ao mu
   await expectNoA11yViolations(page);
   stored = null;
 
-  // 390 px: o cartão vira coluna única (o campo novo abaixo do Chat geral, na mesma coluna), sem rolagem horizontal e com o nome longo do modelo truncado no próprio seletor.
+  // 390 px: o cartão vira coluna única ("Modelo do resumo" abaixo de "Contexto dos agentes", na mesma coluna), sem rolagem horizontal e com o nome longo do modelo truncado no
+  // próprio seletor.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload();
   await expect(summaryModel(page)).toBeVisible();
-  const chat = (await page.getByRole('combobox', { name: 'Contexto do Chat geral' }).boundingBox())!;
+  const agents = (await page.getByRole('combobox', { name: 'Contexto dos agentes' }).boundingBox())!;
   const summary = (await summaryModel(page).boundingBox())!;
-  expect(summary.y, 'em coluna única o campo novo vem abaixo').toBeGreaterThan(chat.y + chat.height);
-  expect(Math.abs(summary.x - chat.x), 'na mesma coluna').toBeLessThan(1);
+  expect(summary.y, 'em coluna única o campo do resumo vem abaixo').toBeGreaterThan(agents.y + agents.height);
+  expect(Math.abs(summary.x - agents.x), 'na mesma coluna').toBeLessThan(1);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await showContextCard(page);
@@ -275,7 +280,7 @@ test('preferências: um modelo que o servidor não reconhece como validado receb
   await mockModelProfiles(page); // a tela oferece 'alfa-resumo', mas o banco da pilha não tem esse perfil: só a lista é simulada, a gravação e a leitura são do servidor
   const contextOf = (): Promise<{ summaryModel: string | null }> => page.evaluate(() => fetch('/api/settings/context').then((response) => response.json()));
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto('/configuracoes/preferencias');
+  await openSettings(page, 'geral');
   await expect(summaryModel(page)).toHaveValue('');
   expect((await contextOf()).summaryModel, 'a pilha parte sem modelo do resumo').toBeNull();
 
@@ -307,26 +312,27 @@ test('preferências: um modelo que o servidor não reconhece como validado receb
   expect(problems.filter((problem) => !problem.startsWith('422 PUT /api/settings/context'))).toEqual([]);
 });
 
-test('personalização: "Como te chamar" grava ao mudar com "Salvo", o nome inválido é recusado sem enviar, o nome persiste e o layout em 375 px (T10)', async ({ page }, testInfo) => {
+test('Geral: "Como te chamar" grava ao mudar com "Salvo", o nome inválido é recusado sem enviar, o nome persiste e o layout em 375 px (T10)', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   try {
     const headers = await restoreDefaults(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/bots');
-    await page.getByRole('link', { name: 'Configurações', exact: true }).click();
-    await page.getByRole('complementary').getByRole('link', { name: 'Personalização', exact: true }).click();
-    await expect(page).toHaveURL(/\/configuracoes\/personalizacao$/);
-    await expect(page.getByRole('heading', { name: 'Personalização', level: 1 })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Personalização' })).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
+    await nav.getByRole('link', { name: 'Geral', exact: true }).click();
+    await expect(page).toHaveURL('/bots?config=geral');
+    await expect(dialog.getByRole('heading', { name: 'Geral', level: 2, exact: true })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
     const puts = countPuts(page);
 
-    // O cartão "Seu nome" vem acima das Regras globais (o editor, com Histórico e Salvar); o campo parte do que o servidor guarda (sem nome) e não tem botão próprio.
-    await expect(page.getByRole('heading', { level: 2, name: 'Seu nome' })).toBeVisible();
+    // O cartão "Seu nome" vem acima do idioma e do fuso; o campo parte do que o servidor guarda (sem nome) e não tem botão próprio.
+    await expect(dialog.getByRole('heading', { level: 2, name: 'Seu nome' })).toBeVisible();
     await expect(ownerName(page)).toHaveValue('');
     await expect(page.getByText('Aparece na saudação do Início.')).toBeVisible();
-    await expect(page.getByRole('textbox', { name: 'Regras globais' })).toBeVisible();
     await expect(savedMark(page)).toHaveCount(0);
-    expect((await ownerName(page).boundingBox())!.y, 'o nome vem acima do editor').toBeLessThan((await page.getByRole('textbox', { name: 'Regras globais' }).boundingBox())!.y);
+    expect((await ownerName(page).boundingBox())!.y, 'o nome vem acima do idioma').toBeLessThan((await language(page).boundingBox())!.y);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'personalizacao-1440');
 
@@ -342,7 +348,7 @@ test('personalização: "Como te chamar" grava ao mudar com "Salvo", o nome inv�
 
     // Grava também ao sair do campo, e apara os espaços das pontas (a tela mostra o texto como foi guardado).
     await ownerName(page).fill('  Ana Clara  ');
-    await page.getByRole('heading', { name: 'Personalização', level: 1 }).click(); // tira o foco do campo
+    await dialog.getByRole('heading', { name: 'Geral', level: 2, exact: true }).click(); // tira o foco do campo
     await expect(savedFor(page, 'Como te chamar')).toBeVisible();
     await expect(ownerName(page)).toHaveValue('Ana Clara');
     expect((await settingsOf(page, headers)).ownerName).toBe('Ana Clara');
@@ -384,32 +390,30 @@ test('personalização: "Como te chamar" grava ao mudar com "Salvo", o nome inv�
 
     // A saudação do Início usar o nome gravado aqui é provada em `home.spec.ts` (o Início só mostra a saudação com bots, e este arquivo roda com o banco sem bots).
 
-    // 375 px: sem rolagem horizontal, com o cartão e o editor visíveis; o índice de Configurações mostra o nome no resumo de Personalização e Preferências já não o cita.
+    // 375 px: sem rolagem horizontal, com o cartão visível; a lista das seções do modal diz que o nome mora em Geral.
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto('/configuracoes/personalizacao');
-    await expect(page.getByRole('heading', { name: 'Personalização', level: 1 })).toBeVisible();
+    await openSettings(page, 'geral');
     await expect(ownerName(page)).toBeVisible();
     await expect(ownerName(page)).toHaveValue('Marco');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'personalizacao-375');
     await page.goto('/configuracoes');
-    await expect(page.getByRole('link', { name: /^Personalização/ })).toContainText('Como te chamar e as regras globais que todos os bots seguem');
-    await expect(page.getByRole('link', { name: /^Personalização/ })).toContainText(/Marco · [\d.]+ \/ 8\.000 caracteres/);
-    await expect(page.getByRole('link', { name: /^Preferências/ })).not.toContainText('Como te chamar');
+    await expect(page).toHaveURL('/?config=');
+    await expect(page.getByRole('dialog').getByRole('link', { name: /^Geral/ })).toContainText('como te chamar');
     expect(problems).toEqual([]);
   } finally {
     await restoreDefaults(page);
   }
 });
 
-test('personalização: quando a gravação do nome falha o erro aparece no campo, o texto é mantido e "Tentar de novo" grava (T10)', async ({ page }, testInfo) => {
+test('Geral: quando a gravação do nome falha o erro aparece no campo, o texto é mantido e "Tentar de novo" grava (T10)', async ({ page }, testInfo) => {
   // O 500 simulado é esperado: o `watchPage` o registra, e só ele pode constar.
   const problems = watchPage(page);
   try {
     const headers = await restoreDefaults(page);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/configuracoes/personalizacao');
+    await openSettings(page, 'geral');
     await expect(ownerName(page)).toHaveValue('');
 
     let failing = true;
@@ -441,12 +445,20 @@ test('personalização: quando a gravação do nome falha o erro aparece no camp
   }
 });
 
-test('uma rotina nova já abre com o fuso do dono (Configurações → Preferências)', async ({ page }) => {
+test('uma tarefa nova já abre com o fuso do dono (Configurações → Geral)', async ({ page }) => {
   const problems = watchPage(page);
   try {
-    await page.context().request.put(`${ORIGIN}/api/settings`, { headers: await apiHeaders(page), data: { ...DEFAULTS, timeZone: 'Europe/Lisbon' } });
+    const headers = await apiHeaders(page);
+    await page.context().request.put(`${ORIGIN}/api/settings`, { headers, data: { ...DEFAULTS, timeZone: 'Europe/Lisbon' } });
+    // A tarefa nasce dentro de um agente (`/bots/:id/tarefas/nova`); o sufixo aleatório evita o conflito com o agente de uma rodada anterior no mesmo banco.
+    const created = await page.context().request.post(`${ORIGIN}/api/bots`, {
+      headers,
+      data: { name: uniqueBotName(`Fuso ${randomUUID().slice(0, 8)}`), color: '#34D399' },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    const botId = ((await created.json()) as { id: string }).id;
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/rotinas/nova');
+    await page.goto(`/bots/${botId}/tarefas/nova`);
     await expect(page.getByRole('combobox', { name: 'Fuso horário' })).toHaveValue('Europe/Lisbon');
     expect(problems).toEqual([]);
   } finally {

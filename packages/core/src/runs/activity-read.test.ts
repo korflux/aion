@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { AttachmentService } from '../attachments/service';
-import { GeneralChatService } from '../general-chat/service';
 import { activityPage, activityReadTool, ACTIVITY_PAGE_BYTES } from './activity-read';
 import { RESULT_PAGE_MAX_BYTES } from './read-attachment';
 import { buildTurns, RESULT_PROMPT_MAX_CHARS, type ContextRow } from './context';
@@ -24,7 +23,7 @@ function clipped(content: string, id: string): string {
 /** Decodifica o envelope de dados mantendo exatamente escapes e caracteres do payload original. */
 function envelope(result: string): { page: string; nextOffset: number | null } { return JSON.parse(result.split('\n')[2]!); }
 /** Contexto isolado das chamadas diretas de leitura, sem segredos nem execução externa. */
-function context(world: Awaited<ReturnType<typeof createRunsWorld>>, conversationId: string, botId: string | null, runId: string): ToolContext {
+function context(world: Awaited<ReturnType<typeof createRunsWorld>>, conversationId: string, botId: string, runId: string): ToolContext {
   return { pool: world.pool, conversationId, botId, runId, signal: new AbortController().signal, now: () => new Date() };
 }
 
@@ -35,23 +34,20 @@ it('pagina escapes e Unicode exatamente até EOF, recusando offsets que partem e
   expect(() => activityPage('😀', 1)).toThrow('Offset'); expect(() => activityPage(text, text.length + 1)).toThrow('Offset');
 });
 
-it('somente recupera atividades concluídas desta conversa e do caminho ativo do Chat geral', async () => {
+it('somente recupera atividades concluídas desta conversa', async () => {
   const payload = '😀<dado>\\"'.repeat(2000);
   const source = defineTool({ definition: { name: 'source', description: 'Dados sintéticos.', parameters: { type: 'object' } }, argsSchema: z.strictObject({}), label: () => 'Fonte', execute: async () => ({ result: payload }) });
   const world = await createRunsWorld({ tools: [source] });
   try {
-    const chat = new GeneralChatService({ pool: world.pool }), session = await chat.create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null); await world.models.test('opencode/glm-5.1');
+    const bot = await world.createBot(); await world.models.test('opencode/glm-5.1');
     let call = true;
     vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* () { if (call) { call = false; yield { type: 'tool_call', id: randomUUID(), name: 'source', arguments: '{}' }; } else yield { type: 'text', text: 'Pronto' }; yield { type: 'done', reason: 'stop' }; });
-    world.engine.start(); const run = (await world.conversations.send({ sessionId: session.id }, 'Leia')).id; await world.waitForStatus(run, 'completed');
+    world.engine.start(); const run = await world.send(bot, 'Leia'); await world.waitForStatus(run, 'completed');
     const activity = (await world.pool.query<{ id: string; content: string }>("SELECT id::text,content FROM messages WHERE run_id=$1 AND kind='activity'", [run])).rows[0]!;
-    const ctx = context(world, session.id, null, run); let offset = 0, recovered = '';
+    const ctx = context(world, await world.conversations.conversationIdOf(bot.id), bot.id, run); let offset = 0, recovered = '';
     for (;;) { const page = envelope((await activityReadTool.prepare(JSON.stringify({ messageId: activity.id, part: 'result', offset })).execute(ctx)).result); recovered += page.page; if (page.nextOffset === null) break; offset = page.nextOffset; }
     expect(recovered).toBe(activity.content);
     const other = await world.createBot(); await expect(activityReadTool.prepare(JSON.stringify({ messageId: activity.id, part: 'result' })).execute(context(world, await world.conversations.conversationIdOf(other.id), other.id, run))).rejects.toThrow('não encontrada');
-    const replacement = (await world.conversations.regenerate({ sessionId: session.id }, run)).id; await world.waitForStatus(replacement, 'completed');
-    await expect(activityReadTool.prepare(JSON.stringify({ messageId: activity.id, part: 'result' })).execute(ctx)).rejects.toThrow('não encontrada');
   } finally { await world.cleanup(); }
 });
 

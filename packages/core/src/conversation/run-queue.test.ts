@@ -29,7 +29,6 @@ it('a exclusão que vence a trava responde BOT_NOT_FOUND e não deixa execução
     await sender.query('ROLLBACK');
     expect((await world.pool.query('SELECT 1 FROM runs WHERE conversation_id = $1', [conversationId])).rowCount).toBe(0);
     expect((await world.pool.query('SELECT 1 FROM conversation_events WHERE conversation_id = $1', [conversationId])).rowCount).toBe(0);
-    await expect(queueRun(sender, { botId: null, conversationId, input: 'sessão ausente', at: new Date(), enforceLimit: true })).rejects.toMatchObject({ code: 'SESSION_NOT_FOUND' });
   } finally {
     await holder.query('ROLLBACK');
     await pending;

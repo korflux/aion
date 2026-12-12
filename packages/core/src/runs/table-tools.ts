@@ -55,8 +55,8 @@ async function safe<T>(work: () => Promise<T>): Promise<T> {
 }
 /**
  * Primeira frase COMPLETA de uma descrição: até o primeiro ponto seguido de espaço, sem o ponto final quando a descrição é uma frase só. Só o ponto seguido de espaço encerra a frase; o de
- * "etc.)" ou o de "ex.:" no meio dela não corta, e era isso que deixava o rótulo de `table_query` em "(eq/lt/etc" (A28, phase 14). A regra `/\.\s/u` é a mesma do índice de `discover_tools`
- * (`discoveryTool`, `tool-discovery.ts`), que a escreve inline e não a exporta; ela é repetida aqui porque extrair uma função única editaria arquivos fora do recorte deste módulo.
+ * "etc.)" ou o de "ex.:" no meio dela não corta, e era isso que deixava o rótulo de `table_query` em "(eq/lt/etc" (A28, phase 14). A regra `/\.\s/u` é repetida em
+ * `doc-tools.ts`; ela é repetida aqui porque extrair uma função única editaria arquivos fora do recorte deste módulo.
  */
 function firstSentence(description: string): string {
   return description.split(/\.\s/u)[0]!.replace(/\.$/u, '');
@@ -104,7 +104,7 @@ function importedTables(args: TableImportToolInput, value: unknown): string[] {
 const COLUMN_HELP = 'calculated exige formula, resultType e currency se for money; money exige currency (ISO, ex.: BRL); select e multiselect exigem options [{id,label}]; ' +
   'relation exige targetTableId e cardinality (one ou many). name e type sempre.';
 /**
- * Define um handler estrito e botOnly; JSON Schema serve à descoberta, Zod permanece a validação autoritativa. O rótulo da atividade na tela é o da AÇÃO nas destrutivas (`kind`) e, nas demais,
+ * Define um handler estrito; JSON Schema serve à descoberta, Zod permanece a validação autoritativa. O rótulo da atividade na tela é o da AÇÃO nas destrutivas (`kind`) e, nas demais,
  * a primeira frase da `description` (`firstSentence`): quem escreve uma descrição nova decide o rótulo pela frase de abertura, que precisa fazer sentido sozinha. `touched` é só das ferramentas que CRIAM ou
  * ALTERAM uma tabela: dos argumentos e do valor que `work` devolveu, diz quais tabelas mudaram, e o executor recebe a referência de cada uma (`ToolOutcome.artifacts`, A4); ler, listar e as destrutivas
  * (que têm o próprio cartão de aprovação) não a passam.
@@ -112,7 +112,7 @@ const COLUMN_HELP = 'calculated exige formula, resultType e currency se for mone
 function tableTool<S extends z.ZodType>(name: string, description: string, schema: S, work: (args: z.output<S>, context: ToolContext) => Promise<unknown>, kind?: TableDestructive['kind'], parametersSchema: z.ZodType = schema, touched?: (args: z.output<S>, value: unknown) => readonly string[]): ToolHandler {
   const base = {
     definition: { name, description, parameters: modelJsonSchema(parametersSchema, { io: 'input', unrepresentable: 'any' }, { help: COLUMN_HELP }) },
-    botOnly: true, replayable: true, resultLimitBytes: 64 * 1024, argsSchema: schema, label: () => kind ? TABLE_ACTIONS[kind].label : firstSentence(description),
+    replayable: true, resultLimitBytes: 64 * 1024, argsSchema: schema, label: () => kind ? TABLE_ACTIONS[kind].label : firstSentence(description),
     ...(kind ? { inspect: async (args: z.output<S>, context: ToolContext) => safe(async () => {
       const { service, actor } = scope(context);
       const input = args as { tableId: string; preparationId: string };

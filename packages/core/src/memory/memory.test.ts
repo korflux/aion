@@ -30,6 +30,13 @@ const codeOf = async (promise: Promise<unknown>): Promise<string> => {
 
 const GLOBAL = { scope: 'global' } as const;
 const botOf = (botId: string) => ({ scope: 'bot', botId }) as const;
+const soulOf = (botId: string) => ({ scope: 'soul', botId }) as const;
+
+/** Cartões "Alma atualizada" da conversa do bot, em ordem. */
+async function soulCards(bot: Bot) {
+  const entries = await w.timeline(bot);
+  return entries.filter((entry) => entry.kind === 'card' && entry.data.type === 'soul_updated');
+}
 
 /** Cartões "Memória atualizada" da conversa do bot, em ordem. */
 async function memoryCards(bot: Bot) {
@@ -238,6 +245,132 @@ describe('as memórias entram no contexto do modelo (spec decisão 10)', () => {
   });
 });
 
+describe('a Alma do agente (SOUL-01): o mesmo texto versionado da memória, com limite de 10.000 e aprendizado automático', () => {
+  /** O contexto de uma execução REAL do bot (conversa e execução existentes): o cartão da edição guarda o `run_id`. */
+  async function liveContext(bot: Bot) {
+    const runId = await w.send(bot, 'Olá');
+    await w.waitForStatus(runId, 'completed');
+    const row = await w.pool.query<{ conversation_id: string }>('SELECT conversation_id::text FROM runs WHERE id = $1', [runId]);
+    return { conversationId: row.rows[0]!.conversation_id, runId };
+  }
+  const setAutolearn = (enabled: boolean) => w.pool.query('UPDATE app_settings SET soul_autolearn = $1', [enabled]);
+
+  it('o dono salva e restaura; limite, conflito e versão inexistente usam os códigos da Alma; memória e Alma do mesmo bot não se misturam', async () => {
+    const { memory } = w;
+    const bot = await w.createBot();
+    const soul = soulOf(bot.id);
+    expect(await memory.read(soul)).toEqual({ content: '', version: 0, limit: 10000, updatedAt: null, updatedBy: null });
+
+    await memory.save(soul, 'Fale como colega.', 0, ORIGIN);
+    // 10.000 passam (emoji conta 1); 10.001 são recusados sem mudar nada.
+    expect((await memory.save(soul, '😀'.repeat(10000), 1, ORIGIN)).version).toBe(2);
+    expect(await codeOf(memory.save(soul, 'x'.repeat(10001), 2, ORIGIN))).toBe('SOUL_TOO_LARGE');
+    expect(await codeOf(memory.save(soul, 'desatualizado', 1, ORIGIN))).toBe('SOUL_CONFLICT');
+    expect(await codeOf(memory.getVersion(soul, 99))).toBe('SOUL_VERSION_NOT_FOUND');
+    expect(await memory.restore(soul, 1, 2, ORIGIN)).toMatchObject({ content: 'Fale como colega.', version: 3, updatedBy: 'owner', limit: 10000 });
+
+    // A memória do mesmo bot segue na versão 0, com o histórico dela vazio; a Alma tem três versões.
+    expect(await memory.read(botOf(bot.id))).toMatchObject({ content: '', version: 0, limit: 8000 });
+    expect((await memory.listVersions(botOf(bot.id))).versions).toEqual([]);
+    expect((await memory.listVersions(soul)).versions.map((item) => [item.version, item.restoredFrom])).toEqual([[3, 1], [2, null], [1, null]]);
+    await memory.save(botOf(bot.id), 'fato', 0, ORIGIN);
+    expect((await memory.read(soul)).version).toBe(3);
+  });
+
+  it('com o aprendizado ligado, a edição do agente é aplicada com cartão e Desfazer; o Desfazer vale só enquanto nada mudou depois e não serve a outro bot nem à memória', async () => {
+    const { memory } = w;
+    const bot = await w.createBot();
+    const other = await w.createBot();
+    await memory.save(soulOf(bot.id), 'Fale como colega.', 0, ORIGIN);
+    const context = await liveContext(bot);
+
+    expect(await memory.editSoulAsBot(bot.id, { operation: 'append', content: 'Prefere tabelas.' }, context)).toEqual({ status: 'updated', version: 2, size: 34 });
+    // A mesma chamada repetida na execução (queda ou nova tentativa) não duplica.
+    expect((await memory.editSoulAsBot(bot.id, { operation: 'append', content: 'Prefere tabelas.' }, context)).status).toBe('repeated');
+    expect(await memory.read(soulOf(bot.id))).toMatchObject({ content: 'Fale como colega.\nPrefere tabelas.', version: 2, updatedBy: 'bot' });
+    const [card] = await soulCards(bot);
+    expect(card).toMatchObject({
+      content: '',
+      data: { type: 'soul_updated', status: 'applied', version: 2, previousVersion: 1, added: 1, removed: 0, size: 34, limit: 10000, preview: [{ kind: 'add', text: 'Prefere tabelas.' }] },
+    });
+    // O snapshot da conversa entrega o cartão validado pelo contrato compartilhado.
+    const view = (await w.conversations.snapshot(bot.id)).items.find((item) => item.kind === 'card' && item.card.type === 'soul_updated') as CardView;
+    expect(view.card).toMatchObject({ type: 'soul_updated', status: 'applied' });
+
+    // Sem IDOR e sem trocar de documento: outro bot não acha o cartão, e o Desfazer da memória não aceita o cartão da Alma.
+    expect(await codeOf(memory.undoSoulCard(other.id, card!.id, ORIGIN))).toBe('NOT_FOUND');
+    expect(await codeOf(memory.undoCard(bot.id, card!.id, ORIGIN))).toBe('NOT_FOUND');
+    expect(await memory.undoSoulCard(bot.id, card!.id, ORIGIN)).toMatchObject({ content: 'Fale como colega.', version: 3, updatedBy: 'owner' });
+    expect((await soulCards(bot))[0]?.data.status).toBe('undone');
+    expect((await memory.undoSoulCard(bot.id, card!.id, ORIGIN)).version).toBe(3);
+
+    // Cartão de uma edição que já foi superada: Desfazer recusa com conflito e a Alma fica como está.
+    await memory.editSoulAsBot(bot.id, { operation: 'replace', content: 'Texto novo.' }, context);
+    const [, second] = await soulCards(bot);
+    await memory.save(soulOf(bot.id), 'Texto do dono.', 4, ORIGIN);
+    expect(await codeOf(memory.undoSoulCard(bot.id, second!.id, ORIGIN))).toBe('SOUL_CONFLICT');
+    expect((await memory.read(soulOf(bot.id))).content).toBe('Texto do dono.');
+    // Acima do limite: nada é gravado e o agente recebe o tamanho.
+    expect(await memory.editSoulAsBot(bot.id, { operation: 'replace', content: 'x'.repeat(10001) }, context)).toEqual({ status: 'too_large', size: 10001 });
+  });
+
+  it('com o aprendizado desligado, a edição vira proposta; o dono aplica ou descarta, e a proposta superada é recusada', async () => {
+    const { memory } = w;
+    const bot = await w.createBot();
+    await memory.save(soulOf(bot.id), 'Base.', 0, ORIGIN);
+    const context = await liveContext(bot);
+    await setAutolearn(false);
+    try {
+      expect(await memory.editSoulAsBot(bot.id, { operation: 'append', content: 'Usar tom formal.' }, context)).toEqual({ status: 'proposed', version: 1, size: 22 });
+      expect((await memory.editSoulAsBot(bot.id, { operation: 'append', content: 'Usar tom formal.' }, context)).status).toBe('repeated');
+      expect(await memory.editSoulAsBot(bot.id, { operation: 'replace', content: 'Outra base.' }, context)).toMatchObject({ status: 'proposed' });
+      // A Alma não muda enquanto é só proposta.
+      expect(await memory.read(soulOf(bot.id))).toMatchObject({ content: 'Base.', version: 1 });
+      const [first, second] = await soulCards(bot);
+      expect(first?.data).toMatchObject({ status: 'proposed', version: null, previousVersion: 1, proposal: 'Base.\nUsar tom formal.', preview: [{ kind: 'add', text: 'Usar tom formal.' }] });
+
+      // Aplicar grava como versão do agente e troca o cartão para aplicado, sem o texto proposto; repetir é inofensivo.
+      expect(await memory.applySoulProposal(bot.id, first!.id, ORIGIN)).toMatchObject({ content: 'Base.\nUsar tom formal.', version: 2, updatedBy: 'bot' });
+      expect((await memory.applySoulProposal(bot.id, first!.id, ORIGIN)).version).toBe(2);
+      const applied = (await soulCards(bot))[0]!.data;
+      expect(applied).toMatchObject({ status: 'applied', version: 2 });
+      expect(applied).not.toHaveProperty('proposal');
+      // A segunda proposta foi feita sobre a versão 1: aplicar agora apagaria a primeira, então é conflito. Descartar funciona e é idempotente.
+      expect(await codeOf(memory.applySoulProposal(bot.id, second!.id, ORIGIN))).toBe('SOUL_CONFLICT');
+      expect((await memory.dismissSoulProposal(bot.id, second!.id, ORIGIN)).version).toBe(2);
+      expect((await memory.dismissSoulProposal(bot.id, second!.id, ORIGIN)).version).toBe(2);
+      expect((await soulCards(bot))[1]?.data).toMatchObject({ status: 'dismissed' });
+      expect(await codeOf(memory.applySoulProposal(bot.id, second!.id, ORIGIN))).toBe('SOUL_CONFLICT');
+      expect(await codeOf(memory.dismissSoulProposal(bot.id, first!.id, ORIGIN))).toBe('SOUL_CONFLICT');
+      // O aplicado tem Desfazer como qualquer outro.
+      expect((await memory.undoSoulCard(bot.id, first!.id, ORIGIN)).content).toBe('Base.');
+    } finally {
+      await setAutolearn(true);
+    }
+  });
+
+  it('o dono e o agente gravando ao mesmo tempo: as duas escritas se enfileiram e nenhuma se perde em silêncio', async () => {
+    const { memory } = w;
+    const bot = await w.createBot();
+    await memory.save(soulOf(bot.id), 'Base.', 0, ORIGIN);
+    const context = await liveContext(bot);
+    const [owner, agent] = await Promise.allSettled([
+      memory.save(soulOf(bot.id), 'Base.\nDo dono.', 1, ORIGIN),
+      memory.editSoulAsBot(bot.id, { operation: 'append', content: 'Do agente.' }, context),
+    ]);
+    expect(agent).toMatchObject({ status: 'fulfilled', value: { status: 'updated' } });
+    const final = await memory.read(soulOf(bot.id));
+    if (owner.status === 'fulfilled') {
+      // O dono gravou primeiro; o agente acrescentou por cima.
+      expect(final).toMatchObject({ content: 'Base.\nDo dono.\nDo agente.', version: 3 });
+    } else {
+      // O agente gravou primeiro; o dono, com a versão velha, recebe conflito e a tela guarda o texto dele.
+      expect(owner.reason).toMatchObject({ code: 'SOUL_CONFLICT' });
+      expect(final).toMatchObject({ content: 'Base.\nDo agente.', version: 2 });
+    }
+  });
+});
+
 describe('retenção das versões (MEM-01): 90 dias, no mínimo as 50 mais recentes', () => {
   // Mundo próprio: a conta de versões da memória global não pode depender do que os outros testes gravaram nela.
   let own: RunsWorld;
@@ -291,6 +424,23 @@ describe('retenção das versões (MEM-01): 90 dias, no mínimo as 50 mais recen
     // A memória em si não muda e o job é idempotente.
     expect((await memory.read(a)).version).toBe(75);
     expect(await memory.purgeExpiredVersions()).toBe(0);
+  });
+
+  it('a retenção conta memória e Alma do mesmo bot separadamente', async () => {
+    let clock = new Date('2026-01-01T12:00:00Z');
+    const memory = new MemoryService({ pool: own.pool, now: () => clock });
+    const bot = (await own.createBot()).id;
+    for (const target of [botOf(bot), soulOf(bot)]) {
+      for (let index = 0; index < (target.scope === 'bot' ? 55 : 3); index += 1) {
+        const current = await memory.read(target);
+        await memory.save(target, `v${current.version + 1}`, current.version, ORIGIN);
+      }
+    }
+    clock = new Date('2026-07-01T12:00:00Z');
+    await memory.purgeExpiredVersions();
+    // A memória perde as 5 mais antigas; as 3 da Alma ficam (abaixo do mínimo de 50 dela).
+    expect((await memory.listVersions(botOf(bot))).versions).toHaveLength(50);
+    expect((await memory.listVersions(soulOf(bot))).versions.map((item) => item.version)).toEqual([3, 2, 1]);
   });
 });
 

@@ -34,14 +34,13 @@ import {
   apiHeaders,
   apiLogin,
   attachShot,
-  backLink,
   ensureCredential,
   expect,
   expectNoA11yViolations,
   expectNoHorizontalScroll,
-  tabBarOf,
   test,
   uniqueBotName,
+  openSettings,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -181,7 +180,7 @@ async function resetAccounts(page: Page, headers: Record<string, string>): Promi
 /** Cria um bot pela API (sem modelo, basta existir para ser escolhido) com o nome exclusivo da repetição (E29) e devolve id e nome. */
 async function createBot(page: Page, headers: Record<string, string>, name: string): Promise<{ id: string; name: string }> {
   const unique = uniqueBotName(name);
-  const response = await page.context().request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unique, color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 } });
+  const response = await page.context().request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unique, color: '#60A5FA', model: null, effort: null, stepLimit: 25 } });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   return { id: ((await response.json()) as { id: string }).id, name: unique };
 }
@@ -242,11 +241,10 @@ test.describe('desktop (1440 × 900)', () => {
         ? route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ code: 'PROVIDER_KEY_INVALID', message: 'Chave recusada pelo provedor.' }) })
         : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'anthropic', configured: true, masked: '••••7777', updatedAt: new Date().toISOString(), modelCount: 7 }) });
     });
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
-    // Dois cartões de provedor, o OpenCode Go primeiro e a Anthropic em seguida, antes do conector.
-    const headings = await page.getByRole('heading', { level: 2 }).allTextContents();
-    expect(headings.slice(0, 2)).toEqual(['Provedor de IA · OpenCode Go', 'Provedor de IA · Anthropic']);
+    await openSettings(page, 'conexoes');
+    // Dois cartões de provedor, o OpenCode Go primeiro e a Anthropic em seguida, antes do conector (depois do título do modal e do da seção).
+    const headings = await page.getByRole('dialog').getByRole('heading', { level: 2 }).allTextContents();
+    expect(headings.slice(0, 4)).toEqual(['Configurações', 'Conexões', 'Provedor de IA · OpenCode Go', 'Provedor de IA · Anthropic']);
     await expect(keyField(card)).toHaveAttribute('type', 'password');
     await expect(card.getByRole('button', { name: 'Salvar' })).toBeDisabled();
 
@@ -290,7 +288,7 @@ test.describe('desktop (1440 × 900)', () => {
       expect(listed).toHaveLength(8);
       expect(listed.every((entry) => entry.hidden === false)).toBe(true);
 
-      await page.goto('/configuracoes/conexoes');
+      await openSettings(page, 'conexoes');
       const card = anthropicCard(page);
       const header = card.getByRole('button', { name: /^Modelos \(8\)/ });
       await expect(header).toHaveAttribute('aria-expanded', 'false');
@@ -342,9 +340,8 @@ test.describe('desktop (1440 × 900)', () => {
     await resetCredentials(page);
     const watch = await monitor(page);
     const card = providerCard(page);
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
+    await openSettings(page, 'conexoes');
+    await expect(page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
 
     // Não configurado: campo de senha e "Salvar" (desabilitado enquanto vazio).
     await expect(page.getByRole('heading', { level: 2, name: 'OpenCode Go' })).toBeVisible();
@@ -409,7 +406,7 @@ test.describe('desktop (1440 × 900)', () => {
     await card.getByRole('button', { name: 'Desconectar' }).click();
     const dialog = page.getByRole('dialog', { name: 'Desconectar OpenCode Go?' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('Conversas e rotinas passam a mostrar "Configure um provedor".');
+    await expect(dialog).toContainText('Conversas e tarefas passam a mostrar "Configure um provedor".');
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'provedores-1440-modal-desconectar');
     await dialog.getByRole('button', { name: 'Cancelar' }).click();
@@ -437,9 +434,8 @@ test.describe('desktop (1440 × 900)', () => {
     const headers = await apiHeaders(page);
     const watch = await monitor(page);
     const card = connectorCard(page);
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
+    await openSettings(page, 'conexoes');
+    await expect(page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByRole('heading', { level: 2, name: 'Composio' })).toBeVisible();
     await attachCleanShot(page, testInfo, 'conectores-1440-nao-configurado');
 
@@ -474,9 +470,9 @@ test.describe('desktop (1440 × 900)', () => {
       const row = accountRow(page, label);
       await expect(row).toContainText(app);
       await expect(row).toContainText(badge);
-      await expect(row).toContainText('Nenhum bot pode usar esta conta.');
+      await expect(row).toContainText('Nenhum agente pode usar esta conta.');
       await expect(row.getByRole('button', { name: 'Renomear' })).toBeVisible();
-      await expect(row.getByRole('button', { name: 'Escolher bots' })).toBeVisible();
+      await expect(row.getByRole('button', { name: 'Escolher agentes' })).toBeVisible();
     }
     await expect(page.getByText(CONNECTOR_NO_APPS_MESSAGE)).toHaveCount(0);
     await expectNoHorizontalScroll(page);
@@ -511,8 +507,7 @@ test.describe('desktop (1440 × 900)', () => {
     const second = await createBot(page, headers, 'Conta profissional');
     const watch = await monitor(page);
     const apiName = async (id: string) => (await listAccounts(page, headers)).find((account) => account.id === id)?.name;
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
+    await openSettings(page, 'conexoes');
     await expect(accountList(page).locator(':scope > li')).toHaveCount(6);
 
     // Renomear pelo teclado: Enter no botão abre o editor com o foco no campo, Enter no campo grava, e o foco volta ao botão da linha, com o nome novo (A11, "nome novo").
@@ -582,8 +577,8 @@ test.describe('desktop (1440 × 900)', () => {
     await accountRow(page, 'Github · ca_…3').getByRole('button', { name: 'Cancelar' }).click();
 
     // Escolher os bots: a lista dos bots com caixas, salvar mostra os bots liberados na linha, e o servidor guardou a lista completa.
-    await personal.getByRole('button', { name: 'Escolher bots' }).click();
-    await expect(personal.getByRole('group', { name: 'Bots que podem usar esta conta' })).toBeVisible();
+    await personal.getByRole('button', { name: 'Escolher agentes' }).click();
+    await expect(personal.getByRole('group', { name: 'Agentes que podem usar esta conta' })).toBeVisible();
     await expect(personal.getByRole('button', { name: 'Salvar liberação' })).toBeDisabled();
     await personal.getByRole('checkbox', { name: first.name, exact: true }).check();
     await expect(personal.getByRole('button', { name: 'Salvar liberação' })).toBeEnabled();
@@ -592,14 +587,14 @@ test.describe('desktop (1440 × 900)', () => {
     await attachCleanShot(page, testInfo, 'contas-1440-escolher-bots');
     await personal.getByRole('button', { name: 'Salvar liberação' }).click();
     await expect(personal.getByRole('listitem').filter({ hasText: first.name })).toBeVisible();
-    await expect(personal.getByRole('button', { name: 'Escolher bots' })).toBeFocused();
+    await expect(personal.getByRole('button', { name: 'Escolher agentes' })).toBeFocused();
     expect((await listAccounts(page, headers)).find((account) => account.id === 'ca_1')?.botIds).toEqual([first.id]);
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'contas-1440-com-bots');
 
     // Versão antiga: a tela de "Profissional" ficou desatualizada (a conta mudou por outro lado) e salvar recusa, sem gravar a seleção; "Recarregar contas" traz o estado do servidor.
-    await professional.getByRole('button', { name: 'Escolher bots' }).click();
+    await professional.getByRole('button', { name: 'Escolher agentes' }).click();
     await professional.getByRole('checkbox', { name: second.name, exact: true }).check();
     await changeAccount(page, headers, 'ca_6', { botIds: [first.id] });
     await professional.getByRole('button', { name: 'Salvar liberação' }).click();
@@ -610,7 +605,7 @@ test.describe('desktop (1440 × 900)', () => {
     await professional.getByRole('button', { name: 'Recarregar contas' }).click();
     await expect(professional.getByRole('listitem').filter({ hasText: first.name })).toBeVisible();
     await expect(professional.getByRole('listitem').filter({ hasText: second.name })).toHaveCount(0);
-    await expect(professional.getByRole('button', { name: 'Escolher bots' })).toBeVisible();
+    await expect(professional.getByRole('button', { name: 'Escolher agentes' })).toBeVisible();
     expect((await listAccounts(page, headers)).find((account) => account.id === 'ca_6')?.botIds).toEqual([first.id]);
 
     // Só a conta desconectada tem "Remover" (R8): com o Composio listando as seis (ativas, pendentes e que requer atenção), nenhuma linha oferece a ação.
@@ -639,7 +634,7 @@ test.describe('desktop (1440 × 900)', () => {
     await expect(accountList(page).getByRole('button', { name: /^Remover/ })).toHaveCount(known.length);
     await gone.getByRole('button', { name: 'Remover Pessoal' }).click();
     const removeDialog = page.getByRole('dialog', { name: 'Remover a conta “Pessoal”?' });
-    await expect(removeDialog).toContainText('O nome e a liberação aos bots serão apagados do Aion.');
+    await expect(removeDialog).toContainText('O nome e a liberação aos agentes serão apagados do Aion.');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'contas-1440-remover-confirmacao');
@@ -664,7 +659,7 @@ test.describe('desktop (1440 × 900)', () => {
     // Desconectar o Composio (era o fim do teste de Conectores): o modal avisa o efeito sobre os bots, e depois o campo volta vazio e focado, sem a lista de contas.
     await connectorCard(page).getByRole('button', { name: 'Desconectar' }).click();
     await expect(page.getByRole('dialog', { name: 'Desconectar Composio?' })).toContainText(
-      'Nenhum bot recebe ferramentas do Composio a partir da próxima chamada.',
+      'Nenhum agente recebe ferramentas do Composio a partir da próxima chamada.',
     );
     await page.getByRole('dialog').getByRole('button', { name: 'Desconectar' }).click();
     await expect(page.getByText('Composio desconectado')).toBeVisible();
@@ -686,9 +681,8 @@ test.describe('desktop (1440 × 900)', () => {
         ? route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'INTERNAL_ERROR', message: 'Erro interno. Tente novamente.' }) })
         : route.continue(),
     );
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
+    await openSettings(page, 'conexoes');
+    await expect(page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Conexões' })).toHaveAttribute('aria-current', 'page');
     await expect(fieldError(page, 'Não foi possível carregar a pesquisa na web.')).toBeVisible();
     await expect(page.getByRole('switch')).toHaveCount(0);
     await expect(keyField(keyCard)).toHaveCount(0);
@@ -712,9 +706,9 @@ test.describe('desktop (1440 × 900)', () => {
     // Só agora sai a interceptação (desfazê-la com a resposta atrasada em andamento aborta a requisição).
     await page.unroute('**/api/settings/web-search');
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByText('Os bots e o Chat geral podem pesquisar e ler páginas da internet.')).toBeVisible();
+    await expect(page.getByText('Os agentes podem pesquisar e ler páginas da internet.')).toBeVisible();
     await expect(page.getByText('As consultas e as URLs são enviadas à Parallel. Memória, regras e conversas não saem do Aion.')).toBeVisible();
-    await expect(page.getByText('Desligada: os bots não pesquisam na web.')).toHaveCount(0);
+    await expect(page.getByText('Desligada: os agentes não pesquisam na web.')).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 2, name: 'Chave da Parallel (opcional)' })).toBeVisible();
     await expect(page.getByText('Uso anônimo', { exact: true })).toBeVisible();
     await expect(page.getByText('Sem chave, a pesquisa usa o limite do nível anônimo da Parallel.')).toBeVisible();
@@ -735,7 +729,7 @@ test.describe('desktop (1440 × 900)', () => {
     await expect(page.getByText('Pesquisa na web desligada')).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expect(toggle).toBeFocused();
-    await expect(page.getByText('Desligada: os bots não pesquisam na web.')).toBeVisible();
+    await expect(page.getByText('Desligada: os agentes não pesquisam na web.')).toBeVisible();
     // O servidor guardou a escolha (vale a partir da próxima execução) e a chave segue como estava.
     expect(await page.evaluate(() => fetch('/api/settings/web-search').then((response) => response.json()))).toMatchObject({ enabled: false, key: { configured: false } });
     await expectNoA11yViolations(page);
@@ -784,7 +778,7 @@ test.describe('desktop (1440 × 900)', () => {
     await expect(page.getByText('Conectada', { exact: true })).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-checked', 'true');
     await toggle.click();
-    await expect(page.getByText('Desligada: os bots não pesquisam na web.')).toBeVisible();
+    await expect(page.getByText('Desligada: os agentes não pesquisam na web.')).toBeVisible();
     await expect(keyCard.getByRole('button', { name: 'Substituir' })).toBeEnabled();
     await expect(keyCard.getByRole('button', { name: 'Desconectar' })).toBeEnabled();
     await expect(page.getByText('Pesquisa na web desligada')).toBeVisible(); // a gravação terminou
@@ -850,16 +844,14 @@ test.describe('mobile (375 × 812)', () => {
     await resetCredentials(page);
     const watch = await monitor(page);
     const card = providerCard(page);
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
+    await openSettings(page, 'conexoes');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'provedores-375-nao-configurado');
 
-    // No celular a área não tem barra inferior nem painel: o cabeçalho tem "Voltar" para o índice de Configurações (o pai fixo).
-    await expect(tabBarOf(page)).toHaveCount(0);
-    await expect(page.getByRole('complementary')).toBeHidden();
-    await expect(backLink(page)).toHaveAttribute('href', '/configuracoes');
+    // No celular a seção ocupa o modal sem a navegação lateral: o cabeçalho tem "Voltar às seções" (a lista do modal).
+    await expect(page.getByRole('navigation', { name: 'Seções de Configurações' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Voltar às seções' })).toHaveAttribute('href', '/?config=');
 
     // Salvar com a resposta simulada no navegador, para chegar ao estado configurado sem gastar validação real: o fluxo real de salvar é o do desktop, e o orçamento de 10 validações
     // por minuto do arquivo (ver o cabeçalho) não tem uma para o mobile do Provedor. A tela trata a resposta do POST como o estado da chave, então o resto do teste segue como se tivesse salvado.
@@ -904,7 +896,8 @@ test.describe('mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'provedores-375-modal');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
+    // O Escape fecha só a confirmação; o modal de Configurações, por baixo, continua aberto.
+    await expect(page.getByRole('dialog', { name: 'Desconectar OpenCode Go?' })).toBeHidden();
 
     await watch.expectClean([...Object.values(PROVIDER_KEYS)]);
   });
@@ -916,8 +909,7 @@ test.describe('mobile (375 × 812)', () => {
     const bot = await createBot(page, headers, 'Conta no celular');
     const watch = await monitor(page);
     const card = connectorCard(page);
-    await page.goto('/configuracoes/conexoes');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conexões' })).toBeVisible();
+    await openSettings(page, 'conexoes');
     await expectNoHorizontalScroll(page);
     await attachCleanShot(page, testInfo, 'conectores-375-nao-configurado');
 
@@ -959,7 +951,7 @@ test.describe('mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'conectores-375-nome-em-uso');
     await professional.getByRole('button', { name: 'Cancelar' }).click();
-    await long.getByRole('button', { name: 'Escolher bots' }).click();
+    await long.getByRole('button', { name: 'Escolher agentes' }).click();
     await expect(long.getByRole('checkbox', { name: bot.name, exact: true })).toBeChecked();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -1028,7 +1020,7 @@ test.describe('mobile (375 × 812)', () => {
       if (route.request().method() === 'GET') await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });
-    await page.goto('/configuracoes/conexoes');
+    await openSettings(page, 'conexoes');
     await expect(searchSkeleton(page)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await attachCleanShot(page, testInfo, 'pesquisa-375-carregando');
@@ -1046,9 +1038,8 @@ test.describe('mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'pesquisa-375-anonima');
 
-    // No celular a área tem "Voltar" para o índice de Configurações, e nenhuma barra inferior.
-    await expect(tabBarOf(page)).toHaveCount(0);
-    await expect(backLink(page)).toHaveAttribute('href', '/configuracoes');
+    // No celular a seção tem "Voltar às seções" (a lista do modal).
+    await expect(page.getByRole('link', { name: 'Voltar às seções' })).toHaveAttribute('href', '/?config=');
 
     // Validando e chave recusada, com a resposta simulada (não consome o limite de validações da API).
     await page.route('**/api/credentials/web_search', async (route) => {
@@ -1078,7 +1069,7 @@ test.describe('mobile (375 × 812)', () => {
     await attachCleanShot(page, testInfo, 'pesquisa-375-com-chave');
     state = { enabled: false, key };
     await page.reload();
-    await expect(page.getByText('Desligada: os bots não pesquisam na web.')).toBeVisible();
+    await expect(page.getByText('Desligada: os agentes não pesquisam na web.')).toBeVisible();
     await expect(toggle).toHaveAttribute('aria-checked', 'false');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -1091,7 +1082,8 @@ test.describe('mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'pesquisa-375-modal');
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('dialog')).toBeHidden();
+    // O Escape fecha só a confirmação; o modal de Configurações, por baixo, continua aberto.
+    await expect(page.getByRole('dialog', { name: 'Desconectar a chave da Parallel?' })).toBeHidden();
     await page.unroute('**/api/settings/web-search');
 
     // Falha ao carregar (leitura simulada com erro 500): o aviso com "Tentar novamente", cabendo em 375 px.

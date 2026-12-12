@@ -33,14 +33,14 @@ const INTERNAL_CATEGORY_NOUN: Readonly<Record<string, string>> = { aion_tables: 
 
 /**
  * Nota das categorias internas do Aion (as ações de tabelas, `aion_tables`, e de docs, `aion_docs`, não vêm do Composio): a regra global vale para os bots sem regra
- * própria, e permitir uma ação NÃO compartilha o artefato com o bot nem amplia o acesso dele (quem compartilha é o dono, em Artefatos). Outro app não leva nota.
+ * própria, e permitir uma ação NÃO compartilha o artefato com o bot nem amplia o acesso dele (quem compartilha é o dono, na página do doc ou da tabela). Outro app não leva nota.
  */
 export function InternalCategoryNote({ appSlug }: { appSlug: string }) {
   const noun = INTERNAL_CATEGORY_NOUN[appSlug];
   if (!noun) return null;
   return (
     <p className="mt-2 text-xs text-muted">
-      Categorias internas do Aion. A regra global vale para os bots sem regra própria; permitir não compartilha {noun} nem amplia o acesso dos bots.
+      Categorias internas do Aion. A regra global vale para os agentes sem regra própria; permitir não compartilha {noun} nem amplia o acesso dos agentes.
     </p>
   );
 }
@@ -194,11 +194,11 @@ export function ApprovalRulesView() {
   return (
     <div className="mx-auto w-full max-w-[760px] px-4 pb-16 md:px-6">
       <h2 className="text-sm font-medium text-fg">Regras globais</h2>
-      <p className="mt-1 text-xs text-subtle">A regra do bot sempre prevalece. Neutro deixa cada bot decidir.</p>
+      <p className="mt-1 text-xs text-subtle">A regra do agente sempre prevalece. Neutro deixa cada agente decidir.</p>
 
       <BulkRuleButtons
         label="Todas as ações"
-        allowWarning={`As ${actions.length} ações conhecidas passam a ser permitidas sem pedir aprovação, não só as que a busca mostra, e a regra global de cada uma é substituída. Bots com regra própria continuam seguindo a deles.`}
+        allowWarning={`As ${actions.length} ações conhecidas passam a ser permitidas sem pedir aprovação, não só as que a busca mostra, e a regra global de cada uma é substituída. Agentes com regra própria continuam seguindo a deles.`}
         disabled={bulk}
         onApply={(value) => void changeAll(value)}
       />

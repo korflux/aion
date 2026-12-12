@@ -11,6 +11,8 @@ import { TABLE_ACTIONS } from '@aion/core';
 import {
   DOC_ACTIONS,
   actionParamsSchema,
+  approvalHistoryPageSchema,
+  approvalHistoryQuerySchema,
   approvalOutcomeSchema,
   approvalParamsSchema,
   approvalRulesSchema,
@@ -51,6 +53,11 @@ export const approvalRoutes: FastifyPluginAsyncZod<ApprovalRoutesOptions> = asyn
   }
 
   // Pendências respondíveis (não expiradas): o número do badge da barra.
+  // Histórico do agente (aba Aprovações do perfil, A7): só as resolvidas, mais recentes primeiro, paginadas pelo id da última aprovação da página.
+  app.get('/approvals', { schema: { querystring: approvalHistoryQuerySchema, response: { 200: approvalHistoryPageSchema } } }, async (request) =>
+    approvals.history(request.query.botId, request.query.cursor),
+  );
+
   app.get('/approvals/pending-count', { schema: { response: { 200: pendingApprovalsSchema } } }, async () => ({
     count: await approvals.pendingCount(),
   }));

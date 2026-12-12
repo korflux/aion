@@ -1,6 +1,6 @@
 // Despachante dos pushes (roda no worker; T10, F14): de tempos em tempos lê a caixa de saída (`push_events`, alimentada por
 // `enqueuePushEvent`), envia cada aviso a todos os dispositivos registrados pelo FCM e marca o resultado. É a ÚNICA peça que monta a mensagem
-// do push: título = nome do bot (ou "Chat geral", se a execução é de uma sessão), corpo = tipo do evento, abertura = o cartão. Nada da
+// do push: título = nome do agente, corpo = tipo do evento, abertura = o cartão. Nada da
 // conversa chega aqui.
 //
 // Garantias:
@@ -74,12 +74,9 @@ interface ClaimedEvent extends PushEventFacts {
 /** Resultado do cliente do FCM → resultado gravado em `push_deliveries.outcome`. */
 const DELIVERY_OUTCOME: Record<FcmSendResult, PushDeliveryOutcome> = { sent: 'accepted', invalid_token: 'rejected_token', failed: 'failed' };
 
-/** Título do push de uma execução do chat geral (spec decisão 18: "o nome do bot, ou Chat geral"). */
-export const GENERAL_CHAT_PUSH_TITLE = 'Chat geral';
-
 /**
  * Tag da notificação por conversa e categoria (phase 3, T3; A4): `aion-activity-<id>` para `run_*` e `aion-approval-<id>` para
- * `approval_*`, em que o id é o mesmo do caminho de abertura (o do bot, cuja conversa é única, ou o da sessão do Chat geral). Um aviso novo da
+ * `approval_*`, em que o id é o mesmo do caminho de abertura (o do agente, cuja conversa é única). Um aviso novo da
  * mesma conversa e categoria SUBSTITUI o anterior no aparelho, em vez de empilhar; atividade e aprovação continuam separadas.
  * Phase 16: vale como está para as RESPOSTAS e rotinas (uma notificação por conversa, com o contador das anteriores no aparelho). As aprovações usam a tag da
  * aprovação (`approvalTagOf`) e só caem aqui se a aprovação do evento não existe mais.
@@ -265,14 +262,11 @@ export class PushDispatcher {
   }
 
   /**
-   * Quem avisa e para onde o toque leva: o bot (nome e `/bots/:id`) ou o chat geral (`/chat/:sessão`); `key` é o id desse caminho, base da
-   * tag por conversa. Nulo se o dono do evento não existe mais.
+   * Quem avisa e para onde o toque leva: o agente (nome e `/bots/:id`); `key` é o id desse caminho, base da tag por conversa. Nulo se o agente do
+   * evento não existe mais, ou num evento antigo do Chat geral (sem agente, sem tela para abrir).
    */
   private async destinationOf(event: ClaimedEvent): Promise<{ title: string; path: string; key: string } | null> {
-    if (event.bot_id === null) {
-      const session = event.conversation_id;
-      return session === null ? null : { title: GENERAL_CHAT_PUSH_TITLE, path: `/chat/${session}`, key: session };
-    }
+    if (event.bot_id === null) return null;
     const bot = await this.pool.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [event.bot_id]);
     const name = bot.rows[0]?.name;
     return name === undefined ? null : { title: name, path: `/bots/${event.bot_id}`, key: event.bot_id };

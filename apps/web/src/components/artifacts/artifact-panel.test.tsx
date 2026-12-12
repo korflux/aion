@@ -212,7 +212,7 @@ describe('abrir e fechar o painel pela URL (A5 e A6)', () => {
     // O controle de sair é do painel: a página não traz o próprio "Voltar" (um link) e o título não é um h1 (a conversa já tem o dela).
     expect(panelEl()!.querySelector('a[aria-label="Voltar"]')).toBeNull();
     expect(panelEl()!.querySelector('h1')).toBeNull();
-    expect(fullScreenLink().getAttribute('href')).toBe(`/artefatos/docs/${PLANO.id}`);
+    expect(fullScreenLink().getAttribute('href')).toBe(`/docs/${PLANO.id}`);
   });
 
   it('fechar (Voltar no celular, Fechar painel ao lado) é um replace para a conversa sem o parâmetro e devolve o foco ao cartão que abriu', async () => {
@@ -252,7 +252,7 @@ describe('abrir e fechar o painel pela URL (A5 e A6)', () => {
     expect(document.body.querySelector('aside')).toBeNull();
   });
 
-  it('excluir o doc pelo painel fecha o painel, sem navegar para a lista de Artefatos', async () => {
+  it('excluir o doc pelo painel fecha o painel, sem sair da conversa (a página do doc levaria ao Início)', async () => {
     await mount(<Harness />);
     await openCard(PLANO);
     await click(button('Excluir'));
@@ -260,8 +260,8 @@ describe('abrir e fechar o painel pela URL (A5 e A6)', () => {
     await eventually(() => expect(panelEl()).toBeNull());
     expect(api.deleted).toEqual([PLANO.id]);
     expect(nav.replace).toHaveBeenCalledWith(CONVERSATION, { scroll: false });
-    expect(nav.replace).not.toHaveBeenCalledWith('/artefatos');
-    expect(nav.push).not.toHaveBeenCalledWith('/artefatos', expect.anything());
+    expect(nav.replace).not.toHaveBeenCalledWith('/');
+    expect(nav.push).not.toHaveBeenCalledWith('/', expect.anything());
   });
 });
 
@@ -304,7 +304,7 @@ describe('guarda de descarte: texto não salvo no painel nunca se perde em silê
 
     await click(fullScreenLink());
     await click(button('Descartar alterações'));
-    expect(nav.push).toHaveBeenCalledWith(`/artefatos/docs/${PLANO.id}`);
+    expect(nav.push).toHaveBeenCalledWith(`/docs/${PLANO.id}`);
   });
 
   it('abrir OUTRO cartão pergunta antes; "Continuar editando" mantém o doc aberto e o texto; "Descartar alterações" troca para o outro doc', async () => {
@@ -358,7 +358,7 @@ describe('guarda de descarte: texto não salvo no painel nunca se perde em silê
     nav.push.mockClear();
     await click(fullScreenLink());
     expect(dialogOpen()).toBe(false);
-    expect(nav.push).toHaveBeenCalledWith(`/artefatos/docs/${ROTEIRO.id}`, expect.anything());
+    expect(nav.push).toHaveBeenCalledWith(`/docs/${ROTEIRO.id}`, expect.anything());
 
     // A página própria é outra rota: voltar à conversa com o doc aberto e fechar o painel também não pergunta.
     await doNow(() => nav.set(`${CONVERSATION}?artefato=doc:${ROTEIRO.id}`));

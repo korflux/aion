@@ -73,3 +73,28 @@ export function formatNextRun(iso: string, timeZone: string, now: Date = new Dat
   const [, month, day] = targetDay.split('-');
   return `${day}/${month} ${time}`;
 }
+
+/** Deslocamento do fuso em minutos num instante (`GMT-03:00` → -180), lido do próprio `Intl`. */
+function offsetMinutesInZone(date: Date, timeZone: string): number {
+  const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(date).find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';
+  const match = /^GMT([+-])(\d{2}):(\d{2})$/.exec(name);
+  if (!match) return 0;
+  return (match[1] === '-' ? -1 : 1) * (Number(match[2]) * 60 + Number(match[3]));
+}
+
+/**
+ * O instante (ISO em UTC) da meia-noite de hoje no fuso: o começo do feed "Hoje" do perfil (A8). O deslocamento é conferido na própria meia-noite, então o dia em
+ * que o horário de verão muda também começa certo. Fuso inválido cai no do navegador.
+ */
+export function startOfDayInZone(now: Date, timeZone: string): string {
+  let zone = timeZone;
+  try {
+    dayKeyInZone(now, zone);
+  } catch {
+    zone = browserTimeZone() ?? 'UTC';
+  }
+  const [year, month, day] = dayKeyInZone(now, zone).split('-').map(Number) as [number, number, number];
+  const midnightUtc = Date.UTC(year, month - 1, day);
+  const guess = midnightUtc - offsetMinutesInZone(new Date(midnightUtc), zone) * 60_000;
+  return new Date(midnightUtc - offsetMinutesInZone(new Date(guess), zone) * 60_000).toISOString();
+}

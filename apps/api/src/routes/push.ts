@@ -47,10 +47,10 @@ export const pushRoutes: FastifyPluginAsyncZod<PushRoutesOptions> = async (app, 
     return reply.status(204).send();
   });
 
-  // Matriz de silenciar (T13): bots ativos e o Chat geral, cada um com os tipos silenciados.
+  // Matriz de silenciar (T13): agentes ativos, cada um com os tipos silenciados.
   app.get('/push/preferences', { schema: { response: { 200: pushPreferencesSchema } } }, async () => push.listPreferences());
 
-  // Um tipo por chamada, com o estado final no corpo (idempotente); devolve a linha da matriz atualizada. `botId: null` é o Chat geral.
+  // Um tipo por chamada, com o estado final no corpo (idempotente); devolve a linha da matriz atualizada.
   app.put('/push/preferences', { schema: { body: pushMuteSetSchema, response: { 200: pushMuteTargetSchema } } }, async (request) =>
     push.setMute(request.body.botId, request.body.kind, request.body.muted, originOf(request)),
   );
@@ -78,11 +78,11 @@ export const pushRoutes: FastifyPluginAsyncZod<PushRoutesOptions> = async (app, 
     return reply.status(204).send();
   });
 
-  // Interruptores "Mostrar conteúdo" (phase 16, passo 4; NOTIF-02): o estado dos dois e a mudança de UMA origem por chamada, com o estado final no corpo (idempotente). Sessão, Origin e
-  // CSRF pelo hook de segurança; a regra e a auditoria (só a origem e o booleano) moram em `PushService.setContent`.
+  // Interruptor "Mostrar conteúdo" dos agentes (phase 16, passo 4; NOTIF-02): o estado e a mudança, com o estado final no corpo (idempotente). Sessão, Origin e
+  // CSRF pelo hook de segurança; a regra e a auditoria (só o booleano) moram em `PushService.setContent`.
   app.get('/push/content', { schema: { response: { 200: pushContentSettingsSchema } } }, async () => push.contentSettings());
 
   app.put('/push/content', { schema: { body: pushContentSetSchema, response: { 200: pushContentSettingsSchema } } }, async (request) =>
-    push.setContent(request.body.origin, request.body.enabled, originOf(request)),
+    push.setContent(request.body.enabled, originOf(request)),
   );
 };

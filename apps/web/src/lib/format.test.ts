@@ -1,6 +1,6 @@
 // Prova do horário relativo mostrado em Conta → Sessões.
 import { describe, expect, it } from 'vitest';
-import { formatRelativeTime, formatDateTimeInZone, formatNextRun, formatTimeInZone } from './format';
+import { formatRelativeTime, formatDateTimeInZone, formatNextRun, formatTimeInZone, startOfDayInZone } from './format';
 
 describe('horário relativo', () => {
   it('descreve agora, minutos, horas e dias no passado em português', () => {
@@ -31,5 +31,18 @@ describe('formatação de rotinas no fuso da rotina', () => {
     expect(formatNextRun('2026-10-13T12:00:00.000Z', 'America/Sao_Paulo', now)).toBe('13/10 09:00');
     // O dia é o do fuso da rotina: 02:00Z do dia 2 ainda é dia 1 em Brasília (23:00).
     expect(formatNextRun('2026-10-02T02:00:00.000Z', 'America/Sao_Paulo', now)).toBe('hoje 23:00');
+  });
+});
+
+describe('começo do dia no fuso (feed "Hoje" do perfil)', () => {
+  it('é a meia-noite do dia de calendário do fuso, não a do UTC', () => {
+    // 01:30 UTC de 02/10 ainda é 22:30 de 01/10 em Brasília.
+    expect(startOfDayInZone(new Date('2026-10-02T01:30:00Z'), 'America/Sao_Paulo')).toBe('2026-10-01T03:00:00.000Z');
+    expect(startOfDayInZone(new Date('2026-10-02T01:30:00Z'), 'UTC')).toBe('2026-10-02T00:00:00.000Z');
+  });
+
+  it('no dia em que o horário de verão começa, usa o deslocamento da própria meia-noite', () => {
+    // Nova York entra no horário de verão às 02:00 de 08/03/2026: a meia-noite ainda é -05:00.
+    expect(startOfDayInZone(new Date('2026-03-08T18:00:00Z'), 'America/New_York')).toBe('2026-03-08T05:00:00.000Z');
   });
 });

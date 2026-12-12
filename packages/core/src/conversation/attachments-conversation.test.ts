@@ -2,7 +2,6 @@
 import { conversationAttachmentSchema, messageViewSchema, runViewSchema, sendMessageRequestSchema } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AttachmentService } from '../attachments/service';
-import { GeneralChatService } from '../general-chat/service';
 import { createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
 import { JPEG_FIXTURE } from '../testing/attachment-fixtures';
 
@@ -69,18 +68,12 @@ describe('anexos na conversa', () => {
     await expect(world.conversations.send(bot.id, 'reutilizada', [own.id])).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
   });
 
-  it('descarte e dois envios concorrentes não reutilizam pendente, e sessão mantém título textual', async () => {
+  it('descarte e dois envios concorrentes não reutilizam pendente', async () => {
     const bot = await world.createBot();
     const file = await files.upload(bot.id, 'a.txt', Buffer.from('a'));
     const results = await Promise.allSettled([world.conversations.send(bot.id, 'um', [file.id]), world.conversations.send(bot.id, 'dois', [file.id]), files.discard(bot.id, file.id)]);
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     for (const result of results) if (result.status === 'rejected') expect(result.reason).toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await world.conversations.setSessionDefault('opencode/glm-5.1', null, { ip: '127.0.0.1', userAgent: 'teste' });
-    const document = await files.upload({ sessionId: session.id }, 'nome não é título.txt', Buffer.from('documento'));
-    const run = await world.conversations.send({ sessionId: session.id }, 'Título vindo da mensagem', [document.id]);
-    expect(run.attachments?.[0]?.id).toBe(document.id);
-    expect((await world.pool.query('SELECT title FROM conversations WHERE id = $1', [session.id])).rows[0].title).toBe('Título vindo da mensagem');
   });
 
   it('contratos antigos recebem lista vazia; IDs inválidos, repetidos, excesso e campo extra são recusados', () => {

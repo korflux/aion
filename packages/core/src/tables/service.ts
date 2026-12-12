@@ -258,7 +258,7 @@ export class TableService {
     return value;
   }
 
-  /** Catálogo paginado: owner vê tudo; bot vê somente associações, Chat geral é recusado. */
+  /** Catálogo paginado: owner vê tudo; bot vê somente associações. */
   async list(actor: TableActor, page: { cursor?: string; limit?: number } = {}, botId?: string): Promise<{ tables: DataTable[]; nextCursor: string | null }> {
     this.assertActor(actor);
     if (page.cursor !== undefined && !tableIdSchema.safeParse(page.cursor).success) throw new DomainError('VALIDATION_FAILED');

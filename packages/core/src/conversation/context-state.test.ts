@@ -327,10 +327,10 @@ describe('ocupação sobre a janela vigente depois de trocar a janela', () => {
       await world.waitForStatus(await world.send(bot, 'Primeira mensagem.'), 'completed');
       const measured = (await world.conversations.contextState(bot.id)).measurement!;
 
-      // Instruções sozinhas: desatualizada, com o orçamento da janela em que foi medida.
-      await world.bots.update(bot.id, { instructions: 'Responda sempre em uma frase.' }, ORIGIN);
+      // A Alma sozinha: desatualizada, com o orçamento da janela em que foi medida.
+      await world.writeSoul(bot.id, 'Responda sempre em uma frase.');
       expect((await world.conversations.contextState(bot.id)).measurement).toMatchObject({ stale: true, inputBudget: measured.inputBudget });
-      // Instruções e janela juntas: não dá para dizer que a janela foi a única mudança, então continua desatualizada.
+      // Alma e janela juntas: não dá para dizer que a janela foi a única mudança, então continua desatualizada.
       await world.bots.update(bot.id, { contextWindowTokens: 131072 }, ORIGIN);
       expect((await world.conversations.contextState(bot.id)).measurement).toMatchObject({ stale: true, inputTokens: measured.inputTokens });
     } finally { await world.cleanup(); }

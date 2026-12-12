@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/page';
 import { BackLink } from '@/components/shell/back-link';
 
 /** Esqueleto de carregamento; `aria-busy` e o rótulo anunciam o estado a leitores de tela. */
-export function BotLoading({ label = 'Carregando bot' }: { label?: string }) {
+export function BotLoading({ label = 'Carregando agente' }: { label?: string }) {
   return (
     <div role="status" aria-busy="true" aria-label={label} className="mx-auto flex w-full max-w-[640px] flex-col gap-3 px-4 py-6 md:px-6">
       {[0, 1, 2].map((row) => (
@@ -29,11 +29,11 @@ export function BotNotFound() {
         icon={SearchX}
         action={
           <Button asChild variant="secondary">
-            <Link href="/bots">Ir para Bots</Link>
+            <Link href="/bots">Ir para Agentes</Link>
           </Button>
         }
       >
-        Este bot não existe ou foi removido.
+        Este agente não existe ou foi removido.
       </EmptyState>
     </>
   );

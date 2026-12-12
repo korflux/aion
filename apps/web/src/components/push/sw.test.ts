@@ -327,9 +327,9 @@ describe('service worker: destino de abertura da notificação (R13)', () => {
     await bot.fire('push', pushOf({ title: 'Bot', body: 'Concluída', tag: 't', url: CARD }));
     expect(bot.shown[0]?.options.data.url).toBe(CARD);
 
-    const chat = loadWorker();
-    await chat.fire('push', pushOf({ title: 'Chat geral', body: 'Concluída', tag: 't', url: '/chat/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7' }));
-    expect(chat.shown[0]?.options.data.url).toBe('/chat/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7');
+    const other = loadWorker();
+    await other.fire('push', pushOf({ title: 'Outro', body: 'Concluída', tag: 't', url: '/bots/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7' }));
+    expect(other.shown[0]?.options.data.url).toBe('/bots/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7');
 
     const absolute = loadWorker();
     await absolute.fire('push', pushOf({ title: 'Bot', body: 'Concluída', tag: 't', url: `${ORIGIN}${CARD}` }));
@@ -390,11 +390,11 @@ describe('service worker: silêncio quando o dono já está olhando a conversa (
     await worker.fire('push', pushOf(push));
     expect(worker.shown).toEqual([]);
 
-    // Também vale para uma sessão do chat geral e para o endereço com a mesma conversa em outra janela do app.
-    const chat = loadWorker();
-    chat.setWindows([{ url: `${ORIGIN}/bots`, visibilityState: 'visible', focused: false }, { ...looking, url: `${ORIGIN}/chat/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=3` }]);
-    await chat.fire('push', pushOf({ ...push, url: '/chat/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7' }));
-    expect(chat.shown).toEqual([]);
+    // Também vale para outro agente e para o endereço com a mesma conversa em outra janela do app.
+    const other = loadWorker();
+    other.setWindows([{ url: `${ORIGIN}/bots`, visibilityState: 'visible', focused: false }, { ...looking, url: `${ORIGIN}/bots/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=3` }]);
+    await other.fire('push', pushOf({ ...push, url: '/bots/4380ae7e-11a7-4110-98f3-f2767965bfa1?mensagem=7' }));
+    expect(other.shown).toEqual([]);
   });
 
   it('se não der para saber o que está aberto (a listagem das janelas falha), a notificação aparece em vez de sumir', async () => {

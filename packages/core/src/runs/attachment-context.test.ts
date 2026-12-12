@@ -114,7 +114,7 @@ it('A14: a mensagem com anexo de uma rodada anterior tem a mesma forma, com o bl
   const complement: ContextRow = { id: '4', run_id: '1', role: 'user', kind: 'text', status: 'done', opens_round: false, step: null, content: 'Veja também este.', data: { complement: true }, attachments: [{ ...document('10', 'texto do complemento'), message_id: '4' }] };
   // A rodada seguinte tem a execução dela e, por isso, o bloco dela (outra hora): o da rodada anterior não muda por isso.
   const nextRound: ContextRow = { ...opening([]), id: '5', run_id: '2', content: 'Próximo pedido.', request_data: currentDataBlock({ ...current, now: new Date('2026-10-15T12:07:00Z') }) };
-  const options = { acceptsImages: true, readAttachmentRefs: true, objectiveEvidenceIds: true };
+  const options = { acceptsImages: true, readAttachmentRefs: true };
   // Sem e com a leitura da página inicial (que troca a cópia inline por referência): a decisão não pode depender de a rodada ainda ser a atual.
   for (const history of [[first, answer, complement], [first, read, answer, complement]]) {
     // Último pedido da rodada: a abertura leva o bloco gravado pela execução 1.
@@ -135,7 +135,7 @@ it('A14: a mensagem com anexo de uma rodada anterior tem a mesma forma, com o bl
     expect(after[at]).toEqual(before[at]);
     expect(after[at]!.text).toContain('texto do complemento');
     expect(after.slice(1, before.length)).toEqual(before.slice(1));
-    expect(after.at(-1)).toEqual({ role: 'user', text: `${nextRound.request_data}[Evidência do dono: messageId=5]\n\nPróximo pedido.` });
+    expect(after.at(-1)).toEqual({ role: 'user', text: `${nextRound.request_data}Próximo pedido.` });
     // O que a mensagem leva: o conteúdo íntegro, ou (com a leitura da página inicial no histórico) a referência a ela.
     if (history.includes(read)) { expect(after[0]!.text).toContain('já disponível no resultado read_attachment desta rodada'); expect(after[0]!.text).not.toContain('conteúdo do documento'); }
     else expect(after[0]!.text).toContain('conteúdo do documento 😀');
@@ -451,7 +451,7 @@ describe('anexos entre rodadas no motor (T10, A14)', () => {
   /** Os corpos das chamadas feitas depois do marco `since` (quantas já existiam), na ordem. */
   const bodiesSince = (since: number): ModelBody[] => world.conversationRequests().slice(since).map((request) => request.body as unknown as ModelBody);
   /** Os turnos do dono de um pedido (sem o objetivo do bot, que também vai no papel do usuário). */
-  const ownerTexts = (body: ModelBody): string[] => body.messages.filter((message) => message.role === 'user' && !message.content?.startsWith('# Objetivo do bot (')).map((message) => message.content ?? '');
+  const ownerTexts = (body: ModelBody): string[] => body.messages.filter((message) => message.role === 'user').map((message) => message.content ?? '');
 
   it('a mensagem com anexo de uma rodada anterior chega ao provedor idêntica, byte a byte, no último pedido da rodada e no primeiro da seguinte', async () => {
     const bot = await world.createBot();

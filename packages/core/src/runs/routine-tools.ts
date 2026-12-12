@@ -1,5 +1,5 @@
 // Ferramentas internas do bot sobre as ROTINAS DELE (T21): ver (`list_routines`, `get_routine`) e alterar (`propose_routine_change`: mudar,
-// pausar, retomar ou excluir). Complementam `propose_routine` (criar) e valem só em conversa de bot (`botOnly`).
+// pausar, retomar ou excluir). Complementam `propose_routine` (criar).
 //
 // Escopo: o id do bot vem do contexto da execução, e toda leitura filtra por ele (`routinesOfBot`, `routineOfBot`): o id de uma rotina de
 // OUTRO bot é "não encontrada", sem revelar que existe. O schema estrito recusa qualquer outro argumento (`botId`...).
@@ -24,7 +24,7 @@ import { z } from 'zod';
 import { routineOfBot, routinesOfBot } from '../routines/rows';
 import type { BotRoutineChange } from '../routines/service';
 import { SCHEDULE_HELP, SCHEDULE_OUTLINE, routineFailureOf, routineServiceOf } from './propose-routine';
-import { ToolFailure, defineTool, toolFailure, type ToolOutcome } from './tools';
+import { defineTool, toolFailure, type ToolOutcome } from './tools';
 
 export const LIST_ROUTINES_TOOL = 'list_routines';
 /** Rotinas por página quando o bot não pede um tamanho: o resultado de uma ferramenta volta ao contexto da rodada a cada etapa seguinte. */
@@ -80,13 +80,10 @@ export const listRoutinesTool = defineTool({
       additionalProperties: false,
     },
   },
-  botOnly: true,
   argsSchema: listArgs,
   label: () => 'Consultou as rotinas',
 
   async execute({ offset, limit }, { pool, botId }): Promise<ToolOutcome> {
-    // Rede de segurança: o motor não oferece esta ferramenta numa sessão do chat geral (a rotina pertence a um bot).
-    if (botId === null) throw new ToolFailure('Rotinas só existem em conversas de bot.');
     const routines = await routinesOfBot(pool, botId);
     if (routines.length === 0) return { result: 'Você não tem nenhuma rotina.' };
     const end = offset + limit;
@@ -111,12 +108,10 @@ export const getRoutineTool = defineTool({
       additionalProperties: false,
     },
   },
-  botOnly: true,
   argsSchema: z.strictObject({ routineId: z.uuid() }),
   label: () => 'Consultou uma rotina',
 
   async execute({ routineId }, { pool, botId }): Promise<ToolOutcome> {
-    if (botId === null) throw new ToolFailure('Rotinas só existem em conversas de bot.');
     const routine = await routineOfBot(pool, botId, routineId);
     if (routine === null) throw notFound();
     const lines = [
@@ -197,13 +192,11 @@ export const proposeRoutineChangeTool = defineTool({
       additionalProperties: false,
     },
   },
-  botOnly: true,
   argsSchema,
   label: ({ action }) => LABELS[action],
 
   async execute(args, context): Promise<ToolOutcome> {
     const { pool, botId, conversationId, runId } = context;
-    if (botId === null) throw new ToolFailure('Rotinas só existem em conversas de bot.');
     const routine = await routineOfBot(pool, botId, args.routineId);
     if (routine === null) throw notFound();
 

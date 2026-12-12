@@ -28,7 +28,7 @@ describe('barras de resposta e a leitura de perfis de modelo', () => {
       root.render(
         <TooltipProvider>
           {[1, 2, 3, 4].map((index) => (
-            <MessageActions key={index} align="start" model="anthropic/claude-haiku-5-5" />
+            <MessageActions key={index} text="Resposta" align="start" model="anthropic/claude-haiku-5-5" />
           ))}
         </TooltipProvider>,
       );

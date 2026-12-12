@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { closeAllNotifications, closeApprovalNotification, closeConversationNotifications } from './close-notifications';
 
 const BOT = '4380ae7e-11a7-4110-98f3-f2767965bfa1';
-const SESSION = '8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
+const OTHER_BOT = '8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
 
 /** Instala um `navigator.serviceWorker` simulado com a bandeja dada e devolve as tags que continuam nela. */
 function installTray(items: Array<{ tag: string; data?: unknown }>) {
@@ -33,14 +33,14 @@ describe('fechamento das notificações do Aion', () => {
       { tag: `aion-activity-${BOT}`, data: { url: `/bots/${BOT}?mensagem=42` } },
       { tag: 'aion-approval-501', data: { url: `/bots/${BOT}?mensagem=43` } },
       { tag: 'aion-activity-outro', data: { url: '/bots/00000000-0000-4000-8000-000000000000?mensagem=1' } },
-      { tag: `aion-activity-${SESSION}`, data: { url: `/chat/${SESSION}?mensagem=9` } },
+      { tag: `aion-activity-${OTHER_BOT}`, data: { url: `/bots/${OTHER_BOT}?mensagem=9` } },
       { tag: 'sem-dado' },
       { tag: 'url-ilegivel', data: { url: 12 } },
     ]);
-    await closeConversationNotifications({ kind: 'bot', id: BOT });
-    expect(left()).toEqual(['aion-activity-outro', `aion-activity-${SESSION}`, 'sem-dado', 'url-ilegivel']);
+    await closeConversationNotifications({ botId: BOT });
+    expect(left()).toEqual(['aion-activity-outro', `aion-activity-${OTHER_BOT}`, 'sem-dado', 'url-ilegivel']);
 
-    await closeConversationNotifications({ kind: 'session', id: SESSION });
+    await closeConversationNotifications({ botId: OTHER_BOT });
     expect(left()).toEqual(['aion-activity-outro', 'sem-dado', 'url-ilegivel']);
   });
 
@@ -56,6 +56,6 @@ describe('fechamento das notificações do Aion', () => {
     vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => undefined } });
     await expect(closeApprovalNotification('1')).resolves.toBeUndefined();
     vi.stubGlobal('navigator', { serviceWorker: { getRegistration: async () => { throw new Error('recusado'); } } });
-    await expect(closeConversationNotifications({ kind: 'bot', id: BOT })).resolves.toBeUndefined();
+    await expect(closeConversationNotifications({ botId: BOT })).resolves.toBeUndefined();
   });
 });

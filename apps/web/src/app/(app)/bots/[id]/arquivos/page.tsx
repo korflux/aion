@@ -4,7 +4,7 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { BotFiles } from '@/components/files/bot-files';
 
-export const metadata: Metadata = { title: 'Arquivos do bot' };
+export const metadata: Metadata = { title: 'Arquivos do agente' };
 
 /** Rejeita parâmetros inválidos e reinicia os estados cliente quando a navegação troca o bot. */
 export default async function BotFilesPage({ params }: { params: Promise<{ id: string }> }) {

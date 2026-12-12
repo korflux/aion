@@ -1,11 +1,9 @@
-// Chamadas da web à API da conversa (F6, F7; F16). Único lugar que conhece esses caminhos; o restante da tela usa estas funções.
+// Chamadas da web à API da conversa (F6, F7). Único lugar que conhece esses caminhos; o restante da tela usa estas funções.
 // O navegador só fala com a API do Aion: modelo, provedor e chaves nunca passam por aqui. Toda alteração leva o token CSRF.
 //
-// A conversa de um bot e a de uma sessão do chat geral têm as MESMAS rotas, sob prefixos diferentes (`/api/bots/:id` e
-// `/api/chat/sessions/:id`); `ConversationSource` diz de quem é a conversa e `conversationBase` monta o prefixo.
+// Toda conversa é a de um agente (a única dele), sob `/api/bots/:id`; `ConversationSource` diz qual e `conversationBase` monta o prefixo.
 import {
   PRESENCE_RENEW_MS,
-  type ChooseVersionRequest,
   type ConversationPage,
   type ConversationSnapshot,
   type ContextState,
@@ -19,13 +17,10 @@ import {
 } from '@aion/shared';
 import { apiFetch } from '@/lib/api-client';
 
-/** De quem é a conversa: de um bot (a conversa única dele) ou de uma sessão do chat geral. */
-export type ConversationSource = { kind: 'bot' | 'session'; id: string };
+/** De quem é a conversa: o agente (a conversa única dele). Objeto, e não o id solto, para as telas o manterem estável como dependência de efeitos. */
+export type ConversationSource = { botId: string };
 
-/** Código de erro da API quando o dono da conversa não existe (bot removido, ou sessão apagada pela retenção de 7 dias). */
-export const NOT_FOUND_CODE = { bot: 'BOT_NOT_FOUND', session: 'SESSION_NOT_FOUND' } as const;
-
-export const conversationBase = ({ kind, id }: ConversationSource): string => (kind === 'bot' ? `/api/bots/${id}` : `/api/chat/sessions/${id}`);
+export const conversationBase = ({ botId }: ConversationSource): string => `/api/bots/${botId}`;
 
 /** Lê somente metadados autorizados de contexto, sem iniciar execução ou medição pelo modelo. */
 export const fetchContextState = (source: ConversationSource): Promise<ContextState> => apiFetch(`${conversationBase(source)}/conversation/context`);
@@ -69,30 +64,6 @@ export const stopRun = (source: ConversationSource, csrfToken: string, runId?: s
 export const retryRun = (source: ConversationSource, runId: string, csrfToken: string, limitMessageId?: string): Promise<RunView> =>
   apiFetch<RunView>(`${conversationBase(source)}/runs/${runId}/${limitMessageId === undefined ? 'retry' : 'continue'}`, { method: 'POST', ...(limitMessageId === undefined ? {} : { body: { limitMessageId } }), csrfToken });
 
-// Versões da sessão do Chat geral (phase 4, F1 a F4, CONV-01). Só existem sob `/api/chat/sessions/:id` (o bot é linear e responde 404); quem
-// chama só as usa com uma origem `session`. Editar e gerar devolvem a execução criada; retroceder, restaurar e escolher devolvem o snapshot com o
-// caminho novo, que a tela aplica no lugar do estado inteiro.
-
-/** Editar (F1): versão nova da mensagem `messageId`, com o texto e os anexos da versão nova (pendentes do campo ou já ligados a versões). */
-export const editMessage = (sessionId: string, messageId: string, content: string, attachmentIds: string[], csrfToken: string): Promise<RunView> =>
-  apiFetch<RunView>(`/api/chat/sessions/${sessionId}/versions/edit`, { method: 'POST', body: { messageId, content, attachmentIds }, csrfToken });
-
-/** Gerar outra resposta (F2) para uma resposta terminada do caminho ativo. */
-export const regenerateRun = (sessionId: string, runId: string, csrfToken: string): Promise<RunView> =>
-  apiFetch<RunView>(`/api/chat/sessions/${sessionId}/versions/regenerate`, { method: 'POST', body: { runId }, csrfToken });
-
-/** Retroceder até a resposta `runId` (F3): as rodadas seguintes saem do caminho visível, recuperáveis por "Restaurar" e pelas versões. */
-export const rewindTo = (sessionId: string, runId: string, csrfToken: string): Promise<ConversationSnapshot> =>
-  apiFetch<ConversationSnapshot>(`/api/chat/sessions/${sessionId}/versions/rewind`, { method: 'POST', body: { runId }, csrfToken });
-
-/** "Restaurar" (F3): devolve o caminho de antes do retrocesso em vigor. Sem corpo. */
-export const restorePath = (sessionId: string, csrfToken: string): Promise<ConversationSnapshot> =>
-  apiFetch<ConversationSnapshot>(`/api/chat/sessions/${sessionId}/versions/restore`, { method: 'POST', csrfToken });
-
-/** Trocar de versão (F4): a versão de mensagem OU de resposta a exibir; abaixo dela vale a última escolha naquele ramo. */
-export const chooseVersion = (sessionId: string, target: ChooseVersionRequest, csrfToken: string): Promise<ConversationSnapshot> =>
-  apiFetch<ConversationSnapshot>(`/api/chat/sessions/${sessionId}/versions/choose`, { method: 'POST', body: target, csrfToken });
-
 /** Grava a troca de modelo e effort do composer como preferência da conversa (não altera o padrão do bot). */
 export const saveModelPreference = (source: ConversationSource, model: string, effort: EffortLevel | null, csrfToken: string): Promise<ModelChoiceView> =>
   apiFetch<ModelChoiceView>(`${conversationBase(source)}/conversation`, { method: 'PATCH', body: { model, effort }, csrfToken });
@@ -109,7 +80,7 @@ export const eventsUrl = (source: ConversationSource, after: string): string =>
 export const reportPresence = (source: ConversationSource, present: boolean, readThrough: string | null, csrfToken: string): Promise<undefined> =>
   apiFetch('/api/presence', {
     method: 'PUT',
-    body: { conversationKind: source.kind === 'bot' ? 'bot' : 'chat', conversationId: source.id, readThrough, present } satisfies PresenceUpdate,
+    body: { botId: source.botId, readThrough, present } satisfies PresenceUpdate,
     csrfToken,
     keepalive: !present,
     redirectOnExpired: false,

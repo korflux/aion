@@ -10,8 +10,7 @@ import { PUSH_APP_OPENS_PER_MINUTE, PUSH_CHECKS_PER_MINUTE, PUSH_DEVICES_MAX, PU
 import type { FcmServiceAccount } from '../config';
 import { createLogger } from '../logging';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
-import { GeneralChatService } from '../general-chat/service';
-import { seedLegacyChatApproval } from '../testing/legacy-chat-approval';
+import { createLegacyChatSession, seedLegacyChatApproval } from '../testing/legacy-chat-approval';
 import { createFcmClient, classifySendResponse } from './fcm';
 import { PushDispatcher, type PushDispatcherConfig } from './dispatcher';
 import { PushService } from './service';
@@ -253,39 +252,18 @@ describe('eventos de aprovação (A13, A8)', () => {
   });
 });
 
-describe('chat geral (T12, spec decisão 18)', () => {
-  it('a execução de uma sessão avisa com o título "Chat geral" (nunca o título da sessão) e o toque abre a sessão no cartão certo', async () => {
+describe('evento antigo do Chat geral', () => {
+  it('o aviso de uma sessão antiga (sem agente, no banco até a limpeza C4) não tem tela para abrir: é descartado sem ir ao FCM', async () => {
     await useDevices('device-chat');
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    const done = (await world.conversations.send({ sessionId: session.id }, 'assunto-sigiloso-da-sessao-777')).id;
-    await world.waitForStatus(done, 'completed');
-    // Aprovação de ação do conector pendente na sessão, como a phase 12 a deixava no banco (nada mais a cria na phase 13, então a prova a semeia), com o aviso `approval_pending` na mesma
-    // transação, como a pausa do executor. O que o teste prova (título "Chat geral" e o link do toque no cartão da sessão) vem do despachante e não depende de qual ferramenta pediu.
-    const asking = (await seedLegacyChatApproval({ pool: world.pool, approvals: world.approvals, sessionId: session.id, input: '[gmail] enviar', queuePush: true })).runId;
+    const session = await createLegacyChatSession(world.pool);
+    // Aprovação pendente antiga com o aviso `approval_pending` na mesma transação, como a phase 12 a deixava no banco (nada mais a cria).
+    const asking = (await seedLegacyChatApproval({ pool: world.pool, sessionId: session, input: '[gmail] enviar', queuePush: true })).runId;
+    const [pending] = await eventsOf(asking);
+    expect(pending).toMatchObject({ kind: 'approval_pending', bot_id: null });
 
-    // Os avisos nascem sem bot, junto do desfecho, e apontam para as mensagens certas.
-    const completed = (await eventsOf(done))[0];
-    const pending = (await eventsOf(asking))[0];
-    expect(completed).toMatchObject({ kind: 'run_completed', bot_id: null, message_id: await lastVisible(done, ['text']) });
-    expect(pending).toMatchObject({ kind: 'approval_pending', bot_id: null, message_id: await lastVisible(asking, ['card']) });
-
-    expect(await dispatcher().tickOnce()).toBe(2);
-    expect(world.upstreams.fcmMessages.map((message) => [message.data.title, message.data.body, message.data.url, message.data.tag])).toEqual([
-      ['Chat geral', PUSH_EVENT_LABELS.run_completed, `/chat/${session.id}?mensagem=${completed?.message_id}`, `aion-activity-${session.id}`],
-      ['Chat geral', PUSH_EVENT_LABELS.approval_pending, `/chat/${session.id}?mensagem=${pending?.message_id}`, `aion-approval-${(await world.approvalOf(asking))?.id}`],
-    ]);
-    // O título da sessão (a primeira mensagem do dono) é conteúdo da conversa e nunca vai no push.
-    expect(JSON.stringify(world.upstreams.fcmMessages.map((message) => message.message))).not.toContain('assunto-sigiloso-da-sessao-777');
-    expect((await eventsOf(done))[0]?.status).toBe('sent');
-
-    // Uma sessão apagada antes do envio não tem para onde levar o toque: o aviso termina como enviado, sem mandar nada.
-    world.upstreams.fcmMessages.length = 0;
-    await world.pool.query("UPDATE push_events SET status = 'pending', finished_at = NULL, claimed_at = NULL WHERE run_id = $1", [done]);
-    await world.pool.query("UPDATE push_events SET run_id = NULL WHERE run_id = $1", [done]);
-    expect(await dispatcher().tickOnce()).toBe(1);
+    await dispatcher().tickOnce();
+    expect((await world.pool.query('SELECT status, drop_reason FROM push_events WHERE id = $1', [pending!.id])).rows[0]).toEqual({ status: 'dropped', drop_reason: 'no_destination' });
     expect(world.upstreams.fcmMessages).toEqual([]);
-    await world.conversations.stop({ sessionId: session.id });
   });
 });
 
@@ -504,7 +482,7 @@ describe('entrega por dispositivo (phase 16; A1)', () => {
     const [deviceEvent] = await eventsOf(noDevice);
     expect(await eventRow(deviceEvent!.id)).toEqual({ status: 'dropped', drop_reason: 'no_device' });
 
-    // Sem bot nem execução o evento não tem a quem pertencer (a sessão do Chat geral já foi apagada): não há título nem caminho para abrir.
+    // Sem bot nem execução o evento não tem a quem pertencer: não há título nem caminho para abrir.
     await push.registerDevice('device-del-reasons-2', ORIGIN);
     const orphan = (await world.pool.query<{ id: string }>("INSERT INTO push_events (kind, created_at) VALUES ('run_completed', now()) RETURNING id::text AS id")).rows[0]!.id;
     await dispatcher().tickOnce();

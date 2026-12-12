@@ -1,7 +1,7 @@
 // Leitura tolerante dos argumentos que o modelo manda a uma ferramenta: fonte única do caminho "JSON em texto -> valor validado" e da mensagem
 // que devolve ao modelo quando o valor não serve. Todo consumidor de `tool_arguments` que precisa do MESMO resultado da chamada original passa
-// por aqui: `defineTool.prepare` (todas as ferramentas internas e as ações do conector), as "portas" `composio_execute_action` e `use_tool` (`unwrap`) e a
-// releitura da seleção de `discover_tools` (Chat geral). Assim o que foi aceito na chamada é igual ao que a retomada, a auditoria e o catálogo releem.
+// por aqui: `defineTool.prepare` (todas as ferramentas internas e as ações do conector), as "portas" `composio_execute_action` e `use_tool` (`unwrap`).
+// Assim o que foi aceito na chamada é igual ao que a retomada e a auditoria releem.
 //
 // Por que existe: modelos menores frequentemente mandam um campo de objeto ou lista como TEXTO que contém o JSON (`columns: "[{...}]"`,
 // `arguments: "{...}"`). O schema recusava, o modelo repetia o mesmo formato e acabava desistindo (e anotando um "limite" falso na memória).

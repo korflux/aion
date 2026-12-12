@@ -44,15 +44,14 @@ describe('preferências independentes de contexto', () => {
     expect((await api.app.inject({ method: 'GET', url })).statusCode).toBe(401);
     expect((await call('PUT', { scope: 'bots', windowTokens: 65536 }, { 'x-csrf-token': '' }, url)).statusCode).toBe(403);
     expect((await call('PUT', { scope: 'bots', windowTokens: 65536 }, { origin: 'https://evil.example' }, url)).statusCode).toBe(403);
-    // 32768 saiu das opções na phase 11: o servidor recusa com 422 em qualquer escopo, e 524288 (512k) é o maior valor aceito.
-    for (const payload of [{ scope: 'bots', windowTokens: '65536' }, { scope: 'bots', windowTokens: null }, { scope: 'bots', windowTokens: 32000 }, { scope: 'bots', windowTokens: 32768 }, { scope: 'general_chat', windowTokens: 32768 }, { scope: 'bots', windowTokens: 1048576 }, { scope: 'session', windowTokens: 65536 }, { scope: 'bots', windowTokens: 65536, model: 'x' }]) {
+    // 32768 saiu das opções na phase 11 e 524288 (512k) é o maior valor aceito; o escopo do antigo Chat geral (`general_chat`) não existe mais e também é 422.
+    for (const payload of [{ scope: 'bots', windowTokens: '65536' }, { scope: 'bots', windowTokens: null }, { scope: 'bots', windowTokens: 32000 }, { scope: 'bots', windowTokens: 32768 }, { scope: 'general_chat', windowTokens: 65536 }, { scope: 'bots', windowTokens: 1048576 }, { scope: 'session', windowTokens: 65536 }, { scope: 'bots', windowTokens: 65536, model: 'x' }]) {
       expect((await call('PUT', payload, {}, url)).statusCode).toBe(422);
     }
     const before = json(await call('GET'));
-    const second = await api.login('203.0.113.94');
-    // O padrão do banco é 256k (migration 0046): gravar 64k nos bots e 512k no Chat geral torna observável que o PUT persistiu, em vez de repetir o padrão.
-    await Promise.all([call('PUT', { scope: 'bots', windowTokens: 65536 }, {}, url), call('PUT', { scope: 'general_chat', windowTokens: 524288 }, { cookie: second.cookie, 'x-csrf-token': second.csrfToken }, url)]);
-    expect(json(await call('GET', undefined, {}, url))).toEqual({ bots: 65536, generalChat: 524288, summaryModel: null });
+    // O padrão do banco é 256k (migration 0046): gravar 64k torna observável que o PUT persistiu, em vez de repetir o padrão.
+    expect((await call('PUT', { scope: 'bots', windowTokens: 65536 }, {}, url)).statusCode).toBe(200);
+    expect(json(await call('GET', undefined, {}, url))).toEqual({ bots: 65536, summaryModel: null });
     expect(json(await call('GET'))).toEqual(before);
   });
 });
@@ -115,14 +114,14 @@ describe('modelo do resumo em /api/settings/context (phase 9, T4)', () => {
        VALUES ($1, 'ok', NULL, 'chat_completions', '{}', now(), now(), now())`,
       [MODEL],
     );
-    const windows = json<{ bots: number; generalChat: number }>(await call('GET', undefined, {}, url));
+    const windows = json<{ bots: number }>(await call('GET', undefined, {}, url));
     const saved = await put({ scope: 'summary_model', summaryModel: MODEL });
     expect(saved.statusCode).toBe(200);
-    expect(json(saved)).toEqual({ bots: windows.bots, generalChat: windows.generalChat, summaryModel: MODEL });
-    expect(json(await call('GET', undefined, {}, url))).toEqual({ bots: windows.bots, generalChat: windows.generalChat, summaryModel: MODEL });
+    expect(json(saved)).toEqual({ bots: windows.bots, summaryModel: MODEL });
+    expect(json(await call('GET', undefined, {}, url))).toEqual({ bots: windows.bots, summaryModel: MODEL });
     expect(await stored()).toBe(MODEL);
     // Gravar uma janela depois não apaga o modelo do resumo (e a resposta o traz).
-    expect(json(await put({ scope: 'bots', windowTokens: 131072 }))).toEqual({ bots: 131072, generalChat: windows.generalChat, summaryModel: MODEL });
+    expect(json(await put({ scope: 'bots', windowTokens: 131072 }))).toEqual({ bots: 131072, summaryModel: MODEL });
     await put({ scope: 'bots', windowTokens: windows.bots }); // devolve a janela de antes
     expect(json(await put({ scope: 'summary_model', summaryModel: null }))).toEqual({ ...windows, summaryModel: null });
     expect(await stored()).toBeNull();

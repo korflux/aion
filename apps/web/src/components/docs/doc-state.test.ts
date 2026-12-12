@@ -232,7 +232,7 @@ describe('operationId: uma por intenção, a mesma nas repetições', () => {
 describe('rótulos', () => {
   it('autor da versão e tamanho', () => {
     expect(authorLabel('owner')).toBe('Você');
-    expect(authorLabel('bot')).toBe('Bot');
+    expect(authorLabel('bot')).toBe('Agente');
     expect(sizeLabel(0)).toBe('0 caracteres');
     expect(sizeLabel(1)).toBe('1 caractere');
     expect(sizeLabel(1234)).toBe('1.234 caracteres');

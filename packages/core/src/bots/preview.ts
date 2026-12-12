@@ -4,7 +4,7 @@
 // Regras:
 // - Resposta final do bot (texto concluído): a PRIMEIRA linha com texto, sem Markdown (títulos, listas, citações, ênfase, código, links e HTML saem), cortada em
 //   `BOT_PREVIEW_MAX` caracteres.
-// - Cartão de sistema: o título dele ("Aprovação pendente", "Rotina “X” concluída"...), cortado igual.
+// - Cartão de sistema: o título dele ("Aprovação pendente", "Tarefa “X” concluída"...), cortado igual.
 // - Sem novidade (conversa vazia, só mensagens do dono ou só texto em escrita): `BOT_PREVIEW_EMPTY`.
 // A prévia é conteúdo da conversa: este módulo não escreve em log e quem o chama também não.
 import { BOT_PREVIEW_EMPTY, BOT_PREVIEW_MAX, type SystemCard } from '@aion/shared';
@@ -24,13 +24,13 @@ const ROUTINE_RUN_TITLE = {
 
 /** Título do cartão de alteração de rotina PENDENTE (proposta antiga), igual ao do cartão na conversa (`routine-card.tsx`, `CHANGE_TITLE`). */
 const ROUTINE_CHANGE_TITLE = {
-  update: 'Alterar a rotina',
-  pause: 'Pausar a rotina',
-  resume: 'Retomar a rotina',
-  delete: 'Excluir a rotina',
+  update: 'Alterar a tarefa',
+  pause: 'Pausar a tarefa',
+  resume: 'Retomar a tarefa',
+  delete: 'Excluir a tarefa',
 } as const satisfies Record<Extract<SystemCard, { type: 'routine_change' }>['change']['action'], string>;
 
-/** Título do cartão de alteração já APLICADA pelo bot (phase 10): "Rotina “X” alterada pelo bot", e o mesmo para pausada, retomada e excluída. */
+/** Título do cartão de alteração já APLICADA pelo bot (phase 10): "Tarefa “X” alterada pelo agente", e o mesmo para pausada, retomada e excluída. */
 const ROUTINE_CHANGE_APPLIED_TITLE = {
   update: 'alterada',
   pause: 'pausada',
@@ -59,24 +59,30 @@ export function cardTitleOf(card: SystemCard): string {
       return card.status === 'pending' ? 'Aprovação pendente' : 'Aprovação';
     case 'memory_updated':
       return 'Memória atualizada';
+    case 'agent_naming':
+      return card.status === 'pending' ? 'Como você quer me chamar?' : `Nome definido: ${card.name ?? ''}`;
+    case 'agent_named':
+      return `Nome definido: ${card.name}`;
+    case 'soul_updated':
+      return card.status === 'proposed' || card.status === 'dismissed' ? 'Proposta para a Alma' : 'Alma atualizada';
     case 'objective_updated':
       return 'Objetivo atualizado';
     case 'routine_run':
-      return `Rotina “${card.routineName}” ${ROUTINE_RUN_TITLE[card.state]}`;
+      return `Tarefa “${card.routineName}” ${ROUTINE_RUN_TITLE[card.state]}`;
     case 'routine_missed':
-      return `Rotina “${card.routineName}” perdida`;
+      return `Tarefa “${card.routineName}” perdida`;
     case 'routine_proposal':
-      return isLegacyRoutineCard(card.status) ? 'Proposta de rotina' : 'Rotina criada pelo bot';
+      return isLegacyRoutineCard(card.status) ? 'Proposta de tarefa' : 'Tarefa criada pelo agente';
     case 'routine_change':
       return isLegacyRoutineCard(card.status)
         ? `${ROUTINE_CHANGE_TITLE[card.change.action]} “${card.routineName}”`
-        : `Rotina “${card.routineName}” ${ROUTINE_CHANGE_APPLIED_TITLE[card.change.action]} pelo bot`;
+        : `Tarefa “${card.routineName}” ${ROUTINE_CHANGE_APPLIED_TITLE[card.change.action]} pelo agente`;
     case 'routine_confirmed':
-      return `Rotina “${card.routineName}” confirmada`;
+      return `Tarefa “${card.routineName}” confirmada`;
     case 'routine_refused':
-      return `Rotina “${card.routineName}” recusada`;
+      return `Tarefa “${card.routineName}” recusada`;
     case 'routine_edited':
-      return `Rotina “${card.routineName}” editada`;
+      return `Tarefa “${card.routineName}” editada`;
     case 'model_without_tools':
       return 'Modelo sem ferramentas';
     default:

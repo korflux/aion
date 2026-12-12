@@ -1,15 +1,12 @@
 'use client';
 
 // Painel de subopções da seção ativa (264 px, redimensionável entre 220 e 360 px, recolhível pelo ícone no topo).
-// Só o desktop tem o painel; o celular navega pela barra inferior e pelos cabeçalhos (phase 5 T6).
+// Só o desktop tem o painel; o celular navega pelo Início e pelos cabeçalhos, com "Voltar" ao pai fixo (A15).
 import { PanelLeftClose } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
-import { cn } from '@/lib/cn';
-import { backHrefFor } from './mobile-nav';
 import type { NavSection } from './nav-config';
 
 export const PANEL_DEFAULT_WIDTH = 264;
@@ -71,10 +68,9 @@ interface SectionPanelProps {
 
 /** Moldura desktop do conteúdo da seção: título, ações, lista e controles de largura e recolhimento. */
 export function SectionPanel({ section, width = PANEL_DEFAULT_WIDTH, onCollapse, onResize }: SectionPanelProps) {
-  const pathname = usePathname();
   const panel = section.panel;
-  if (!panel) return null;
   const { action, Content } = panel;
+  const [dialogOpen, setDialogOpen] = useState(false);
 
   return (
     <aside
@@ -90,15 +86,22 @@ export function SectionPanel({ section, width = PANEL_DEFAULT_WIDTH, onCollapse,
           {action ? (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button asChild variant="ghost" size="icon">
-                  <Link href={action.href} aria-label={action.label}>
+                {'href' in action ? (
+                  <Button asChild variant="ghost" size="icon">
+                    <Link href={action.href} aria-label={action.label}>
+                      <action.icon className="size-4" strokeWidth={1.5} aria-hidden />
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button variant="ghost" size="icon" aria-label={action.label} onClick={() => setDialogOpen(true)}>
                     <action.icon className="size-4" strokeWidth={1.5} aria-hidden />
-                  </Link>
-                </Button>
+                  </Button>
+                )}
               </TooltipTrigger>
               <TooltipContent side="bottom">{action.label}</TooltipContent>
             </Tooltip>
           ) : null}
+          {action && 'Dialog' in action && dialogOpen ? <action.Dialog open onOpenChange={setDialogOpen} /> : null}
           {onCollapse ? (
             <Button variant="ghost" size="icon" aria-label="Recolher painel" onClick={onCollapse}>
               <PanelLeftClose className="size-4" strokeWidth={1.5} aria-hidden />
@@ -108,30 +111,7 @@ export function SectionPanel({ section, width = PANEL_DEFAULT_WIDTH, onCollapse,
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
-        {Content ? (
-          <Content />
-        ) : panel.links && panel.links.length > 0 ? (
-          <ul className="flex flex-col gap-0.5">
-            {panel.links.map((link) => {
-              // Ativo na própria rota, nas filhas e na tela cujo pai fixo é este item (a lista de arquivos, aberta por Atividade e arquivos: `backHrefFor`).
-              const isActive = pathname === link.href || pathname.startsWith(`${link.href}/`) || backHrefFor(pathname) === link.href;
-              return (
-                <li key={link.href}>
-                  <Link
-                    href={link.href}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={cn(
-                      'flex h-9 items-center rounded-sm px-3 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-fg active:bg-selected',
-                      isActive && 'bg-selected font-medium text-fg',
-                    )}
-                  >
-                    {link.label}
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        ) : null}
+        <Content />
       </div>
 
       {onResize ? <ResizeHandle width={width} onResize={onResize} /> : null}

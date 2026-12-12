@@ -23,7 +23,7 @@ export const createRoutine = (input: RoutineInput, csrfToken: string): Promise<R
 
 /**
  * Substitui a rotina pelo estado final enviado (a edição vale a partir do próximo horário previsto). Com `cardId` (editor aberto pelo cartão da rotina
- * que o bot criou ou alterou, `/rotinas/<id>?cartao=<cardId>`) o servidor também liga a edição ao cartão: ele passa a "Editada pelo dono" e o bot recebe o
+ * que o bot criou ou alterou, `/bots/<botId>/tarefas/<id>?cartao=<cardId>`) o servidor também liga a edição ao cartão: ele passa a "Editada pelo dono" e o bot recebe o
  * aviso. ROUTINE_CHANGED (409) quando a rotina mudou depois do cartão ou o cartão já foi recusado ou editado.
  */
 export const replaceRoutine = (id: string, input: RoutineReplace, csrfToken: string, cardId?: string): Promise<RoutineView> =>

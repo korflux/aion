@@ -21,7 +21,7 @@ export async function createTablesWorld(now?: () => Date) {
   await migrateTestDatabase(pool);
   const tables = new TableService({ pool, now });
   const bots = new BotService({ pool, models: { validateSelection: async () => undefined } });
-  const bot = await bots.create({ name: 'Tabelas T3', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.20', userAgent: 'tables-t3-test' });
+  const bot = await bots.create({ name: 'Tabelas T3', color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.20', userAgent: 'tables-t3-test' });
   return {
     pool, tables, bot, bots,
     /** Cria estrutura pelo serviço, com IDs gerados pelo servidor. */

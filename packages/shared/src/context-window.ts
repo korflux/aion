@@ -16,9 +16,10 @@ export const DEFAULT_CONTEXT_WINDOW = 262144;
 /** Allowlist da borda: só os quatro presets passam; 32k e qualquer outro número são `VALIDATION_FAILED` nas rotas de preferências e do bot. */
 export const contextWindowTokensSchema = z.union([z.literal(65536), z.literal(131072), z.literal(262144), z.literal(524288)]);
 export type ContextWindowTokens = z.infer<typeof contextWindowTokensSchema>;
-export const contextScopeSchema = z.enum(['bots', 'general_chat']);
-/** As janelas escolhidas por escopo: tudo o que o orçamento de contexto precisa (o core resolve a janela só com isto, sem tocar em outras preferências). */
-export const contextPreferencesSchema = z.strictObject({ bots: contextWindowTokensSchema, generalChat: contextWindowTokensSchema });
+/** Escopo único das preferências de janela: os agentes (o Chat geral, que tinha o seu, saiu no plano "agentes com perfil", passo 8). */
+export const contextScopeSchema = z.enum(['bots']);
+/** A janela padrão dos agentes: tudo o que o orçamento de contexto precisa (o core resolve a janela só com isto e a do bot, sem tocar em outras preferências). */
+export const contextPreferencesSchema = z.strictObject({ bots: contextWindowTokensSchema });
 export type ContextPreferences = z.infer<typeof contextPreferencesSchema>;
 
 /**
@@ -43,7 +44,7 @@ export const contextPreferencesViewSchema = contextPreferencesSchema.extend({ su
 export type ContextPreferencesView = z.infer<typeof contextPreferencesViewSchema>;
 
 /**
- * Uma gravação altera UMA preferência por vez (duas sessões não sobrescrevem as outras): a janela de um escopo (`bots` ou `general_chat`) ou o modelo
+ * Uma gravação altera UMA preferência por vez (duas sessões não sobrescrevem as outras): a janela padrão dos agentes (`bots`) ou o modelo
  * do resumo (`summary_model`, com nulo para voltar ao modelo da conversa). Corpo estrito: campo extra, escopo desconhecido ou mistura das duas
  * formas é recusado na borda.
  */

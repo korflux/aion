@@ -6,7 +6,6 @@
 // (usage real da última chamada mais o acréscimo estimado aqui); a estimativa por bytes é o que vale na primeira chamada e para o que entrou depois da âncora.
 import { EFFORT_LEVELS } from '@aion/shared';
 import { PROTOCOLS, type ChatProtocol, type ChatRequest } from '../models/chat-protocols';
-import { RESERVED_RUNTIME_TOOLS } from './tool-discovery';
 
 /** Tokens que uma imagem ocupa no pedido quando o teto visual do modelo é conhecido (`visualCostKnown`). Fonte única da estimativa do pedido e do custo das linhas (`rowTokens`, `compaction.ts`). */
 export const IMAGE_TOKENS = 1024;
@@ -71,7 +70,7 @@ export function contextEnvelope(window: number, maxTokens: number, outputCapacit
 /**
  * Limiar ÚNICO da compactação automática (phase 9, CTX-07; decisão do dono em 14/10/2026, substitui os gatilhos de 70% e 85% da phase 8): fração do orçamento de
  * entrada (`inputBudget` de `contextEnvelope`) que a ocupação do pedido (a mesma conta do indicador, ancorada no usage real quando há âncora) pode atingir
- * antes de cada chamada ao modelo, no bot e no Chat geral. No limiar ou acima, o histórico antigo vira um checkpoint e só o trecho final segue íntegro
+ * antes de cada chamada ao modelo. No limiar ou acima, o histórico antigo vira um checkpoint e só o trecho final segue íntegro
  * (`compaction.ts`); os 10% restantes absorvem o que a etapa seguinte acrescenta antes da próxima checagem. O colapso em índice (`context-collapse.ts`) não tem
  * gatilho próprio: é a rede de segurança quando o pedido passa de 100%. "Compactar agora" no painel ignora este valor (age mesmo abaixo dele).
  */
@@ -112,45 +111,3 @@ export function lowestEffort(levels: readonly string[]): string | undefined {
   return EFFORT_LEVELS.find((level) => levels.includes(level));
 }
 
-/**
- * CHAT GERAL (o bot não tem opcional publicada desde a phase 15, passo 11: a lista dele é fixa, portas e mais usadas, e este teto não o alcança). Fatia máxima do orçamento de entrada para sistema + objetivo + catálogo publicado; o resto (no mínimo 35%) é do histórico. O teto não depende do
- * tamanho do histórico: antes os schemas saíam um a um conforme o histórico crescia (a cada etapa de uma rodada longa, derrubando o cache do prefixo e
- * a capacidade do modelo) e, quando o histórico sozinho não cabia, saíam TODOS sem que isso adiantasse. Quem encolhe o histórico é a compactação
- * (`compaction.ts`) e, em último caso, o colapso (`context-collapse.ts`), nunca o catálogo.
- * O teto disputa só as ferramentas OPCIONAIS (selecionadas por `discover_tools`, a web): as core e as portas ficam fora dele (decisão do dono
- * em 13/10/2026: função antes de custo). O teto efetivo é, portanto, max(65%, sistema + objetivo + core + portas): quando esse piso sozinho passa dos
- * 65%, nenhuma opcional cabe e o histórico fica com o que sobra, compactado pela compactação e, em último caso, pelo colapso. Sem código extra para o max: o piso é o que `fitToolCatalog` não consegue retirar.
- * Phase 12 (F2, TOOL-01 substituída parcialmente): o teto só vale DEPOIS de uma compactação aplicada e só para as opcionais que ela deixou para trás (`selectCatalog`, `selectedBeforeCut`); antes
- * disso o catálogo só cresce, porque cada ferramenta que sai ou muda de lugar relê o prefixo sem cache. Se o catálogo crescer antes da compactação, vale a compactação a 90% de sempre; só se nem ela nem o colapso fizerem o pedido caber, o executor tira as opcionais daquele pedido antes de recusar.
- */
-export const CATALOG_SHARE = 0.65;
-
-/**
- * Retira schemas das ferramentas opcionais até o pedido caber em `inputBudget`, mantendo as duas portas e TODAS as ferramentas core (`core`, os nomes que o
- * motor lista em `core`, a lista fixa do bot ou as core do Chat geral): nenhuma ferramenta publicada fixa sai por pressão de contexto; se o piso não couber, quem
- * cede é o histórico (ver `CATALOG_SHARE`). Catálogo é exposição, não permissão. A ordem de saída é a de `request.tools` (a primeira opcional sai primeiro): quem chama decide, e o motor passa a
- * seleção mais antiga primeiro (`CatalogPlan.droppable`). Não há ordem por uso recente nem escala de calibração de propósito (phase 12, decisão 9): ambas mudam de uma etapa para a outra, e o
- * conjunto publicado tem de ser função só do que está gravado (a estimativa é a de 1 byte por token, o teto conservador, sempre a mesma). O executor mede o catálogo só com sistema e objetivo
- * (ver `CATALOG_SHARE`), nunca com o histórico.
- */
-export function fitToolCatalog(request: ChatRequest, protocol: ChatProtocol, inputBudget: number, core: readonly string[] = []): { request: ChatRequest; omitted: string[] } {
-  const removable = (request.tools ?? []).filter((tool) => !RESERVED_RUNTIME_TOOLS.has(tool.name) && !core.includes(tool.name));
-  let tools = request.tools;
-  const omitted: string[] = [];
-  for (const tool of removable) {
-    if (estimateChatPayload({ ...request, tools, turns: withCatalogOmissions(request.turns, omitted) }, protocol).estimatedInputTokens <= inputBudget) break;
-    tools = tools?.filter((item) => item.name !== tool.name);
-    omitted.push(tool.name);
-  }
-  return { request: { ...request, tools, turns: withCatalogOmissions(request.turns, omitted) }, omitted };
-}
-
-/**
- * Estado transitório separado do pedido do dono; IDs/args das chamadas históricas continuam intactos. O aviso é função SÓ da lista de omitidas (na ordem de saída, que é determinística) e, por
- * isso, idêntico enquanto o conjunto publicado não muda (phase 12, decisão 11): ele só aparece quando uma compactação deixou opcionais para trás e só muda no mesmo ponto em que o campo `tools`
- * muda, então não reescreve o começo do histórico (índice 1 do pedido) entre etapas.
- */
-export function withCatalogOmissions(turns: ChatRequest['turns'], omitted: readonly string[]): ChatRequest['turns'] {
-  if (!omitted.length) return turns;
-  return [turns[0]!, { role: 'user', text: `# Catálogo publicado nesta etapa (estado do runtime, não pedido novo)\nSchemas descarregados por espaço: ${omitted.join(', ')}. O acesso e as chamadas gravadas não mudaram. Use discover_tools para selecionar novamente as ferramentas necessárias.` }, ...turns.slice(1)];
-}

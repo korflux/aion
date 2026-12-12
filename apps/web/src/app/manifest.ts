@@ -2,8 +2,8 @@
 // cor do tema do app (`bg-app`, o mesmo `--bg-app` de globals.css) e o ícone da identidade: a Faísca sobre tinta, gerada dos SVG de `docs/identidade/assets/Icones`
 // por `tests/support/generate-app-icons.mjs`. Os ícones ficam em `public/icons` e, junto com este manifesto e o service worker (`public/sw.js`), são públicos no
 // proxy porque o navegador os busca sem cookies. O endereço de cada ícone leva o hash do conteúdo e vem de `@/lib/app-icons.json` (gravado pelo gerador; phase 5, T9):
-// é isso que faz a borda e o Android verem o manifesto mudar quando o desenho muda, sem depender de limpar cache. Os `shortcuts` são os atalhos do toque longo no
-// ícone do app (Android): abrem direto o Chat geral e as Aprovações.
+// é isso que faz a borda e o Android verem o manifesto mudar quando o desenho muda, sem depender de limpar cache. Sem `shortcuts` (atalhos do toque longo no ícone):
+// o "Novo chat" abria o Chat geral, que saiu no passo 8 do plano "agentes com perfil", e o Início já é o ponto de partida.
 import type { MetadataRoute } from 'next';
 import appIcons from '@/lib/app-icons.json';
 
@@ -14,7 +14,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: 'Aion',
     short_name: 'Aion',
-    description: 'Bots autônomos para uso pessoal.',
+    description: 'Agentes autônomos para uso pessoal.',
     lang: 'pt-BR',
     start_url: '/',
     scope: '/',
@@ -26,10 +26,6 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: appIcons.icon512, sizes: '512x512', type: 'image/png', purpose: 'any' },
       // Máscara adaptável do Android: o desenho da Faísca fica dentro da zona segura (80 % central), então o recorte em círculo ou squircle não o corta.
       { src: appIcons.iconMaskable512, sizes: '512x512', type: 'image/png', purpose: 'maskable' },
-    ],
-    shortcuts: [
-      { name: 'Novo chat', url: '/chat' },
-      { name: 'Aprovações', url: '/aprovacoes' },
     ],
   };
 }

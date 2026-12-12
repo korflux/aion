@@ -8,7 +8,6 @@ const BOT = { id: '8f0c2f4e-5f5f-4f7a-9d7e-1f8a6a1d0001', name: 'Alfa', color: '
 const run = (id: number, status: RunStatus = 'completed', routineName: string | null = null): RecentActivity => ({
   runId: String(id),
   bot: BOT,
-  sessionId: null,
   routineName,
   status,
   createdAt: '2026-10-02T12:00:00.000Z',
@@ -58,27 +57,19 @@ describe('combinar páginas da lista', () => {
 });
 
 describe('origem, destino do clique, parada e atividade em andamento', () => {
-  it('a origem é "Mensagem" ou "Rotina: <nome>"', () => {
+  it('a origem é "Mensagem" ou "Tarefa: <nome>"', () => {
     expect(originLabel({ routineName: null })).toBe('Mensagem');
-    expect(originLabel({ routineName: 'Resumo diário' })).toBe('Rotina: Resumo diário');
+    expect(originLabel({ routineName: 'Resumo diário' })).toBe('Tarefa: Resumo diário');
   });
 
   it('o clique leva ao cartão na conversa; sem mensagem (ainda na fila) abre a conversa', () => {
-    expect(conversationHref({ bot: BOT, sessionId: null }, '42')).toBe(`/bots/${BOT.id}?mensagem=42`);
-    expect(conversationHref({ bot: BOT, sessionId: null }, null)).toBe(`/bots/${BOT.id}`);
+    expect(conversationHref({ bot: BOT }, '42')).toBe(`/bots/${BOT.id}?mensagem=42`);
+    expect(conversationHref({ bot: BOT }, null)).toBe(`/bots/${BOT.id}`);
   });
 
-  it('uma execução do chat geral tem o nome "Chat geral", abre a sessão dela e para pela rota da sessão (nunca a de um bot)', () => {
-    const session = { bot: null, sessionId: '0b6d4b8e-7d63-4a54-9f55-3a2a0c1e0002' };
-    expect(ownerName(session)).toBe('Chat geral');
+  it('o nome é o do agente e a parada vai pela conversa dele', () => {
     expect(ownerName({ bot: BOT })).toBe('Alfa');
-    expect(conversationHref(session, '42')).toBe(`/chat/${session.sessionId}?mensagem=42`);
-    expect(conversationHref(session, null)).toBe(`/chat/${session.sessionId}`);
-    // Phase 4 (Suposição 12): execução fora do caminho ativo abre a sessão com o aviso, sem apontar para uma mensagem que a tela não mostra.
-    expect(conversationHref(session, '42', true)).toBe(`/chat/${session.sessionId}?versao=outra`);
-    expect(conversationHref({ bot: BOT, sessionId: null }, '42', false)).toBe(`/bots/${BOT.id}?mensagem=42`);
-    expect(conversationSourceOf(session)).toEqual({ kind: 'session', id: session.sessionId });
-    expect(conversationSourceOf({ bot: BOT, sessionId: null })).toEqual({ kind: 'bot', id: BOT.id });
+    expect(conversationSourceOf({ bot: BOT })).toEqual({ botId: BOT.id });
   });
 
   it('só a execução que ocupa o bot pode ser parada', () => {

@@ -93,7 +93,6 @@ describe('jornada do dono: criar, validar, nome duplicado, editar, arquivar e de
     expect(bot).toMatchObject({
       name: 'Financeiro',
       color: '#60A5FA',
-      instructions: '',
       model: null,
       effort: null,
       stepLimit: 50,
@@ -101,14 +100,14 @@ describe('jornada do dono: criar, validar, nome duplicado, editar, arquivar e de
     });
     // Contrato fechado: nada de campos internos (chave de comparação do nome, conversa, memória) e sem personagem (removido na phase 5).
     expect(Object.keys(bot).sort()).toEqual([
-      'archivedAt', 'color', 'contextWindowTokens', 'createdAt', 'effort', 'id', 'instructions', 'model', 'name', 'stepLimit', 'updatedAt',
+      'archivedAt', 'color', 'contextWindowTokens', 'createdAt', 'effort', 'id', 'model', 'name', 'namedAt', 'stepLimit', 'updatedAt',
     ]);
     const id = bot.id as string;
     expect((await api.pool.query('SELECT 1 FROM conversations WHERE bot_id = $1', [id])).rowCount).toBe(1);
     expect((await api.pool.query("SELECT 1 FROM bot_memories WHERE bot_id = $1 AND content = ''", [id])).rowCount).toBe(1);
 
     // Validação: vários campos ruins de uma vez devolvem campo e motivo de cada um, e nada é criado.
-    const invalid = await call('POST', '/api/bots', { name: '', color: 'azul', stepLimit: 0, instructions: 'x'.repeat(8001) });
+    const invalid = await call('POST', '/api/bots', { name: '', color: 'azul', stepLimit: 0 });
     expect(invalid.statusCode).toBe(422);
     const invalidBody = bodyOf<ErrorBody>(invalid);
     expect(invalidBody).toMatchObject({ code: 'VALIDATION_FAILED', message: 'Dados inválidos.' });
@@ -117,7 +116,6 @@ describe('jornada do dono: criar, validar, nome duplicado, editar, arquivar e de
         { field: 'name', reason: 'Valor curto demais.' },
         { field: 'color', reason: 'Formato inválido.' },
         { field: 'stepLimit', reason: 'Valor curto demais.' },
-        { field: 'instructions', reason: 'Valor longo demais.' },
       ]),
     );
     expect(await countOf('bots')).toBe(1);
@@ -129,11 +127,11 @@ describe('jornada do dono: criar, validar, nome duplicado, editar, arquivar e de
     expect(await countOf('bots')).toBe(1);
 
     // Ler, editar (parcial) e listar.
-    const other = bodyOf<{ id: string }>(await call('POST', '/api/bots', { name: 'Vendas', color: '#4ADE80', instructions: 'Acompanhe pedidos.', stepLimit: 50 }));
+    const other = bodyOf<{ id: string }>(await call('POST', '/api/bots', { name: 'Vendas', color: '#4ADE80', stepLimit: 50 }));
     expect(bodyOf(await call('GET', `/api/bots/${id}`))).toMatchObject({ id, name: 'Financeiro' });
-    const edited = await call('PATCH', `/api/bots/${id}`, { color: '#f472b6', instructions: 'Controle o caixa.', stepLimit: 10 });
+    const edited = await call('PATCH', `/api/bots/${id}`, { color: '#f472b6', stepLimit: 10 });
     expect(edited.statusCode).toBe(200);
-    expect(bodyOf(edited)).toMatchObject({ id, name: 'Financeiro', color: '#F472B6', instructions: 'Controle o caixa.', stepLimit: 10 });
+    expect(bodyOf(edited)).toMatchObject({ id, name: 'Financeiro', color: '#F472B6', stepLimit: 10 });
     const clash = await call('PATCH', `/api/bots/${other.id}`, { name: 'financeiro' });
     expect(clash.statusCode).toBe(409);
     expect(bodyOf<ErrorBody>(clash).code).toBe('BOT_NAME_TAKEN');
@@ -246,7 +244,7 @@ describe('bordas', () => {
 
     // As respostas de bot (leitura, criação, edição e arquivamento) são o bot completo: sem o estado, que só existe na lista.
     expect(Object.keys(bodyOf(created))).not.toContain('runState');
-    for (const response of [await call('GET', `/api/bots/${id}`), await call('PATCH', `/api/bots/${id}`, { instructions: 'x' }), await call('POST', `/api/bots/${id}/archive`)]) {
+    for (const response of [await call('GET', `/api/bots/${id}`), await call('PATCH', `/api/bots/${id}`, { stepLimit: 11 }), await call('POST', `/api/bots/${id}/archive`)]) {
       expect(response.statusCode).toBe(200);
       expect(Object.keys(bodyOf(response))).not.toContain('runState');
     }
@@ -263,6 +261,8 @@ describe('bordas', () => {
       { name_key: 'outro' },
       { conversationId: UNKNOWN_ID },
       { memory: 'invadida' },
+      // As instruções do editor antigo saíram do contrato (a Alma as substitui): agora são campo desconhecido.
+      { instructions: 'Controle o caixa.' },
     ];
     for (const extra of extras) {
       const onCreate = await call('POST', '/api/bots', { name: `Extra ${Object.keys(extra)[0]}`, color: '#A78BFA', ...extra });
@@ -284,13 +284,11 @@ describe('bordas', () => {
     const fieldOf = (response: { json: () => unknown }) => [...new Set(bodyOf<ErrorBody>(response).fields?.map((item) => item.field))];
     const before = await countOf('bots');
 
-    // Aceitos (nome de 60 caracteres contados por pontos de código: 60 emojis; instruções de 8.000).
+    // Aceitos (nome de 60 caracteres contados por pontos de código: 60 emojis).
     const accepted: [string, Record<string, unknown>][] = [
       ['nome60', { name: 'n'.repeat(60) }],
       ['emoji60', { name: '🤖'.repeat(60) }],
       ['acento', { name: 'Ação e coração' }],
-      ['instr8000', { instructions: 'i'.repeat(8000) }],
-      ['instrEmoji', { instructions: '🤖'.repeat(8000) }],
       ['etapas1', { stepLimit: 1 }],
       ['etapas100', { stepLimit: 100 }],
       ['cor', { color: '#abcdef' }],
@@ -309,8 +307,6 @@ describe('bordas', () => {
       ['nomeNulo', { name: 'a\u0000b' }, 'name'],
       ['nomeQuebra', { name: 'a\nb' }, 'name'],
       ['nomeNumero', { name: 42 }, 'name'],
-      ['instr8001', { instructions: 'i'.repeat(8001) }, 'instructions'],
-      ['instrNulo', { instructions: 'a\u0000b' }, 'instructions'],
       ['etapas0', { stepLimit: 0 }, 'stepLimit'],
       ['etapas101', { stepLimit: 101 }, 'stepLimit'],
       ['etapasFracao', { stepLimit: 2.5 }, 'stepLimit'],
@@ -337,7 +333,7 @@ describe('bordas', () => {
   });
 
   it('corpo acima do limite de 256 KB é recusado com o envelope padrão', async () => {
-    const response = await call('POST', '/api/bots', { name: 'Gigante', color: '#60A5FA', instructions: 'x'.repeat(BODY_LIMIT_BYTES) });
+    const response = await call('POST', '/api/bots', { name: 'x'.repeat(BODY_LIMIT_BYTES), color: '#60A5FA' });
     expect([response.statusCode, bodyOf<ErrorBody>(response).code]).toEqual([413, 'PAYLOAD_TOO_LARGE']);
   });
 
@@ -519,30 +515,13 @@ describe('exclusão definitiva (DELETE /api/bots/:id)', () => {
     expect((await rowsOf(ids[5]!)).bots).toBe(0);
   });
 });
-// Phase 8: borda real do convite/desfazer, sem chamada ao modelo.
+// O objetivo virou parte da Alma (plano "agentes com perfil", passo 6): as rotas do convite, da leitura e do desfazer saíram e respondem 404.
 describe('objetivo do bot pela API', () => {
-  it('protege convite/desfazer, sincroniza apresentação e replay conserva revisão', async () => {
+  it('as rotas antigas do objetivo não existem mais', async () => {
     const created = bodyOf<{ id: string }>(await call('POST', '/api/bots', { name: 'Objetivo da borda', color: '#60A5FA' }));
-    const invitation = `/api/bots/${created.id}/objective/invitation`;
-    expect((await call('POST', invitation, {}, { 'x-csrf-token': '' })).statusCode).toBe(403);
-    expect((await call('POST', invitation, {}, { origin: 'https://evil.example' })).statusCode).toBe(403);
-    expect((await call('POST', invitation, { text: 'Não é mensagem' })).statusCode).toBe(422);
-    const presented = await Promise.all([call('POST', invitation, {}), call('POST', invitation, {})]);
-    expect(presented.map((response) => response.statusCode)).toEqual([200, 200]);
-    expect(presented.filter((response) => bodyOf<{ presentedNow: boolean }>(response).presentedNow)).toHaveLength(1);
-    const conversationId = (await api.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id=$1', [created.id])).rows[0]!.id;
-    expect((await api.pool.query('SELECT 1 FROM messages WHERE conversation_id=$1', [conversationId])).rowCount).toBe(0);
-    await api.pool.query("UPDATE bot_objectives SET content='Direção de fixture',version=1,updated_at=now() WHERE bot_id=$1", [created.id]);
-    await api.pool.query("INSERT INTO objective_versions(bot_id,version,content,source_message_ids,author,created_at) VALUES($1,1,'Direção de fixture','{}','bot',now())", [created.id]);
-    const cardId = (await api.pool.query<{ id: string }>(`INSERT INTO messages(conversation_id,role,kind,status,data,created_at)
-      VALUES($1,'system','card','done','{"type":"objective_updated","content":"Direção de fixture","version":1,"previousVersion":0,"status":"applied"}',now()) RETURNING id::text`, [conversationId])).rows[0]!.id;
-    const undo = `/api/bots/${created.id}/objective/cards/${cardId}/undo`;
-    expect((await call('POST', undo, { expectedVersion: '1' })).statusCode).toBe(422);
-    expect((await call('POST', undo, { expectedVersion: 1, content: 'Texto arbitrário' })).statusCode).toBe(422);
-    expect((await call('POST', undo, { expectedVersion: 0 })).statusCode).toBe(409);
-    expect(bodyOf(await call('POST', undo, { expectedVersion: 1 }))).toMatchObject({ content: '', version: 2 });
-    expect(bodyOf(await call('POST', undo, { expectedVersion: 1 }))).toMatchObject({ content: '', version: 2 });
-    expect((await api.pool.query('SELECT version FROM objective_versions WHERE bot_id=$1 ORDER BY version', [created.id])).rows).toEqual([{ version: 1 }, { version: 2 }]);
-    expect((await call('POST', `/api/bots/${created.id}/objective/cards/999999999999999999/undo`, { expectedVersion: 2 })).statusCode).toBe(404);
+    expect((await call('GET', `/api/bots/${created.id}/objective`)).statusCode).toBe(404);
+    expect((await call('POST', `/api/bots/${created.id}/objective/invitation`, {})).statusCode).toBe(404);
+    expect((await call('POST', `/api/bots/${created.id}/objective/cards/1/undo`, { expectedVersion: 1 })).statusCode).toBe(404);
+    expect(bodyOf(await call('GET', `/api/bots/${created.id}`))).not.toHaveProperty('objective');
   });
 });

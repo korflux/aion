@@ -10,7 +10,6 @@ import {
   ColdMaintenance,
   CredentialService,
   DocService,
-  GeneralChatService,
   MemoryService,
   ModelService,
   createProviderRouter,
@@ -28,7 +27,6 @@ import {
   createParallelClient,
   createPool,
   loadWorkerConfig,
-  startChatRetention,
   startAttachmentRetention,
   startDocRetention,
   startMemoryRetention,
@@ -45,6 +43,9 @@ import {
   type RoutineSchedulerConfig,
   type RunEngineConfig,
 } from '@aion/core';
+
+/** Fila da antiga retenção das sessões do Chat geral, removida na partida do worker. */
+const LEGACY_CHAT_RETENTION_QUEUE = 'chat.retention';
 
 export interface WorkerRuntime {
   boss: PgBoss;
@@ -101,8 +102,12 @@ export async function startWorker(
     await startMemoryRetention(boss, new MemoryService({ pool }), logger);
     // Retenção diária das versões dos docs (phase 14): a mesma regra da memória (90 dias, no mínimo as 50 mais recentes de cada doc).
     await startDocRetention(boss, new DocService({ pool }), logger);
-    // Retenção diária das sessões do chat geral (T12): apaga as não salvas cuja última mensagem passou de 7 dias.
-    await startChatRetention(boss, new GeneralChatService({ pool }), logger);
+    // O Chat geral saiu (passo 8 do plano "agentes com perfil"), mas o agendamento diário `chat.retention` que a versão anterior gravou no banco do
+    // pg-boss continuaria criando jobs sem consumidor: tira o agendamento e a fila. Idempotente; sai quando a limpeza destrutiva C4 apagar os restos do chat.
+    if (await boss.getQueue(LEGACY_CHAT_RETENTION_QUEUE)) {
+      await boss.unschedule(LEGACY_CHAT_RETENTION_QUEUE);
+      await boss.deleteQueue(LEGACY_CHAT_RETENTION_QUEUE);
+    }
     // Pendentes abandonados por mais de 24 horas liberam quota sem apagar mensagens.
     await startAttachmentRetention(boss, pool, logger);
   } catch (error) {

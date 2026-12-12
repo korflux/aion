@@ -399,8 +399,6 @@ describe('o parâmetro de conta na chamada (A3, A4, A5, A17)', () => {
     // Com a conta certa a busca segue, e só então o Composio é consultado.
     await search.prepare('{"app":"gmail","query":"send email","account":"Profissional"}').execute(context);
     expect(w.searchTools).toHaveBeenCalledTimes(1);
-    // No Chat geral (sem bot) a busca nem existe; chamada com `botId` nulo recusa.
-    await expect(search.prepare('{"app":"gmail","query":"x"}').execute({ ...context, botId: null })).rejects.toThrow('Chat geral');
   });
 });
 

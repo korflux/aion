@@ -2,8 +2,7 @@
 
 /* eslint-disable @next/next/no-img-element -- Conteúdo privado e previews locais usam cookies diretamente, sem proxy público do otimizador. */
 
-// Chips dos arquivos de uma composição (design "Composer" e, na phase 4, "Edição de mensagem": "chips do composer, mesmo componente"). Fonte
-// única da lista de arquivos anexados ao campo, usada pelo composer da conversa e pela caixa de edição de uma mensagem do Chat geral: miniatura da
+// Chips dos arquivos de uma composição (design "Composer"). Fonte única da lista de arquivos anexados ao campo, usada pelo composer da conversa: miniatura da
 // imagem ou cartão do documento, estado (lendo, pronto, erro com o motivo), o botão de remover e, abaixo, o aviso da recusa com "Tentar novamente".
 // O estado é todo de `useAttachments`; este componente só desenha.
 import { LoaderCircle, X } from 'lucide-react';

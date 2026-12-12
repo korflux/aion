@@ -1,8 +1,8 @@
 'use client';
 
-// "Como te chamar" (phase 5, T10: antes em Preferências, agora em Personalização, junto das Regras globais, por pedido do dono): o cartão "Seu nome", o nome que a
+// "Como te chamar" (phase 5, T10; no plano "agentes com perfil", na seção Geral do modal de Configurações, junto do idioma e do fuso): o cartão "Seu nome", o nome que a
 // saudação do Início usa. Grava ao mudar, sem botão: "Salvo" ao lado do rótulo (região `aria-live`) e, se a gravação falha ou o nome não serve, o erro abaixo do campo com
-// o valor MANTIDO na tela. A gravação, a leitura das preferências e o retorno do campo são os de `settings-save.tsx` e `field-feedback.tsx` (os mesmos de Preferências).
+// o valor MANTIDO na tela. A gravação, a leitura das preferências e o retorno do campo são os de `settings-save.tsx` e `field-feedback.tsx` (os mesmos do idioma e do fuso).
 //
 // O texto grava ao sair do campo ou ao apertar Enter. O nome nunca sai da tela do dono: o servidor o recusa se tiver mais de 40 caracteres ou caractere de controle (o
 // schema compartilhado confere antes de enviar, então um nome inválido nem chega à rede). "Tentar de novo" só existe quando foi a GRAVAÇÃO que falhou: um nome inválido
@@ -48,7 +48,7 @@ function OwnerNameField({ saved, save }: { saved: AppSettings; save: SaveSetting
       <h2 id={`${id}-titulo`} className="text-sm font-semibold text-fg">
         Seu nome
       </h2>
-      <p className="mb-4 mt-1 text-sm text-muted">Só para a saudação: os bots e o Chat geral não recebem o seu nome.</p>
+      <p className="mb-4 mt-1 text-sm text-muted">Só para a saudação: os agentes não recebem o seu nome.</p>
       <LabelRow htmlFor={`${id}-nome`} feedback={feedback}>
         Como te chamar
       </LabelRow>
@@ -80,7 +80,7 @@ function OwnerNameField({ saved, save }: { saved: AppSettings; save: SaveSetting
   );
 }
 
-/** O cartão "Seu nome" de Personalização, com a leitura das preferências (carregando, erro com "Tentar novamente") e a fila de gravação do `settings-save.tsx`. */
+/** O cartão "Seu nome" da seção Geral de Configurações, com a leitura das preferências (carregando, erro com "Tentar novamente") e a fila de gravação do `settings-save.tsx`. */
 export function OwnerNameSettings() {
   return <AppSettingsGate>{(saved, save) => <OwnerNameField saved={saved} save={save} />}</AppSettingsGate>;
 }

@@ -53,7 +53,7 @@ describe('segurança da borda', () => {
       ['GET', '/api/push/events/check?ids=1', undefined],
       ['POST', '/api/push/receipts', { eventId: '1', deviceId: GHOST, state: 'received' }],
       ['GET', '/api/push/content', undefined],
-      ['PUT', '/api/push/content', { origin: 'bots', enabled: false }],
+      ['PUT', '/api/push/content', { enabled: false }],
     ];
     for (const [method, url, payload] of requests) {
       const anonymous = await api.app.inject({ method, url, payload: payload as object | undefined, headers: { origin: ORIGIN }, remoteAddress: CLIENT_IP });
@@ -184,7 +184,7 @@ describe('abertura do app (phase 3, T3; F3)', () => {
 
 describe('conferência do service worker (phase 3, T3; F2)', () => {
   it('responde { id, valid } por id pedido (com título e corpo do tipo, a chave estando ligada), com id desconhecido inválido, recusa ids fora do contrato e limita a 60 por minuto por sessão', async () => {
-    const bot = await call('POST', '/api/bots', { name: 'Bot da conferência', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 });
+    const bot = await call('POST', '/api/bots', { name: 'Bot da conferência', color: '#60A5FA', model: null, effort: null, stepLimit: 25 });
     expect(bot.statusCode).toBe(201);
     const botId = json<{ id: string }>(bot).id;
     // Criado agora, depois de qualquer abertura gravada antes neste arquivo: vale.
@@ -213,12 +213,12 @@ describe('conferência do service worker (phase 3, T3; F2)', () => {
   });
 });
 
-// Interruptores "Mostrar conteúdo" (phase 16, passo 4; A3, A4): ligados por padrão; a rota muda uma origem por chamada com o estado final (idempotente); a conferência obedece à chave
-// da origem; só a mudança real é auditada, e a trilha leva apenas a origem e o booleano.
+// Interruptor "Mostrar conteúdo" dos agentes (phase 16, passo 4; A3, A4): ligado por padrão; a rota o muda com o estado final (idempotente); a conferência obedece à chave;
+// só a mudança real é auditada, e a trilha leva apenas o booleano. O campo `origin` do contrato antigo (bots ou Chat geral) é recusado.
 describe('Mostrar conteúdo (phase 16, A3, A4)', () => {
-  it('nascem ligados, mudam por origem, são idempotentes, recusam corpo inválido e a conferência obedece à chave', async () => {
-    expect(json(await call('GET', '/api/push/content'))).toEqual({ bots: true, generalChat: true });
-    const bot = await call('POST', '/api/bots', { name: 'Bot da chave', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 });
+  it('nasce ligado, muda, é idempotente, recusa corpo inválido e a conferência obedece à chave', async () => {
+    expect(json(await call('GET', '/api/push/content'))).toEqual({ enabled: true });
+    const bot = await call('POST', '/api/bots', { name: 'Bot da chave', color: '#60A5FA', model: null, effort: null, stepLimit: 25 });
     const botId = json<{ id: string }>(bot).id;
     const eventId = (await api.pool.query<{ id: string }>("INSERT INTO push_events (kind, bot_id, created_at) VALUES ('run_completed', $1, now()) RETURNING id::text AS id", [botId])).rows[0]!.id;
     const checker = await api.login(CLIENT_IP);
@@ -227,24 +227,24 @@ describe('Mostrar conteúdo (phase 16, A3, A4)', () => {
 
     const before = (await api.pool.query("SELECT 1 FROM audit_log WHERE action = 'push.content_set'")).rows.length;
     for (let times = 0; times < 2; times += 1) {
-      const off = await call('PUT', '/api/push/content', { origin: 'bots', enabled: false });
+      const off = await call('PUT', '/api/push/content', { enabled: false });
       expect(off.statusCode).toBe(200);
-      expect(json(off)).toEqual({ bots: false, generalChat: true });
+      expect(json(off)).toEqual({ enabled: false });
     }
-    expect(json(await call('GET', '/api/push/content'))).toEqual({ bots: false, generalChat: true });
+    expect(json(await call('GET', '/api/push/content'))).toEqual({ enabled: false });
     // Chave desligada: a conferência volta ao `{ id, valid }` de antes, sem título, corpo nem id de aprovação.
     expect(await checkEvent()).toEqual({ id: eventId, valid: true });
 
-    expect(json(await call('PUT', '/api/push/content', { origin: 'bots', enabled: true }))).toEqual({ bots: true, generalChat: true });
+    expect(json(await call('PUT', '/api/push/content', { enabled: true }))).toEqual({ enabled: true });
     expect(await checkEvent()).toMatchObject({ title: 'Bot da chave' });
     const audit = await api.pool.query<{ target: string; details: unknown; actor: string }>("SELECT target, details, actor FROM audit_log WHERE action = 'push.content_set' ORDER BY id");
     expect(audit.rows.slice(before)).toEqual([{ target: 'bots', details: { enabled: false }, actor: 'owner' }, { target: 'bots', details: { enabled: true }, actor: 'owner' }]);
 
-    for (const body of [{}, { origin: 'bots' }, { enabled: true }, { origin: 'tudo', enabled: true }, { origin: 'bots', enabled: 'sim' }, { origin: 'bots', enabled: true, extra: 1 }, { origin: null, enabled: true }]) {
+    for (const body of [{}, { origin: 'bots', enabled: true }, { enabled: 'sim' }, { enabled: true, extra: 1 }, { enabled: null }]) {
       const bad = await call('PUT', '/api/push/content', body);
       expect([bad.statusCode, errorOf(bad).code], JSON.stringify(body)).toEqual([422, 'VALIDATION_FAILED']);
     }
-    expect(json(await call('GET', '/api/push/content'))).toEqual({ bots: true, generalChat: true });
+    expect(json(await call('GET', '/api/push/content'))).toEqual({ enabled: true });
   });
 });
 
@@ -255,7 +255,7 @@ describe('registro do service worker (phase 16; A1, A9)', () => {
   const receiptCount = async () => Number((await api.pool.query<{ total: string }>('SELECT count(*) AS total FROM push_receipts')).rows[0]!.total);
 
   async function seedEventAndDevice(): Promise<{ eventId: string; deviceId: string; reporter: typeof session }> {
-    const bot = await call('POST', '/api/bots', { name: `Bot do registro ${Math.random().toString(36).slice(2, 8)}`, color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 });
+    const bot = await call('POST', '/api/bots', { name: `Bot do registro ${Math.random().toString(36).slice(2, 8)}`, color: '#60A5FA', model: null, effort: null, stepLimit: 25 });
     expect(bot.statusCode).toBe(201);
     const event = await api.pool.query<{ id: string }>("INSERT INTO push_events (kind, bot_id, created_at) VALUES ('run_completed', $1, now()) RETURNING id::text AS id", [json<{ id: string }>(bot).id]);
     const device = await call('POST', '/api/push/devices', { token: `device-receipt-${Math.random().toString(36).slice(2, 10)}` });

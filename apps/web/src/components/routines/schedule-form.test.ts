@@ -73,7 +73,7 @@ describe('validação do formulário inteiro', () => {
     expect(draft).toBeNull();
     expect(errors).toEqual({
       name: 'Informe o nome.',
-      botId: 'Escolha o bot.',
+      botId: 'Escolha o agente.',
       instruction: 'Informe a instrução.',
       maxRuns: 'Informe um número de 1 a 10.000.',
       timezone: 'Informe o fuso horário.',

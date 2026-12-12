@@ -24,10 +24,7 @@
 // é feita a cada busca olhando o catálogo do banco, então não há estado em memória que fique velho depois de um rollback.
 // Exclui o que a própria execução em curso produziu (inclusive a pergunta que a iniciou): o bot já tem isso no contexto, e essas linhas dominariam o
 // resultado por conterem justamente o termo procurado.
-// Numa sessão do Chat geral a busca só alcança o CAMINHO ATIVO (phase 4, CONV-01, `conversation/path.ts`): versões de mensagem e de resposta fora
-// dele ficam no banco, mas nunca chegam ao modelo, nem pela busca. O bot (linear, CONV-02) busca a conversa inteira como antes.
 import { z } from 'zod';
-import { onPathSql, pathIds, readActivePath } from '../conversation/path';
 import type { Pool } from '../db/pool';
 import { mergeEvidence, parseEvidence, validateEvidence, type EvidenceProvenance } from './evidence-provenance';
 import { READ_ACTIVITY } from './tool-discovery';
@@ -134,12 +131,11 @@ export function tolerantQueryText(query: string): string {
 }
 
 /**
- * SQL da busca de TEXTO, mensagens e respostas (parâmetros: $1 conversa, $2 texto da consulta, $3 execução em curso, $4 limite; com `onPath`,
- * também $5 e $6, as mensagens e as execuções do caminho ativo de `pathIds`). A configuração e a função de consulta saem de constantes deste
+ * SQL da busca de TEXTO, mensagens e respostas (parâmetros: $1 conversa, $2 texto da consulta, $3 execução em curso, $4 limite). A configuração e a função de consulta saem de constantes deste
  * arquivo, nunca do modelo. Na busca tolerante a expressão `to_tsvector(config, content)` e o predicado são os do índice `messages_search`
  * (migration 0016): é o que deixa o planner usá-lo; a mesma configuração monta o trecho destacado.
  */
-export function historySearchSql(mode: HistorySearchMode, onPath = false): string {
+export function historySearchSql(mode: HistorySearchMode): string {
   const config = mode === 'tolerant' ? TOLERANT_CONFIG : FALLBACK_CONFIG;
   const toQuery = mode === 'tolerant' ? 'to_tsquery' : 'websearch_to_tsquery';
   return `SELECT m.id::text AS id, m.created_at, m.role, m.evidence_provenance,
@@ -147,8 +143,7 @@ export function historySearchSql(mode: HistorySearchMode, onPath = false): strin
           FROM messages m, ${toQuery}('${config}', $2) AS q(query)
           WHERE m.conversation_id = $1
             AND m.kind='text' AND m.status = 'done'
-            AND m.run_id IS DISTINCT FROM $3::bigint${onPath ? `
-            AND ${onPathSql('m', 5, 6)}` : ''}
+            AND m.run_id IS DISTINCT FROM $3::bigint
             AND to_tsvector('${config}', m.content) @@ q.query
           ORDER BY ts_rank(to_tsvector('${config}', m.content), q.query) DESC, m.id DESC
           LIMIT $4`;
@@ -162,9 +157,9 @@ export function historySearchSql(mode: HistorySearchMode, onPath = false): strin
  * de cada um, então o teto protege um termo comum que casa em milhares de resultados); `ranked` corta nos `$4` melhores antes de o trecho destacado (caro)
  * ser montado, que assim só roda para eles. `tool` e `via`
  * voltam para o tipo do trecho ("resultado de <ferramenta>"); as ferramentas de recuperação ficam fora (`RECALL_TOOLS`). Mesma exclusão da execução em
- * curso e mesmo caminho ativo da busca de texto.
+ * curso da busca de texto.
  */
-export function historyResultSearchSql(mode: HistorySearchMode, onPath = false): string {
+export function historyResultSearchSql(mode: HistorySearchMode): string {
   const config = mode === 'tolerant' ? TOLERANT_CONFIG : FALLBACK_CONFIG;
   const toQuery = mode === 'tolerant' ? 'to_tsquery' : 'websearch_to_tsquery';
   // `matched` guarda o tsvector UMA vez por resultado (MATERIALIZED impede o planner de recalculá-lo na nota); a expressão do filtro é a do índice.
@@ -176,8 +171,7 @@ export function historyResultSearchSql(mode: HistorySearchMode, onPath = false):
             WHERE r.conversation_id = $1
               AND r.kind = 'activity' AND r.status = 'completed'
               AND coalesce(r.data->>'tool', '') NOT IN (${RECALL_TOOLS})
-              AND r.run_id IS DISTINCT FROM $3::bigint${onPath ? `
-              AND ${onPathSql('r', 5, 6)}` : ''}
+              AND r.run_id IS DISTINCT FROM $3::bigint
               AND ${indexed} @@ q.query
             ORDER BY r.id DESC
             LIMIT ${RESULT_RANK_ROWS}
@@ -229,19 +223,16 @@ export const searchHistoryTool = defineTool({
 
   async execute({ query }, { pool, conversationId, botId, runId }): Promise<ToolOutcome> {
     const mode = await historySearchMode(pool);
-    // Sessão do Chat geral: só o caminho ativo (ver o cabeçalho).
-    const path = botId === null ? pathIds((await readActivePath(pool, conversationId)).rounds) : null;
     // As duas buscas (texto e resultado de ferramenta) recebem os mesmos parâmetros.
     const params = [
       conversationId,
       mode === 'tolerant' ? tolerantQueryText(query) : query,
       runId,
       HISTORY_CANDIDATES,
-      ...(path ? [path.messageIds, path.runIds] : []),
     ];
     const [texts, results] = await Promise.all([
-      pool.query<HitRow>(historySearchSql(mode, path !== null), params),
-      pool.query<HitRow>(historyResultSearchSql(mode, path !== null), params),
+      pool.query<HitRow>(historySearchSql(mode), params),
+      pool.query<HitRow>(historyResultSearchSql(mode), params),
     ]);
     const selected = interleave(
       await authorizedHits(pool, conversationId, botId, texts.rows, false),
@@ -272,7 +263,7 @@ export const searchHistoryTool = defineTool({
  * e resultado só valem com proveniência conhecida e revalidada agora (revogada ou desconhecida, o candidato cai e o seguinte ocupa a vaga), como em
  * `read_activity`.
  */
-async function authorizedHits(pool: Pool, conversationId: string, botId: string | null, rows: readonly HitRow[], fromResult: boolean): Promise<Hit[]> {
+async function authorizedHits(pool: Pool, conversationId: string, botId: string, rows: readonly HitRow[], fromResult: boolean): Promise<Hit[]> {
   const kept: Hit[] = [];
   for (const row of rows) {
     if (kept.length >= HISTORY_HITS) break;

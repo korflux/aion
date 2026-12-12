@@ -765,14 +765,13 @@ function viewOf(protocol: ChatProtocolName, body: Record<string, unknown>): Conv
       continue;
     }
     if (item.role === 'user') {
-      // O turno que abre a rodada atual traz `# Dados` antes de `# Mensagem`, e a sessão do Chat geral abre com "[Sistema] Novo chat aberto." (CTX-01;
-      // no messages os dois viram blocos da mesma mensagem). Como um modelo de verdade, o falso responde à mensagem, não ao marcador nem aos dados.
+      // O turno que abre a rodada atual traz `# Dados` antes de `# Mensagem`. Como um modelo de verdade, o falso responde à mensagem, não aos dados.
       // No `messages` da Anthropic os turnos seguidos do dono viram UMA mensagem de vários blocos (a mensagem anterior, o aviso de sistema e a nova): a atual começa no último bloco `# Dados`.
       const blocks = Array.isArray(item.content) ? item.content : null;
       const opening = blocks ? blocks.findLastIndex((block: unknown) => textOf([block]).startsWith('# Dados\n')) : -1;
-      const content = blocks ? (opening > 0 ? blocks.slice(opening) : blocks).filter((block: unknown) => !textOf([block]).startsWith('# Objetivo do bot (')) : item.content;
-      const text = textOf(content).replace(/^\[Sistema\] Novo chat aberto\./, '').replace(/^# Dados\n[\s\S]*?\n\n# Mensagem\n/, '');
-      if (text !== '' && !text.startsWith('# Objetivo do bot (')) {
+      const content = blocks ? (opening > 0 ? blocks.slice(opening) : blocks) : item.content;
+      const text = textOf(content).replace(/^# Dados\n[\s\S]*?\n\n# Mensagem\n/, '');
+      if (text !== '') {
         lastUserText = text;
         toolResult = null;
         toolResults = 0;
@@ -897,7 +896,7 @@ async function respondToConversation(
     return continued ? sendSseSlowly(response, chunks, 350) : sendSse(response, chunks);
   }
 
-  const marker = /\[(limitar-sempre|limitar|sem-saldo-400|sem-saldo|objetivo|anexo-ler|pesquisar|loop|lento-pesquisar|lento|demorar|falha|rejeitar|desconhecida|invalida|externa|composio-buscar|composio-desconhecida|gmail2|gmail-falha|gmail-502|gmail-muitos|gmail|github|memoria-reescrever|memoria-grande|memoria-global|memoria|rotina-invalida|rotina-longa|rotina-ver|rotina-mudar|rotina-pausar|rotina-retomar|rotina-excluir|rotinas|rotina|web-pesquisar-e-ler|web-pesquisar|web-ler|blocos|python)(?::([^\]]*))?\]/.exec(lastUserText);
+  const marker = /\[(limitar-sempre|limitar|sem-saldo-400|sem-saldo|alma|anexo-ler|pesquisar|loop|lento-pesquisar|lento|demorar|falha|rejeitar|desconhecida|invalida|externa|composio-buscar|composio-desconhecida|gmail2|gmail-falha|gmail-502|gmail-muitos|gmail|github|memoria-reescrever|memoria-grande|memoria-global|memoria|rotina-invalida|rotina-longa|rotina-ver|rotina-mudar|rotina-pausar|rotina-retomar|rotina-excluir|rotinas|rotina|web-pesquisar-e-ler|web-pesquisar|web-ler|blocos|python)(?::([^\]]*))?\]/.exec(lastUserText);
   const kind = marker?.[1];
   const argument = marker?.[2] ?? '';
 
@@ -977,12 +976,8 @@ async function respondToConversation(
     }
     // Ferramenta que só existe nos testes que a registram (um handler externo montado sem `action`).
     if (kind === 'externa' && toolResult === null) return sendSse(response, stream([], [{ name: 'EXT_SEM_ACAO', arguments: '{}' }]));
-    // Receita determinística de objetivo usa IDs publicados pelo executor, nunca inventa autoridade externa.
-    if (kind === 'objetivo' && toolResult === null) {
-      const id = /\[Evidência do dono: messageId=(\d+)\]/.exec(lastUserText)?.[1];
-      const version = Number(/Versão: (\d+)/.exec(JSON.stringify(body))?.[1] ?? 0);
-      return sendSse(response, stream([], [{ name: 'update_objective', arguments: JSON.stringify({ content: argument, expectedVersion: version, sourceMessageIds: id ? [id] : [] }) }]));
-    }
+    // Acrescenta o argumento à Alma do agente (SOUL-01).
+    if (kind === 'alma' && toolResult === null) return sendSse(response, stream([], [{ name: 'edit_soul', arguments: JSON.stringify({ operation: 'append', content: argument }) }]));
     const memory = (args: Record<string, unknown>): FakeToolCall => ({ name: 'edit_memory', arguments: JSON.stringify(args) });
     if (kind === 'memoria' && toolResult === null) return sendSse(response, stream([], [memory({ operation: 'append', content: argument })]));
     if (kind === 'memoria-reescrever' && toolResult === null) {
@@ -1054,7 +1049,7 @@ async function respondToConversation(
   }
 
   const answerResult = toolResult !== null && kind === 'composio-buscar' ? connectorSearchPreview(toolResult) : toolResult;
-  const reply = answerResult !== null ? `Encontrei: ${answerResult.slice(0, 300)}` : kind === 'blocos' ? FAKE_BLOCKS_REPLY : `Resposta: ${lastUserText.replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, '').slice(0, 300)}`;
+  const reply = answerResult !== null ? `Encontrei: ${answerResult.slice(0, 300)}` : kind === 'blocos' ? FAKE_BLOCKS_REPLY : `Resposta: ${lastUserText.slice(0, 300)}`;
   if (kind === 'lento') {
     const words = Array.from({ length: 8 }, (_, index) => `parte${index + 1} `);
     return sendSseSlowly(response, stream(words, []), 250);

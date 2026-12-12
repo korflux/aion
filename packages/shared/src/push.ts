@@ -25,11 +25,10 @@ export const PUSH_EVENT_LABELS: Record<PushEventKind, string> = {
 
 /**
  * Matriz de silenciar (F14 passo 4, T13; A13): UMA linha por origem de aviso e, em cada uma, os tipos silenciados. Ausência = recebe (o
- * padrão de um bot novo é receber tudo). `botId: null` é o Chat geral, a outra origem de push (título "Chat geral"). `name` vem do servidor,
- * para a web não repetir a regra de quais bots aparecem (arquivados ficam de fora).
+ * padrão de um bot novo é receber tudo). `name` vem do servidor, para a web não repetir a regra de quais bots aparecem (arquivados ficam de fora).
  */
 export const pushMuteTargetSchema = z.object({
-  botId: z.uuid().nullable(),
+  botId: z.uuid(),
   name: z.string(),
   muted: z.array(pushEventKindSchema),
 });
@@ -40,7 +39,7 @@ export type PushPreferences = z.infer<typeof pushPreferencesSchema>;
 
 /** Liga ou desliga o silêncio de UM tipo numa origem. Idempotente: o corpo descreve o estado final, não uma alternância. */
 export const pushMuteSetSchema = z.strictObject({
-  botId: z.uuid().nullable(),
+  botId: z.uuid(),
   kind: pushEventKindSchema,
   muted: z.boolean(),
 });
@@ -196,16 +195,12 @@ export type PushEventCheck = z.infer<typeof pushEventCheckSchema>;
 // Interruptores "Mostrar conteúdo" (phase 16, passo 4; NOTIF-02; A3, A4, A13)
 // ---------------------------------------------------------------------------------------------
 
-/** As duas origens de aviso que têm interruptor próprio: os bots (todos juntos) e o Chat geral. */
-export const PUSH_CONTENT_ORIGINS = ['bots', 'general_chat'] as const;
-export type PushContentOrigin = (typeof PUSH_CONTENT_ORIGINS)[number];
-
-/** Estado dos interruptores, ligados por padrão. Desligado vale o aviso genérico (nome e tipo) e sem os botões de aprovação. */
-export const pushContentSettingsSchema = z.object({ bots: z.boolean(), generalChat: z.boolean() });
+/** Estado do interruptor único dos agentes, ligado por padrão. Desligado vale o aviso genérico (nome e tipo) e sem os botões de aprovação. */
+export const pushContentSettingsSchema = z.object({ enabled: z.boolean() });
 export type PushContentSettings = z.infer<typeof pushContentSettingsSchema>;
 
-/** Liga ou desliga UMA origem. Idempotente: o corpo descreve o estado final, não uma alternância. */
-export const pushContentSetSchema = z.strictObject({ origin: z.enum(PUSH_CONTENT_ORIGINS), enabled: z.boolean() });
+/** Liga ou desliga o interruptor. Idempotente: o corpo descreve o estado final, não uma alternância. */
+export const pushContentSetSchema = z.strictObject({ enabled: z.boolean() });
 export type PushContentSet = z.infer<typeof pushContentSetSchema>;
 
 // ---------------------------------------------------------------------------------------------

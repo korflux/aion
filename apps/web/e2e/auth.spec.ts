@@ -1,7 +1,7 @@
 // E2E de A1 no navegador real, contra a pilha de produção: redirecionamento com destino, erro inline, bloqueio,
 // sair, encerrar outra sessão e proteção do destino pós-login, e a assinatura do login (phase 5, T1 e T3: Faísca com halo, entrada, olhar que segue o cursor, tamanho por
 // viewport e movimento reduzido, e o logotipo "Aion" como único título).
-import { apiLogin, attachShot, expect, expectFaiscaEnvelope, expectNoA11yViolations, expectNoHorizontalScroll, AION_BODY, faiscaLook, OWNER, test, waitForHydration } from './support/fixtures';
+import { openSettings, apiHeaders, apiLogin, attachShot, expect, expectFaiscaEnvelope, expectNoA11yViolations, expectNoHorizontalScroll, AION_BODY, faiscaLook, OWNER, test, waitForHydration } from './support/fixtures';
 
 /** Preenche e envia o login. Espera a hidratação antes de digitar: texto digitado antes dela se perde (E6). */
 const submitLogin = async (page: import('@playwright/test').Page, password: string) => {
@@ -43,7 +43,7 @@ test.describe('login e sessão', () => {
       await route.fulfill({ response });
     });
     try {
-      await page.goto('/configuracoes/conta-e-seguranca'); await reading;
+      await openSettings(page, 'seguranca'); await reading;
       await page.getByRole('button', { name: 'Sair', exact: true }).click(); await revoked;
       releaseRead();
       // A leitura atrasada foi processada sem competir com a saída, enquanto o POST ainda aguarda sua resposta no navegador.
@@ -51,7 +51,7 @@ test.describe('login e sessão', () => {
       for (const name of ['Autenticador', 'Sessões']) {
         await expect(page.getByRole('region', { name, exact: true }).getByRole('alert')).toHaveText('Sessão expirada. Entre novamente.');
       }
-      await expect(page).toHaveURL('/configuracoes/conta-e-seguranca');
+      await expect(page).toHaveURL('/?config=seguranca');
       releaseLogout(); await expect(page).toHaveURL(/\/login$/);
       for (const width of [1280, 375]) {
         await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
@@ -65,8 +65,8 @@ test.describe('login e sessão', () => {
   });
 
   test('sem sessão vai ao login preservando o destino; erro inline; entra no destino; sair revoga', async ({ page }) => {
-    await page.goto('/rotinas?filtro=ativas');
-    await expect(page).toHaveURL(/\/login\?next=%2Frotinas%3Ffiltro%3Dativas$/);
+    await page.goto('/bots?filtro=ativas');
+    await expect(page).toHaveURL(/\/login\?next=%2Fbots%3Ffiltro%3Dativas$/);
 
     // Credencial errada: mensagem única e inline, e o campo de senha é limpo.
     await submitLogin(page, 'senha-errada-qualquer');
@@ -75,14 +75,14 @@ test.describe('login e sessão', () => {
 
     // Credencial certa: cai no destino original, com a query preservada.
     await submitLogin(page, OWNER.password);
-    await expect(page).toHaveURL('/rotinas?filtro=ativas');
-    await expect(page.getByRole('heading', { level: 1, name: 'Rotinas' })).toBeVisible();
+    await expect(page).toHaveURL('/bots?filtro=ativas');
+    await expect(page.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
 
-    // Conta mostra o dono e a sessão atual; Sair leva ao login e a sessão deixa de existir.
-    await page.getByRole('link', { name: 'Configurações', exact: true }).click();
-    await expect(page).toHaveURL(/\/configuracoes$/);
-    await page.getByRole('complementary').getByRole('link', { name: 'Conta e segurança' }).click();
-    await expect(page).toHaveURL(/\/configuracoes\/conta-e-seguranca$/);
+    // Conta mostra o dono e a sessão atual; Sair leva ao login e a sessão deixa de existir. Configurações abre o modal sobre a tela, mantendo a query dela.
+    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    await expect(page).toHaveURL('/bots?filtro=ativas&config=');
+    await page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Conta e segurança' }).click();
+    await expect(page).toHaveURL('/bots?filtro=ativas&config=seguranca');
     await expect(page.getByText(OWNER.email)).toBeVisible();
     await expect(page.getByText('Esta sessão')).toBeVisible();
     await page.getByRole('button', { name: 'Sair' }).click();
@@ -115,9 +115,9 @@ test.describe('login e sessão', () => {
       await apiLogin(other);
       const otherPage = await other.newPage();
       await otherPage.goto('/bots');
-      await expect(otherPage.getByRole('heading', { level: 1, name: 'Bots' })).toBeVisible();
+      await expect(otherPage.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
 
-      await page.goto('/configuracoes/conta-e-seguranca');
+      await openSettings(page, 'seguranca');
       await expect(page.getByText('Safari no macOS')).toBeVisible();
       await page.getByRole('button', { name: 'Encerrar sessão de Safari no macOS' }).click();
       await expect(page.getByText('Sessão encerrada')).toBeVisible();
@@ -138,12 +138,18 @@ test.describe('login e sessão', () => {
   });
 
   test('entrar sem `next` abre o Início, e um `next` válido (inclusive /bots) continua respeitado (A17)', async ({ page }) => {
-    // Sem destino: o Início (`/`), com o shell e um único título (a saudação, ou o convite do estado vazio quando ainda não há bots).
+    // Sem destino: o Início (`/`), com o shell e um único título (a saudação, ou o convite do estado vazio quando ainda não há agentes).
     await page.goto('/login');
     await submitLogin(page, OWNER.password);
     await expect(page).toHaveURL('/');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Bom dia|Boa tarde|Boa noite|Seus bots começam aqui)/);
-    await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion' })).toBeVisible();
+    // O campo só existe com um agente ativo (sem agente não há a quem escrever); este spec abre a cadeia, então o banco pode estar sem nenhum.
+    const response = await page.request.get('/api/bots', { headers: await apiHeaders(page) });
+    expect(response.status(), 'listar os agentes').toBe(200);
+    const listed = (await response.json()) as { bots: { archivedAt: string | null }[] };
+    const active = listed.bots.some((bot) => bot.archivedAt === null);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(listed.bots.length > 0 ? /^(Bom dia|Boa tarde|Boa noite)/ : 'Seus agentes começam aqui'); // o estado vazio é sem agente nenhum, nem arquivado
+    if (active) await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion' })).toBeVisible();
+    else await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion' })).toHaveCount(0);
     await expect(page.getByRole('main')).toHaveCount(1);
 
     // Pedir uma tela sem sessão leva ao login com o destino, e ele é respeitado depois de entrar (aqui /bots, que segue abrindo a seção de bots).

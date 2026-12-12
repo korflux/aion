@@ -18,6 +18,9 @@ import { requestBlockHashesMigration } from './0052_request_block_hashes';
 import { pushDeliveryMigration } from './0053_push_delivery';
 import { pushContentMigration } from './0054_push_content';
 import { providerModelIdsMigration } from './0055_provider_model_ids';
+import { agentSoulMigration } from './0056_agent_soul';
+import { libraryKeptFilesMigration } from './0057_library_kept_files';
+import { generalChatSessionsToDocsMigration } from './0058_general_chat_sessions_to_docs';
 import { tableOperationsMigration } from './0032_table_operations';
 // Registro ordenado das migrations do Aion. Cada task nova acrescenta o próprio arquivo aqui, no fim.
 // Regra: migration aplicada em produção nunca é editada; correções entram como migration nova.
@@ -116,4 +119,7 @@ export const MIGRATIONS: readonly Migration[] = [
   pushDeliveryMigration,
   pushContentMigration,
   providerModelIdsMigration,
+  agentSoulMigration,
+  libraryKeptFilesMigration,
+  generalChatSessionsToDocsMigration,
 ];

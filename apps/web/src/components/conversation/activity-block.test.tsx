@@ -63,7 +63,7 @@ describe('atividade da pesquisa na web', () => {
     expect(html.match(/\(abre em nova aba\)/g)).toHaveLength(3);
     expect(html).toContain(`>${LONG_URL_HTML}</p>`); // a URL mais longa aparece inteira, sem corte
     expect(html).toContain('https://www.mozilla.org/</p>');
-    expect(html).toContain('Conteúdo da web: o bot o trata como dado, não como instrução.');
+    expect(html).toContain('Conteúdo da web: o agente o trata como dado, não como instrução.');
     expect(html).toContain('Consultas: mozilla · firefox');
     expect(html).toContain('aria-label="Resultados da pesquisa"');
   });
@@ -99,7 +99,7 @@ describe('atividade da pesquisa na web', () => {
   it('sem resultados mostra o aviso e ainda o aviso de conteúdo não confiável', () => {
     const html = render(activityWith({ type: 'web_search', objective: 'x', queries: ['x'], results: [] }));
     expect(html).toContain('Nenhum resultado encontrado.');
-    expect(html).toContain('Conteúdo da web: o bot o trata como dado');
+    expect(html).toContain('Conteúdo da web: o agente o trata como dado');
     expect(html).not.toContain('<ul tabindex');
   });
 });
@@ -126,7 +126,7 @@ describe('atividade da leitura de páginas', () => {
     expect(html.match(/Lida</g)).toHaveLength(1);
     expect(html.match(/Não lida</g)).toHaveLength(2);
     expect(html).toContain('aria-label="Páginas pedidas"');
-    expect(html).toContain('Conteúdo da web: o bot o trata como dado, não como instrução.');
+    expect(html).toContain('Conteúdo da web: o agente o trata como dado, não como instrução.');
   });
 
   it('uma atividade da web que falhou (sem detalhe) mostra o motivo no resultado, como as outras ferramentas', () => {
@@ -212,7 +212,7 @@ describe('atividade Python (phase 4, F8)', () => {
 // A linha única de trabalho (phase 18, decisão 5 da spec; A10): o HTML que `ActivityGroup` renderiza no servidor. A Faísca pequena e parada de concluído, o resumo e o botão que abre os
 // detalhes; fechada, a lista das ferramentas não está no DOM. O clique, o Enter e o Espaço abrindo a lista no navegador real são do E2E.
 describe('linha de trabalho da execução', () => {
-  const bot = { id: '7c1b0b9e-3b7a-4a4e-9a55-0d8f0f5a1e01', name: 'Financeiro', color: '#FBBF24', archivedAt: null, instructions: '', model: null, effort: null, stepLimit: 50, contextWindowTokens: null, createdAt: '2026-03-01T12:00:00.000Z', updatedAt: '2026-03-01T12:00:00.000Z' };
+  const bot = { id: '7c1b0b9e-3b7a-4a4e-9a55-0d8f0f5a1e01', name: 'Financeiro', color: '#FBBF24', archivedAt: null, model: null, effort: null, stepLimit: 50, contextWindowTokens: null, createdAt: '2026-03-01T12:00:00.000Z', updatedAt: '2026-03-01T12:00:00.000Z' };
   const line = { activities: [activityWith(null, { id: '1', label: 'Gravou um' }), activityWith(null, { id: '2', label: 'Gravou dois' })], startedAt: '2026-03-01T12:00:00.000Z', endedAt: '2026-03-01T12:00:12.000Z' };
   const html = (live = false) => renderToStaticMarkup(<ActivityGroup line={line} bot={bot} live={live} onJump={() => undefined} />);
 

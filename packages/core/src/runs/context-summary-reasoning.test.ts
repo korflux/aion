@@ -23,11 +23,11 @@ import { SUMMARY_MAX_OUTPUT_TOKENS, estimateChatPayload, lowestEffort } from './
 import { loadManagedContext } from './context-checkpoint';
 import { createRunsWorld, waitFor, type RunsWorld } from './test-support';
 import { defineTool } from './tools';
-import { ABRIR_GRUPO, DISCOVER_TOOLS } from './tool-discovery';
+import { ABRIR_GRUPO } from './tool-discovery';
 import { searchHistoryTool } from './search-history';
 import { readAttachmentTool } from './read-attachment';
 import { editMemoryTool } from './edit-memory';
-import { updateObjectiveTool } from './update-objective';
+import { editSoulTool } from './edit-soul';
 import { proposeRoutineTool } from './propose-routine';
 import { getRoutineTool, listRoutinesTool, proposeRoutineChangeTool } from './routine-tools';
 import { tableTools } from './table-tools';
@@ -44,7 +44,7 @@ const schemaSearch = defineTool({
 });
 
 /** O catálogo interno completo do motor mais a busca volumosa: com `coreCatalog` ligado (como em produção) o catálogo base pesa dezenas de milhares de bytes. */
-const FULL_TOOLS = [searchHistoryTool, readAttachmentTool, editMemoryTool, updateObjectiveTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, schemaSearch];
+const FULL_TOOLS = [searchHistoryTool, readAttachmentTool, editMemoryTool, editSoulTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, schemaSearch];
 
 /** Tokens de raciocínio por effort do modelo simulado (ordem de grandeza da sonda real; "padrão" é o raciocínio sem effort informado). */
 const REASONING: Record<string, number> = { low: 1_500, medium: 3_000, high: 4_000, xhigh: 5_000, max: 5_500, default: 3_500 };
@@ -65,10 +65,8 @@ interface Script {
 
 const isSummary = (request: ChatRequest): boolean => request.turns[0]?.role === 'system' && request.turns[0].text.startsWith('Você produz o checkpoint do histórico');
 
-/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15), o Chat geral seleciona a ferramenta por `discover_tools`. */
-const openingCall = (request: ChatRequest, tool: string): ChatEvent => (request.tools?.some((entry) => entry.name === ABRIR_GRUPO)
-  ? { type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) }
-  : { type: 'tool_call', id: randomUUID(), name: DISCOVER_TOOLS, arguments: JSON.stringify({ names: [tool] }) });
+/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15). */
+const openingCall = (): ChatEvent => ({ type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) });
 
 /** Modelo roteirizado: a rodada pesada (36 buscas) e depois respostas simples; o resumo raciocina e pode estourar o limite de saída. */
 function scriptModel(world: RunsWorld, script: Script): void {
@@ -89,7 +87,7 @@ function scriptModel(world: RunsWorld, script: Script): void {
       return;
     }
     const call = calls++;
-    if (script.phase === 'heavy' && call === 0) yield openingCall(request, 'schema_search');
+    if (script.phase === 'heavy' && call === 0) yield openingCall();
     else if (script.phase === 'heavy' && call <= 18) {
       for (let index = 0; index < 2; index++) yield { type: 'tool_call', id: randomUUID(), name: 'schema_search', arguments: JSON.stringify({ q: String(call * 10 + index) }) };
     } else yield { type: 'text', text: script.phase === 'heavy' ? 'Levantamento concluído.' : 'Resposta normal.' };
@@ -107,7 +105,7 @@ async function compactNow(world: RunsWorld, botId: string) {
   return { run, state: await world.conversations.contextState(botId) };
 }
 
-/** Troca a janela global (bots e Chat geral); só as opções válidas desde a phase 11 (64k, 128k, 256k). */
+/** Troca a janela global dos agentes (e a coluna do antigo Chat geral, no banco até a C4); só as opções válidas desde a phase 11 (64k, 128k, 256k). */
 const setWindow = (world: RunsWorld, tokens: 65536 | 131072 | 262144) => world.pool.query('UPDATE app_settings SET bot_context_window_tokens=$1, general_chat_context_window_tokens=$1', [tokens]);
 const contextFailures = async (world: RunsWorld) => (await world.pool.query("SELECT id::text, failure_code FROM runs WHERE failure_code IS NOT NULL")).rows;
 

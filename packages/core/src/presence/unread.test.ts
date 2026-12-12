@@ -1,5 +1,5 @@
-// Prova da regra de novidade não lida (phase 3, T5; F4/A7; Suposição 5 da spec) contra PostgreSQL real, pelas duas listas que a expõem: a de bots
-// (`BotService.list`) e a de sessões do Chat geral (`GeneralChatService.list`), ambas com a regra única `hasUnreadSql`.
+// Prova da regra de novidade não lida (phase 3, T5; F4/A7; Suposição 5 da spec) contra PostgreSQL real, pela lista de agentes que a expõe
+// (`BotService.list`, com a regra única `hasUnreadSql`).
 //
 // Casos: conversa nunca lida com novidade conta como não lida; mensagens do dono, texto em escrita, atividade de ferramenta e descartado não contam;
 // a resposta concluída e o cartão de sistema contam; a leitura gravada pela presença (em qualquer sessão de login) apaga a novidade, e a novidade
@@ -8,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { BotService } from '../bots/service';
 import { migrateTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
-import { GeneralChatService } from '../general-chat/service';
 import { createTestDatabase, type TestDatabase } from '../testing/postgres';
 import { PresenceService } from './service';
 
@@ -19,7 +18,6 @@ const clock = () => now;
 let database: TestDatabase;
 let pool: Pool;
 let bots: BotService;
-let chats: GeneralChatService;
 let presence: PresenceService;
 
 /** Sessão de login válida (a presença grava por sessão). */
@@ -40,11 +38,6 @@ async function newBot(name: string): Promise<{ botId: string; conversationId: st
   const botId = bot.rows[0]!.id;
   const conversation = await pool.query<{ id: string }>('INSERT INTO conversations (bot_id, created_at) VALUES ($1, $2) RETURNING id', [botId, now]);
   return { botId, conversationId: conversation.rows[0]!.id };
-}
-
-/** Sessão do Chat geral (conversa sem bot). */
-async function newChat(): Promise<string> {
-  return (await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES ($1) RETURNING id', [now])).rows[0]!.id;
 }
 
 /** As linhas da linha do tempo que importam para a regra, com o formato que o CHECK da 0006 exige para cada tipo. */
@@ -68,14 +61,12 @@ async function add(conversationId: string, line: Line): Promise<string> {
 }
 
 const botUnread = async (botId: string): Promise<boolean | undefined> => (await bots.list()).find((bot) => bot.id === botId)?.unread;
-const chatUnread = async (id: string): Promise<boolean | undefined> => (await chats.list()).items.find((session) => session.id === id)?.unread;
 
 beforeAll(async () => {
   database = await createTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'aion-test-unread' });
   await migrateTestDatabase(pool);
   bots = new BotService({ pool, models: { validateSelection: async () => undefined }, now: clock });
-  chats = new GeneralChatService({ pool, now: clock });
   presence = new PresenceService({ pool, now: clock });
 });
 
@@ -98,7 +89,7 @@ describe('novidade não lida na lista de bots', () => {
     expect(await botUnread(botId), 'resposta concluída sem leitura gravada').toBe(true);
 
     // A leitura gravada em OUTRA sessão de login (outro aparelho) apaga a novidade para todos.
-    await presence.update(await newSession(), { conversationKind: 'bot', conversationId: botId, present: true, readThrough: answer });
+    await presence.update(await newSession(), { botId, present: true, readThrough: answer });
     expect(await botUnread(botId), 'lida em outra sessão').toBe(false);
 
     // Depois da leitura: a mensagem do dono não acende; o cartão de sistema (rotina, falha...) acende.
@@ -106,7 +97,7 @@ describe('novidade não lida na lista de bots', () => {
     expect(await botUnread(botId)).toBe(false);
     const card = await add(conversationId, 'card');
     expect(await botUnread(botId), 'cartão posterior à leitura').toBe(true);
-    await presence.update(await newSession(), { conversationKind: 'bot', conversationId: botId, present: false, readThrough: card });
+    await presence.update(await newSession(), { botId, present: false, readThrough: card });
     expect(await botUnread(botId), 'lida no término da presença').toBe(false);
 
     // O aviso de rotina confirmada registra a ação do próprio dono: não acende.
@@ -134,25 +125,5 @@ describe('novidade não lida na lista de bots', () => {
     const listed = await bots.list();
     expect(listed.find((bot) => bot.id === quiet.botId)?.unread).toBe(false);
     expect(listed.find((bot) => bot.id === loud.botId)?.unread).toBe(true);
-  });
-});
-
-describe('novidade não lida na lista do Chat geral', () => {
-  it('a mesma regra vale para a sessão: resposta concluída acende, a leitura apaga, o cartão seguinte acende de novo', async () => {
-    const id = await newChat();
-    await add(id, 'owner');
-    await add(id, 'streaming');
-    expect(await chatUnread(id), 'dono e texto em escrita').toBe(false);
-
-    const answer = await add(id, 'answer');
-    expect(await chatUnread(id), 'resposta concluída nunca lida').toBe(true);
-    expect((await chats.get(id)).unread, 'a leitura de uma sessão também traz o campo').toBe(true);
-
-    await presence.update(await newSession(), { conversationKind: 'chat', conversationId: id, present: true, readThrough: answer });
-    expect(await chatUnread(id)).toBe(false);
-    await add(id, 'activity');
-    expect(await chatUnread(id), 'atividade de ferramenta não conta').toBe(false);
-    await add(id, 'card');
-    expect(await chatUnread(id), 'cartão posterior à leitura').toBe(true);
   });
 });

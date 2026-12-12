@@ -1,55 +1,54 @@
 'use client';
 
-// Tela da conversa (F6, F7; design "Conversa do bot" e "Chat geral", a mesma conversa): cabeçalho com a Faísca (a do bot no estado ao vivo ou, no Chat geral,
-// a do Aion em `--faisca`), o nome e o selo de estado da execução, a lista de mensagens (`Thread`) e o composer. Com o bot arquivado, o composer dá lugar à faixa "Bot arquivado"
+// Tela da conversa do agente (F6, F7; design "Conversa do bot"): cabeçalho com a Faísca do agente no estado ao vivo, o nome e o selo de estado da execução, a lista de mensagens (`Thread`) e o composer. Com o bot arquivado, o composer dá lugar à faixa "Bot arquivado"
 // (recebida como `footer`). Sem provedor, o composer fica desabilitado e uma faixa orienta a configurar (F3).
 //
-// Dono da conversa (`ConversationOwner`): um bot (marcador e nome coloridos, atalhos para artefatos, arquivos, memória e edição do bot) ou uma
-// sessão do chat geral (a Faísca do Aion, o título e as ações que o chamador entrega, como o "Salvar"; se a sessão deixou de existir,
-// o chamador entrega a tela de "expirou"). O restante é igual.
+// A conversa é sempre a de um agente (marcador e nome coloridos, atalhos para a Biblioteca, arquivos, memória e edição): o Chat geral, que usava esta tela, saiu no
+// plano "agentes com perfil" (passo 8).
 //
 // Cabeçalho (phase 5, T6; spec F5, Suposição 6): a partir de 768 px é o de sempre (Faísca, nome, selo de execução e as ações como ícones). No celular a conversa não tem barra
-// inferior: o cabeçalho começa com o "Voltar" para o pai fixo (`BackLink`: Início no bot, Chats na sessão), mostra o nome com uma SEGUNDA LINHA de estado (o selo da execução, ou o
+// inferior: o cabeçalho começa com o "Voltar" para o pai fixo (`BackLink`: o Início), mostra o nome com uma SEGUNDA LINHA de estado (o selo da execução, ou o
 // texto de estado do bot na lista) e reúne as ações num menu "Mais ações" (ícone mais texto). É o mesmo DOM nos dois tamanhos: o estado é um elemento só (muda de lugar por CSS), e as
 // ações do desktop e o menu do celular se escondem por CSS no outro tamanho.
 //
 // O estado vive em `useConversation` (snapshot + SSE); esta tela só decide o que mostrar em cada estado: carregando, erro, vazio,
 // na fila, trabalhando, sem provedor, arquivado.
 //
+// Perfil do agente (plano "agentes com perfil", passo 5): na conversa de um agente larga o bastante (56 rem ou mais, a mesma régua do painel do artefato), o perfil
+// (`agent/profile-panel.tsx`) fica aberto à direita, com o X para fechar e a Faísca do cabeçalho para reabrir; a escolha fica no navegador (`localStorage`). Na
+// conversa estreita e no celular, a Faísca do cabeçalho (viva e maior no celular, com o selo de aprovação pendente, A10) abre o perfil em tela própria
+// (`/bots/[id]/perfil`). Com um artefato aberto, o painel do artefato ocupa o lugar do perfil.
+//
 // Painel do artefato (phase 14, passo 7; UI-04, A5 e A6): o doc ou a tabela que o dono abre pelo cartão da resposta aparece num painel ao lado da conversa (conversa com 56 rem ou mais)
 // ou em tela cheia sobre ela (conversa estreita e celular). O artefato aberto vive na URL (`?artefato=<tipo>:<id>`, contrato em `artifacts/artifact-card.tsx`), então Voltar do navegador
 // fecha o painel e o link abre direto; `useArtifactPanel` (`artifacts/artifact-panel.tsx`) lê o parâmetro, monta o painel e decide o endereço dos cartões, e esta tela o encaixa ao lado da coluna. A raiz é a container query `conversation` (o painel decide a largura
 // pela da conversa, não pela da janela) e a conversa fica `invisible` sob o painel de tela cheia: sai do foco e da leitura sem perder a posição da rolagem.
-//
-// Versões (phase 4, F1 a F4): só a sessão do Chat geral entrega os comandos de versão à lista; o bot é linear (CONV-02). `?versao=outra` é o link de
-// Atividades para uma execução fora do caminho ativo (Suposição 12): a sessão abre no caminho atual e um toast avisa que a atividade está em outra
-// versão, em vez de procurar uma mensagem que a tela não mostra.
-import { mascotStateOfRunStatus, type ActivityView, type Bot } from '@aion/shared';
-import { Brain, EllipsisVertical, Paperclip, Shapes, SlidersHorizontal } from 'lucide-react';
+import type { ActivityView, Bot } from '@aion/shared';
+import { BookOpen, Brain, EllipsisVertical, Paperclip, SlidersHorizontal } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { toast } from 'sonner';
+import { useRef, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
+import { ProfilePanel } from '@/components/agent/profile-panel';
 import { useArtifactPanel } from '@/components/artifacts/artifact-panel';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { liveStateLine, readableNameColor } from '@/components/bots/bot-display';
 import { BotLoadError, BotLoading, BotNotFound } from '@/components/bots/bot-states';
 import { useLiveBots } from '@/components/bots/bots-store';
-import { NEW_SESSION_TITLE } from '@/components/chat/chat-state';
 import { BackLink } from '@/components/shell/back-link';
 import { Button } from '@/components/ui/button';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/cn';
-import { ObjectiveInvitation } from './objective';
+import { AgentCardsProvider } from './agent-card-context';
 import { Composer } from './composer';
 import { ContextPanel } from './context-panel';
 import { activeRunOf } from './conversation-state';
 import { isWorking } from './timeline';
 import { WorkingLine } from './working-line';
-import { DEFAULT_MODEL_REASON, PROVIDER_REASON, SetupBanner } from './setup-banner';
-import { Thread, type ThreadHandle, type VersionHandlers } from './thread';
+import { PROVIDER_REASON, SetupBanner } from './setup-banner';
+import { Thread, type ThreadHandle } from './thread';
 import { useConversation } from './use-conversation';
+import { useSettingsHref } from '@/components/settings/use-settings-href';
 
 /** Selo de estado do cabeçalho (neutro: o azul é só da Faísca, de links, do foco e da bolinha): "Trabalhando" com o ponto pulsante (desligado em reduced motion) ou "Aguardando aprovação". `className` posiciona o selo no cabeçalho. */
 function RunBadge({ status, className }: { status: 'running' | 'waiting_approval'; className?: string }) {
@@ -78,14 +77,86 @@ function useBotHeaderState(bot: Bot) {
   return { runState, line: liveStateLine({ runState, archivedAt }) };
 }
 
+/** Chave do `localStorage` com a escolha do dono de deixar o perfil aberto ao lado da conversa (desktop). Sem escolha, o perfil abre. */
+const PROFILE_OPEN_KEY = 'aion.perfil.aberto';
+
+const profileListeners = new Set<() => void>();
+/** A escolha feita nesta página, que vale mesmo quando o navegador recusa gravar (então vive só até recarregar). */
+let profileChoice: boolean | null = null;
+
+/** A escolha desta página ou a gravada (fechado só com "0"); sem nenhuma, o perfil fica aberto. */
+function readProfileOpen(): boolean {
+  if (profileChoice !== null) return profileChoice;
+  try {
+    return window.localStorage.getItem(PROFILE_OPEN_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 /**
- * Faísca do cabeçalho de um bot (32 px, nível liso), no estado ao vivo (`useBotHeaderState`). Decorativa: o estado sempre é dito em texto (o selo de
- * execução ou `BotHeaderStateText`). Não fica parada (`still`): o cabeçalho é o foco da tela, então trabalhando e aguardando se mexem, e os demais estados
- * ficam quietos sozinhos (só `working` e `waiting` rodam laços).
+ * O perfil aberto ao lado da conversa larga? Lido do navegador como store externo (o HTML do servidor sai aberto, e o cliente corrige depois de hidratar),
+ * compartilhado entre conversas: fechar numa vale nas outras. Se o navegador recusa gravar, a escolha vale até recarregar a página.
  */
-function BotHeaderAvatar({ bot }: { bot: Bot }) {
+function useProfileOpen(): [boolean, (open: boolean) => void] {
+  const open = useSyncExternalStore(
+    (listener) => {
+      profileListeners.add(listener);
+      return () => profileListeners.delete(listener);
+    },
+    readProfileOpen,
+    () => true,
+  );
+  const choose = (next: boolean) => {
+    profileChoice = next;
+    try {
+      window.localStorage.setItem(PROFILE_OPEN_KEY, next ? '1' : '0');
+    } catch {
+      // Sem armazenamento: a escolha não persiste.
+    }
+    for (const listener of profileListeners) listener();
+  };
+  return [open, choose];
+}
+
+/**
+ * A Faísca do cabeçalho de um agente, no estado ao vivo (`useBotHeaderState`), e a porta do perfil. Decorativa como imagem (o estado é dito em texto pelo selo
+ * de execução ou por `BotHeaderStateText`); o que ela faz tem nome acessível:
+ *  - no celular é viva e de 40 px (A4), com o selo de aprovação pendente (A10), e abre o perfil em tela própria;
+ *  - no desktop, com a conversa estreita, também abre a tela própria; com a conversa larga, abre e fecha o perfil ao lado (`aria-expanded`).
+ * Fora do celular é a de 32 px, que só se mexe trabalhando e aguardando.
+ */
+function BotHeaderAvatar({ bot, profileOpen, onToggleProfile, profileId }: { bot: Bot; profileOpen: boolean; onToggleProfile: () => void; profileId: string }) {
   const { runState } = useBotHeaderState(bot);
-  return <BotAvatar owner={bot} size={32} state={runState} />;
+  const faisca = (
+    <>
+      {/* A visibilidade fica nos `span`s: o `display` da Faísca vem de `faisca.css`, fora das camadas do Tailwind, e venceria um `hidden` posto no próprio SVG. */}
+      <span className="flex md:hidden">
+        <BotAvatar owner={bot} size={40} state={runState} alive />
+      </span>
+      <span className="flex max-md:hidden">
+        <BotAvatar owner={bot} size={32} state={runState} />
+      </span>
+      {runState === 'waiting' ? <span aria-hidden className="absolute right-0 top-0 size-2.5 rounded-full bg-warning ring-2 ring-app" /> : null}
+    </>
+  );
+  return (
+    <>
+      <Link href={`/bots/${bot.id}/perfil`} aria-label={`Abrir o perfil de ${bot.name}`} className="relative shrink-0 rounded-full @4xl/conversation:hidden">
+        {faisca}
+      </Link>
+      <button
+        type="button"
+        aria-label={profileOpen ? `Fechar o perfil de ${bot.name}` : `Abrir o perfil de ${bot.name}`}
+        aria-expanded={profileOpen}
+        aria-controls={profileId}
+        onClick={onToggleProfile}
+        className="relative hidden shrink-0 rounded-full @4xl/conversation:block"
+      >
+        {faisca}
+      </button>
+    </>
+  );
 }
 
 /**
@@ -99,56 +170,54 @@ function BotHeaderStateText({ bot }: { bot: Bot }) {
   return <p className={cn('whitespace-nowrap text-xs/4 md:sr-only', line.className)}>{line.text}</p>;
 }
 
-/** Toast do link de Atividades para uma execução fora do caminho ativo da sessão (spec Suposição 12). */
-export const OFF_PATH_NOTICE = 'Esta atividade está em outra versão da conversa.';
-
 /**
- * Atalhos do cabeçalho do bot (desktop) para artefatos, arquivos, memória e configurações, inclusive quando arquivado. No celular o mesmo conjunto vive em `BotMoreActions`. "Artefatos"
- * (phase 14, A3) é a área que lista tabelas e docs, no lugar do antigo "Tabelas do bot"; leva à lista de todos, onde o filtro por bot recorta os deste. Exportado só para a prova
- * (`artifact-list.test.tsx`) conferir o atalho sem montar a conversa inteira.
+ * Atalhos do cabeçalho do bot (desktop) para a Biblioteca, arquivos, memória e configurações, inclusive quando arquivado. No celular o mesmo conjunto vive em `BotMoreActions`.
+ * "Biblioteca" (plano "agentes com perfil") lista os docs, as tabelas e os arquivos deste agente, no lugar da antiga área Artefatos, que reunia os de todos. Exportado só para a
+ * prova (`bot-header-actions.test.tsx`) conferir os atalhos sem montar a conversa inteira.
  */
 export function BotHeaderActions({ botId }: { botId: string }) {
+  const settingsHref = useSettingsHref();
   return (
     <div className="flex items-center gap-3 max-md:hidden">
       <Tooltip>
         <TooltipTrigger asChild>
           <Button asChild variant="ghost" size="icon">
-            <Link href="/artefatos" aria-label="Artefatos">
-              <Shapes className="size-4" strokeWidth={1.5} aria-hidden />
+            <Link href={`/bots/${botId}/biblioteca`} aria-label="Biblioteca">
+              <BookOpen className="size-4" strokeWidth={1.5} aria-hidden />
             </Link>
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Artefatos</TooltipContent>
+        <TooltipContent side="bottom">Biblioteca</TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button asChild variant="ghost" size="icon">
-            <Link href={`/bots/${botId}/arquivos`} aria-label="Arquivos do bot">
+            <Link href={`/bots/${botId}/arquivos`} aria-label="Arquivos do agente">
               <Paperclip className="size-4" strokeWidth={1.5} aria-hidden />
             </Link>
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Arquivos do bot</TooltipContent>
+        <TooltipContent side="bottom">Arquivos do agente</TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button asChild variant="ghost" size="icon">
-            <Link href={`/bots/${botId}/memoria`} aria-label="Memória do bot">
+            <Link href={`/bots/${botId}/memoria`} aria-label="Memória do agente">
               <Brain className="size-4" strokeWidth={1.5} aria-hidden />
             </Link>
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Memória do bot</TooltipContent>
+        <TooltipContent side="bottom">Memória do agente</TooltipContent>
       </Tooltip>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button asChild variant="ghost" size="icon">
-            <Link href={`/bots/${botId}/editar`} aria-label="Configurações do bot">
+            <Link href={settingsHref('agentes', botId)} aria-label="Configurações do agente">
               <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden />
             </Link>
           </Button>
         </TooltipTrigger>
-        <TooltipContent side="bottom">Configurações do bot</TooltipContent>
+        <TooltipContent side="bottom">Configurações do agente</TooltipContent>
       </Tooltip>
     </div>
   );
@@ -172,13 +241,14 @@ function MoreActionsMenu({ label, children }: { label: string; children: ReactNo
 }
 
 /**
- * "Mais ações do bot" (celular): Artefatos, Arquivos, Memória e Editar bot, as mesmas portas dos ícones do desktop. O rótulo é "Editar bot" (não "Configurações", que colidiria com as
+ * "Mais ações do agente" (celular): Biblioteca, Arquivos, Memória e Editar agente, as mesmas portas dos ícones do desktop. O rótulo é "Editar agente" (não "Configurações", que colidiria com as
  * Configurações do app). Vale também com o bot arquivado, como os ícones.
  */
 function BotMoreActions({ botId }: { botId: string }) {
+  const settingsHref = useSettingsHref();
   return (
-    <MoreActionsMenu label="Mais ações do bot">
-      <MenuItem asChild><Link href="/artefatos"><Shapes className="size-4" strokeWidth={1.5} aria-hidden />Artefatos</Link></MenuItem>
+    <MoreActionsMenu label="Mais ações do agente">
+      <MenuItem asChild><Link href={`/bots/${botId}/biblioteca`}><BookOpen className="size-4" strokeWidth={1.5} aria-hidden />Biblioteca</Link></MenuItem>
       <MenuItem asChild>
         <Link href={`/bots/${botId}/arquivos`}>
           <Paperclip className="size-4" strokeWidth={1.5} aria-hidden />
@@ -192,22 +262,14 @@ function BotMoreActions({ botId }: { botId: string }) {
         </Link>
       </MenuItem>
       <MenuItem asChild>
-        <Link href={`/bots/${botId}/editar`}>
+        <Link href={settingsHref('agentes', botId)}>
           <SlidersHorizontal className="size-4" strokeWidth={1.5} aria-hidden />
-          Editar bot
+          Editar agente
         </Link>
       </MenuItem>
     </MoreActionsMenu>
   );
 }
-
-/**
- * De quem é a conversa mostrada: um bot, ou uma sessão do chat geral (com o título, as ações do cabeçalho e a tela de sessão expirada). `actions` são as ações do desktop (botões
- * no cabeçalho) e `menuActions` as mesmas no menu "Mais ações" do celular (`MenuItem`s; `null` quando ainda não há o que oferecer, e o menu não aparece).
- */
-export type ConversationOwner =
-  | { kind: 'bot'; bot: Bot }
-  | { kind: 'session'; sessionId: string; title: string | null; actions: ReactNode; menuActions: ReactNode; expired: ReactNode };
 
 /**
  * Raiz da conversa (phase 14, passo 7): a container query `conversation` (de que o painel do artefato depende para decidir ao lado x tela cheia), a coluna da conversa (`column`: o
@@ -224,87 +286,57 @@ function ConversationFrame({ column, panel, children }: { column: { className: s
   );
 }
 
-/** Apresenta a conversa compartilhada e mantém identidade, estado e atalhos do bot legíveis durante a execução. */
-export function ConversationView({ owner, footer, onSent }: { owner: ConversationOwner; footer: ReactNode | null; onSent?: () => void }) {
-  const bot = owner.kind === 'bot' ? owner.bot : null;
-  const session = owner.kind === 'session' ? owner : null;
-  const { load, retry, send, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft, edit, regenerate, rewind, restore, choose } =
-    useConversation(owner.kind, owner.kind === 'bot' ? owner.bot.id : owner.sessionId);
-  const isSession = session !== null;
-  const versions = useMemo<VersionHandlers | null>(() => (isSession ? { edit, regenerate, rewind, restore, choose } : null), [isSession, edit, regenerate, rewind, restore, choose]);
+/** Apresenta a conversa do agente e mantém identidade, estado e atalhos legíveis durante a execução. */
+export function ConversationView({ bot, footer, onSent, onBotChange }: { bot: Bot; footer: ReactNode | null; onSent?: () => void; onBotChange?: (bot: Bot) => void }) {
+  const { load, retry, send, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft } = useConversation(bot.id);
   const thread = useRef<ThreadHandle>(null);
-  const [objectiveSent, setObjectiveSent] = useState(false);
   // `?mensagem=<id>` abre a conversa já apontando para aquela mensagem (histórico da rotina, Atividades, push). Só aceita o formato de id.
   const searchParams = useSearchParams();
   const focusParam = searchParams.get('mensagem');
   const focusMessageId = focusParam !== null && /^\d{1,18}$/.test(focusParam) ? focusParam : null;
-  // `?versao=outra` (Atividades, execução fora do caminho ativo): avisa uma vez por sessão aberta, quando a conversa já está na tela.
-  const offPath = isSession && searchParams.get('versao') === 'outra';
-  const ready = load.status === 'ready';
-  const warnedOffPath = useRef(false);
-  useEffect(() => {
-    if (!offPath || !ready || warnedOffPath.current) return;
-    warnedOffPath.current = true;
-    toast(OFF_PATH_NOTICE);
-  }, [offPath, ready]);
 
   // Painel do artefato (phase 14, passo 7): o `?artefato=` da URL decide o que está aberto; o hook entrega o painel, o endereço dos cartões e o que fazer ao clicar neles.
   const artifactPanel = useArtifactPanel();
+  const [profileOpen, setProfileOpen] = useProfileOpen();
+  const profileId = `perfil-${bot.id}`;
   const active = load.status === 'ready' ? activeRunOf(load.state) : null;
-  // Título da sessão quando a lista ainda não o traz: conversa vazia é o "Novo chat" (rascunho); com mensagens, o nome neutro da seção. Assim uma
-  // sessão que a lista não conhece (além das 200 mais recentes, ou criada em outra aba) nunca se passa por chat novo.
-  // O que impede de conversar, na ordem em que se resolve: sem provedor não há modelo para escolher; no Chat geral o modelo padrão é obrigatório
-  // (T23), então uma sessão sem modelo (nem padrão, nem preferência própria) fica bloqueada até o dono defini-lo em Configurações.
-  const blocker =
-    load.status !== 'ready' ? null : !load.state.providerConfigured ? 'provider' : session !== null && load.state.model.model === null ? 'default-model' : null;
-  const sessionTitle = session ? (session.title ?? (load.status === 'ready' && load.state.items.length === 0 ? NEW_SESSION_TITLE : 'Chat geral')) : undefined;
-
-  // A sessão já foi apagada (retenção de 7 dias) ou nunca existiu: a tela de "expirou" substitui a conversa inteira.
-  if (session && load.status === 'not-found') return session.expired;
+  // Sem provedor não há modelo para escolher: o composer fica desabilitado com a faixa que leva a Conexões.
+  const blocked = load.status === 'ready' && !load.state.providerConfigured;
+  const source = { botId: bot.id };
 
   return (
-    // Fundo da conversa (phase 5, T8): a de um bot leva só o fundo opaco liso de `bot-glow` (UI-06: sem brilho na cor dele, que fica no avatar e no nome); a do Chat geral fica
-    // transparente e mostra o fundo liso da página.
+    // Fundo da conversa (phase 5, T8): só o fundo opaco liso de `bot-glow` (UI-06: sem brilho na cor do agente, que fica no avatar e no nome).
     <ConversationFrame
-      column={{ className: cn('flex h-full min-h-0 min-w-0 flex-1 flex-col', bot && 'bot-glow', artifactPanel.open && '@max-4xl/conversation:invisible'), style: bot ? ({ '--bot': bot.color } as CSSProperties) : undefined }}
-      panel={artifactPanel.element}
+      column={{ className: cn('flex h-full min-h-0 min-w-0 flex-1 flex-col bot-glow', artifactPanel.open && '@max-4xl/conversation:invisible'), style: { '--bot': bot.color } as CSSProperties }}
+      panel={
+        <>
+          {artifactPanel.element}
+          {/* O perfil ao lado (só com a conversa larga e sem artefato aberto, que ocupa o mesmo lugar). */}
+          {profileOpen && !artifactPanel.open ? (
+            // Região (e não `aside`): o único complementar da página continua sendo o painel da seção, que as telas e os testes procuram por esse papel.
+            <section id={profileId} aria-label={`Perfil de ${bot.name}`} className="hidden w-[340px] shrink-0 border-l border-line bg-panel @4xl/conversation:flex @4xl/conversation:flex-col">
+              <ProfilePanel bot={bot} variant="panel" onClose={() => setProfileOpen(false)} artifactHref={artifactPanel.links.hrefOf} />
+            </section>
+          ) : null}
+        </>
+      }
     >
       <header className="flex min-h-[52px] shrink-0 items-center gap-2 px-4 max-md:py-1.5 md:h-[52px] md:gap-3 md:px-6">
         <BackLink />
-        {bot ? (
-          <BotHeaderAvatar bot={bot} />
-        ) : (
-          // O Chat geral não tem estado de bot na lista: a Faísca do Aion segue a execução ativa da própria sessão (e o selo ao lado a diz em texto).
-          <BotAvatar owner={null} size={32} state={active ? mascotStateOfRunStatus(active.status) : 'idle'} />
-        )}
+        <BotHeaderAvatar bot={bot} profileOpen={profileOpen && !artifactPanel.open} onToggleProfile={() => setProfileOpen(!profileOpen)} profileId={profileId} />
         {/* Nome e estado: no celular o estado é a segunda linha (sob o nome); a partir de 768 px o selo de execução fica à direita do nome, na mesma linha. */}
         <div className="min-w-0 flex-1 md:flex md:items-center md:gap-3">
-          {bot ? (
-            <h1 style={{ color: readableNameColor(bot.color) }} className="truncate text-sm font-medium md:min-w-0 md:flex-1" title={bot.name}>
-              {bot.name}
-            </h1>
-          ) : (
-            <h1 className="truncate text-sm font-medium text-fg md:min-w-0 md:flex-1" title={sessionTitle}>
-              {sessionTitle}
-            </h1>
-          )}
+          <h1 style={{ color: readableNameColor(bot.color) }} className="truncate text-sm font-medium md:min-w-0 md:flex-1" title={bot.name}>
+            {bot.name}
+          </h1>
           {active ? (
             <RunBadge status={active.status === 'waiting_approval' ? 'waiting_approval' : 'running'} className="mt-0.5 w-fit md:mt-0" />
-          ) : bot ? (
+          ) : (
             <BotHeaderStateText bot={bot} />
-          ) : null}
+          )}
         </div>
-        {bot ? (
-          <>
-            <BotHeaderActions botId={bot.id} />
-            <BotMoreActions botId={bot.id} />
-          </>
-        ) : session ? (
-          <>
-            <div className="flex shrink-0 items-center max-md:hidden">{session.actions}</div>
-            {session.menuActions ? <MoreActionsMenu label="Mais ações do chat">{session.menuActions}</MoreActionsMenu> : null}
-          </>
-        ) : null}
+        <BotHeaderActions botId={bot.id} />
+        <BotMoreActions botId={bot.id} />
       </header>
 
       {load.status === 'loading' ? <BotLoading label="Carregando conversa" /> : null}
@@ -313,8 +345,9 @@ export function ConversationView({ owner, footer, onSent }: { owner: Conversatio
 
       {load.status === 'ready' ? (
         <>
-          {bot && load.state.objective ? <ObjectiveInvitation botId={bot.id} objective={load.state.objective} archived={bot.archivedAt !== null} sent={objectiveSent} /> : null}
-          <Thread source={{ kind: owner.kind, id: owner.kind === 'bot' ? owner.bot.id : owner.sessionId }} ref={thread} bot={bot} state={load.state} onRetry={(runId, limitMessageId) => void retryFailed(runId, limitMessageId)} onCancelComplement={cancelComplement} loadOlder={loadOlder} focusMessageId={focusMessageId} versions={versions} artifactLinks={artifactPanel.links} />
+          <AgentCardsProvider botId={bot.id} items={load.state.items} onBotChange={onBotChange}>
+            <Thread source={source} ref={thread} bot={bot} state={load.state} onRetry={(runId, limitMessageId) => void retryFailed(runId, limitMessageId)} onCancelComplement={cancelComplement} loadOlder={loadOlder} focusMessageId={focusMessageId} artifactLinks={artifactPanel.links} />
+          </AgentCardsProvider>
           {/* Linha fixa da Faísca (ID-04): fora da lista, acima do composer, só enquanto a conversa trabalha. */}
           {isWorking(load.state) ? (
             <WorkingLine
@@ -325,20 +358,19 @@ export function ConversationView({ owner, footer, onSent }: { owner: Conversatio
           ) : null}
           {footer ?? (
             <>
-              {blocker === 'provider' ? <SetupBanner text={PROVIDER_REASON} href="/configuracoes/conexoes" action="Abrir Conexões" /> : null}
-              {blocker === 'default-model' ? <SetupBanner text={DEFAULT_MODEL_REASON} href="/configuracoes/preferencias" action="Abrir Preferências" /> : null}
+              {blocked ? <SetupBanner text={PROVIDER_REASON} section="conexoes" action="Abrir Conexões" /> : null}
               <Composer
-                contextPanel={<ContextPanel state={load.state.context ?? null} source={{ kind: owner.kind, id: owner.kind === 'bot' ? owner.bot.id : owner.sessionId }} onState={setContext} />}
-                source={{ kind: owner.kind, id: owner.kind === 'bot' ? owner.bot.id : owner.sessionId }}
-                disabled={blocker !== null}
-                disabledReason={blocker === 'default-model' ? DEFAULT_MODEL_REASON : PROVIDER_REASON}
+                contextPanel={<ContextPanel state={load.state.context ?? null} source={source} onState={setContext} />}
+                source={source}
+                disabled={blocked}
+                disabledReason={PROVIDER_REASON}
                 model={load.state.model}
                 onModelChange={(model, effort) => void setModel(model, effort)}
                 running={active !== null}
                 stopping={stopRequested}
                 onSend={async (content, attachmentIds) => {
                   const result = await send(content, attachmentIds);
-                  if (result.ok) { setObjectiveSent(true); onSent?.(); }
+                  if (result.ok) onSent?.();
                   return result;
                 }}
                 onStop={() => void stop()}

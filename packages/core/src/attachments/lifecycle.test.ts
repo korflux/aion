@@ -2,25 +2,27 @@
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { AttachmentService } from './service';
 import { purgePendingAttachments } from './lifecycle';
-import { GeneralChatService } from '../general-chat/service';
 import { readAttachmentTool } from '../runs/read-attachment';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
 import { JPEG_FIXTURE } from '../testing/attachment-fixtures';
+import { createLegacyChatSession } from '../testing/legacy-chat-approval';
 
 let world: RunsWorld;
 let files: AttachmentService;
 beforeAll(async () => { world = await createRunsWorld(); files = new AttachmentService({ pool: world.pool, conversations: world.conversations }); });
 afterAll(async () => { await world.cleanup(); });
 
-it('pagina 50 metadados, filtra origens/tipos e mantém bot arquivado e sessão com seus tamanhos', async () => {
+it('pagina 50 metadados, filtra bot e tipo e mantém o bot arquivado e o arquivo antigo do Chat geral (sem agente) com seus tamanhos', async () => {
   const bot = await world.createBot();
   const id = await world.conversations.conversationIdOf(bot.id);
   const doc = await files.upload(bot.id, 'original.txt', Buffer.from('documento'));
   await world.pool.query(`INSERT INTO attachments(conversation_id,kind,name,original_bytes,stored_bytes,extracted_text)
     SELECT $1,'document','sintetico.txt',20,1,'x' FROM generate_series(1,51)`, [id]);
   await world.bots.archive(bot.id, ORIGIN);
-  const session = await new GeneralChatService({ pool: world.pool }).create();
-  const image = await files.upload({ sessionId: session.id }, 'foto.jpg', JPEG_FIXTURE);
+  // Arquivo do antigo Chat geral (conversa sem agente, no banco até a limpeza C4): segue na lista global, contado na cota e excluível.
+  const legacy = await createLegacyChatSession(world.pool);
+  const image = (await world.pool.query<{ id: string }>(`INSERT INTO attachments(conversation_id,kind,name,original_bytes,stored_bytes,image_bytes)
+    VALUES($1,'image','foto.jpg',$2,$2,$3) RETURNING id::text AS id`, [legacy, JPEG_FIXTURE.length, JPEG_FIXTURE])).rows[0]!;
   const query = vi.spyOn(world.pool, 'query');
   const page = await files.list({ botId: bot.id, kind: 'document' });
   expect(page.items).toHaveLength(50); expect(page.items[0]!.bot).toMatchObject({ id: bot.id, archived: true });
@@ -29,8 +31,8 @@ it('pagina 50 metadados, filtra origens/tipos e mantém bot arquivado e sessão 
   query.mockRestore();
   const rest = await files.list({ botId: bot.id, cursor: page.nextCursor! });
   expect(rest.items).toHaveLength(2); expect(rest.items.at(-1)?.id).toBe(doc.id); expect(rest.nextCursor).toBeNull();
-  const chat = await files.list({ origin: 'chat', kind: 'image' });
-  expect(chat.items).toHaveLength(1); expect(chat.items[0]).toMatchObject({ id: image.id, sessionId: session.id, bot: null, originalBytes: JPEG_FIXTURE.length });
+  const chat = await files.list({ kind: 'image' });
+  expect(chat.items.filter((file) => file.bot === null)).toEqual([expect.objectContaining({ id: image.id, bot: null, originalBytes: JPEG_FIXTURE.length })]);
   expect(await files.globalContent(image.id)).toMatchObject({ bytes: JPEG_FIXTURE });
   expect(chat.usedBytes).toBe(page.usedBytes);
   await files.remove(image.id, ORIGIN);
@@ -121,7 +123,7 @@ it('releitura antiga registra referência antes de ler e concorre com exclusão 
   } finally { release(); spy.mockRestore(); await engine.stop(); }
 });
 
-it('pendentes respeitam limite exato de24h; bot e sessão removem centenas sem órfãos e auditam bytes', async () => {
+it('pendentes respeitam limite exato de24h; excluir o bot remove centenas sem órfãos e audita bytes', async () => {
   const bot = await world.createBot();
   const conversationId = await world.conversations.conversationIdOf(bot.id);
   const now = new Date('2030-01-02T00:00:00Z');
@@ -134,18 +136,12 @@ it('pendentes respeitam limite exato de24h; bot e sessão removem centenas sem �
   await world.bots.archive(bot.id, ORIGIN); await world.bots.deleteArchived(bot.id, bot.name, ORIGIN);
   expect((await world.pool.query('SELECT count(*) FROM attachments WHERE conversation_id=$1', [conversationId])).rows[0]).toEqual({ count: '0' });
   expect((await world.pool.query("SELECT details FROM audit_log WHERE action='bot.delete' AND target=$1", [bot.id])).rows[0]?.details).toMatchObject({ attachments: 351, attachmentBytes: 701 });
-  const chat = new GeneralChatService({ pool: world.pool, now: () => now });
-  const session = await chat.create();
-  await world.pool.query(`INSERT INTO attachments(conversation_id,kind,name,original_bytes,stored_bytes,extracted_text) SELECT $1,'document','sessao.txt',1,1,'x' FROM generate_series(1,350)`, [session.id]);
-  const future = new GeneralChatService({ pool: world.pool, now: () => new Date('2030-02-02T00:00:00Z') });
-  expect(await future.purgeExpired()).toBeGreaterThan(0);
-  expect((await world.pool.query('SELECT count(*) FROM attachments WHERE conversation_id=$1', [session.id])).rows[0]).toEqual({ count: '0' });
 });
 
-it('exclusão espera registro concorrente de leitura na sessão sem deadlock de FK e revalida após a trava', async () => {
-  const chat = await new GeneralChatService({ pool: world.pool }).create();
-  const ref = { sessionId: chat.id };
-  await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
+it('exclusão espera registro concorrente de leitura na conversa sem deadlock de FK e revalida após a trava', async () => {
+  const bot = await world.createBot();
+  const ref = bot.id;
+  const conversationId = await world.conversations.conversationIdOf(bot.id);
   const file = await files.upload(ref, 'corrida.txt', Buffer.from('conteudo-da-corrida'));
   const first = await world.conversations.send(ref, 'Leia', [file.id]);
   const engine = world.createEngine(); engine.start();
@@ -161,7 +157,7 @@ it('exclusão espera registro concorrente de leitura na sessão sem deadlock de 
     const outcome = deletion.then(() => 'removed', (error: { code: string }) => error.code);
     await waitFor('exclusão esperando a trava da execução', async () => (await world.pool.query("SELECT 1 FROM pg_stat_activity WHERE wait_event_type='Lock' AND query LIKE 'SELECT id FROM runs WHERE conversation_id%'")).rowCount);
     // A FK pede KEY SHARE na conversa: isto precisa concluir mesmo quando a exclusão segura seu dono.
-    await tx.query(`INSERT INTO messages(conversation_id,run_id,role,kind,status,step,data,created_at) VALUES($1,$2,'assistant','activity','running',1,$3,now())`, [chat.id, reading.id, JSON.stringify({ tool: 'read_attachment', arguments: '{invalid-json', detail: { type: 'attachment_read', attachmentId: file.id, kind: 'document', offset: 0 } })]);
+    await tx.query(`INSERT INTO messages(conversation_id,run_id,role,kind,status,step,data,created_at) VALUES($1,$2,'assistant','activity','running',1,$3,now())`, [conversationId, reading.id, JSON.stringify({ tool: 'read_attachment', arguments: '{invalid-json', detail: { type: 'attachment_read', attachmentId: file.id, kind: 'document', offset: 0 } })]);
     await tx.query('COMMIT');
     expect(await outcome).toBe('ATTACHMENT_IN_USE');
     expect((await files.globalContent(file.id)).bytes.toString()).toBe('conteudo-da-corrida');

@@ -1,8 +1,8 @@
 // Montagem da instância Fastify da API: única composição de plugins, hooks e rotas.
 // Separada do bootstrap (banco, migrations, listen) para que os testes usem `app.inject` sem abrir porta.
 import fastifyCookie from '@fastify/cookie';
-import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, GeneralChatService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService } from '@aion/core';
-import { AttachmentService, ConnectorAccountService, DocService, ObjectiveService, BotService, PresenceService, TableService } from '@aion/core';
+import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService } from '@aion/core';
+import { AttachmentService, ConnectorAccountService, DocService, BotService, PresenceService, TableService, UsageService, LibraryService } from '@aion/core';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { registerErrorHandling } from './plugins/error-handler';
@@ -12,13 +12,14 @@ import { attachmentRoutes } from './routes/attachments';
 import { approvalRoutes, type ToolCatalog } from './routes/approvals';
 import { authRoutes } from './routes/auth';
 import { botRoutes } from './routes/bots';
-import { chatRoutes } from './routes/chat';
 import { connectorAccountRoutes } from './routes/connector-accounts';
 import { conversationRoutes, type ConversationRoutesOptions } from './routes/conversation';
 import { credentialsRoutes } from './routes/credentials';
 import { docRoutes } from './routes/docs';
 import { healthRoutes } from './routes/health';
 import { memoryRoutes } from './routes/memory';
+import { usageRoutes } from './routes/usage';
+import { libraryRoutes } from './routes/library';
 import { modelRoutes } from './routes/models';
 import { pushRoutes } from './routes/push';
 import { presenceRoutes } from './routes/presence';
@@ -39,7 +40,6 @@ export interface AppOptions {
   credentials: CredentialService;
   models: ModelService;
   conversations: ConversationService;
-  chat: GeneralChatService;
   approvals: ApprovalService;
   /** Catálogo de ações do Composio que a tela Aprovações pré-registra; omitido, a tela lista só as ações já usadas. */
   toolCatalog?: ToolCatalog;
@@ -93,14 +93,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       // instância equivale à da fonte das ferramentas do conector montada no bootstrap, como `BotService` e `TableService` acima.
       await api.register(connectorAccountRoutes, { accounts: new ConnectorAccountService({ pool: options.pool, source: options.credentials }) });
       await api.register(modelRoutes, { models: options.models });
-      await api.register(botRoutes, { bots: new BotService({ pool: options.pool, models: options.models }), objectives: new ObjectiveService(options.pool) });
+      await api.register(botRoutes, { bots: new BotService({ pool: options.pool, models: options.models }) });
       await api.register(tableRoutes, { tables: new TableService({ pool: options.pool }) });
       // Docs em Markdown (phase 14): o serviço não guarda estado (só o pool; sem `execution` nem coletor de evidência, que são das ferramentas do bot), então esta instância equivale à das
       // ferramentas `doc_*` montadas no worker. A trava de escrita é de BANCO (`DOC_MUTATION_LOCK`), por isso API e worker se serializam mesmo em processos diferentes.
       await api.register(docRoutes, { docs: new DocService({ pool: options.pool }) });
       await api.register(conversationRoutes, { conversations: options.conversations, sse: options.sse });
-      await api.register(chatRoutes, { chat: options.chat, conversations: options.conversations });
-      await api.register(attachmentRoutes, { attachments: new AttachmentService({ pool: options.pool, conversations: options.conversations, maxTotalBytes: options.attachmentsMaxTotalBytes }) });
+      // Uma instância de anexos para o upload do composer e o envio direto da Biblioteca: o limite de envios por minuto é por instância e vale para os dois.
+      const attachments = new AttachmentService({ pool: options.pool, conversations: options.conversations, maxTotalBytes: options.attachmentsMaxTotalBytes });
+      await api.register(attachmentRoutes, { attachments });
+      await api.register(libraryRoutes, { library: new LibraryService(options.pool), attachments });
       await api.register(approvalRoutes, { approvals: options.approvals, toolCatalog: options.toolCatalog });
       await api.register(activityRoutes, { activities: options.activities });
       await api.register(memoryRoutes, { memory: options.memory });
@@ -108,6 +110,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       await api.register(settingsRoutes, { settings: options.settings, credentials: options.credentials, python: options.python ?? null });
       await api.register(pushRoutes, { push: options.push });
       await api.register(presenceRoutes, { presence: new PresenceService({ pool: options.pool }) });
+      await api.register(usageRoutes, { usage: new UsageService({ pool: options.pool }) });
     },
     { prefix: '/api' },
   );

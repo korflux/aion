@@ -1,7 +1,7 @@
 // Gerador das capturas e do GIF do README (`pnpm --filter @aion/web media:readme`, config `playwright.media.config.ts`).
 //
-// Fluxo: semeia pela API uma conta de demonstração (nome do dono, chaves falsas, cinco bots, rotinas, um doc e uma aprovação pendente),
-// captura as telas em 1440x900 e 390x844 e grava em vídeo o fluxo "pedido -> aprovação -> resposta", convertido em GIF pelo ffmpeg do PATH.
+// Fluxo: semeia pela API uma conta de demonstração (nome do dono, chaves falsas, cinco agentes, rotinas, um doc, uma tabela e uma aprovação pendente),
+// captura as telas em 1440x900 e 390x844 (inicio, aprovacao, rotina, tarefas, doc, biblioteca, configuracoes, celular-inicio, celular-aprovacao e alma) e grava em vídeo o fluxo "pedido -> aprovação -> resposta", convertido em GIF pelo ffmpeg do PATH.
 // A interface é a real; só o texto é de demonstração. O modelo falso é comandado por marcadores no texto da mensagem (`[gmail]`,
 // `[rotina:...]`) e responde "Resposta: <pedido>", então `DISPLAY_RULES` reescreve esses textos NA TELA (só no DOM do navegador, nunca no
 // banco) para a conversa ler como uma conversa de verdade. Ao mudar a tela, rode de novo e confira as imagens antes de commitar.
@@ -31,7 +31,7 @@ const DISPLAY_RULES: [string, string][] = [
   ['^Resposta: Organiza o roteiro.*$', 'Montei o roteiro de Lisboa em 4 dias e salvei no doc "Viagem a Lisboa".'],
   ['^Resposta: Monta um plano.*$', 'Plano de estudos pronto: 3 blocos por semana, com revisão aos domingos.'],
   // Depois de criar a rotina, o modelo falso ecoa o resultado da ferramenta ("Encontrei: Rotina criada e ATIVA: ...").
-  ['^Encontrei: Rotina criada e ATIVA: "([^"]+)".*$', 'Pronto: criei a rotina "$1", que já está valendo. Se não quiser, recuse ou edite pelo cartão.'],
+  ['^Encontrei: Rotina criada e ATIVA: "([^"]+)".*$', 'Pronto: criei a tarefa "$1", que já está valendo. Se não quiser, recuse ou edite pelo cartão.'],
   ['\\s*\\[(?:gmail|rotina:[^\\]]*)\\]', ''],
   ['^opencode/', ''],
 ];
@@ -65,7 +65,7 @@ type Headers = Record<string, string>;
 async function createBot(page: Page, headers: Headers, name: string, color: string): Promise<string> {
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers,
-    data: { name, color, instructions: '', model: 'opencode/deepseek-v4.1-flash', effort: null, stepLimit: 25 },
+    data: { name, color, model: 'opencode/deepseek-v4.1-flash', effort: null, stepLimit: 25 },
   });
   expect(response.status(), `criar ${name}`).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -114,9 +114,6 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   const accounts = (await (await page.context().request.get(`${ORIGIN}/api/connector/accounts`, { headers })).json()) as { accounts: { id: string; version: number }[] };
   const gmail = accounts.accounts.find((account) => account.id === 'ca_1')!;
   await page.context().request.patch(`${ORIGIN}/api/connector/accounts/ca_1`, { headers, data: { name: 'Gmail pessoal', expectedVersion: gmail.version } });
-  // Modelo padrão do Chat geral (sem ele o Início pede para defini-lo) e o convite de objetivo já apresentado (sem a faixa no topo da conversa).
-  await page.context().request.put(`${ORIGIN}/api/chat/settings`, { headers, data: { model: 'opencode/deepseek-v4.1-flash', effort: null } });
-  for (const bot of [mail, finance, news, travel, study]) await page.context().request.post(`${ORIGIN}/api/bots/${bot}/objective/invitation`, { headers, data: {} });
   await say(page, headers, mail, 'Resume os e-mails de hoje.');
   await waitConversation(page, headers, mail, 'Resposta:');
 
@@ -139,7 +136,7 @@ test('capturas e GIF do README', async ({ page, browser }) => {
       content: [
         '# Viagem a Lisboa',
         '',
-        'Roteiro de 4 dias, montado pelo bot **Viagens**.',
+        'Roteiro de 4 dias, montado pelo agente **Viagens**.',
         '',
         '| Dia | Manhã | Tarde |',
         '|---|---|---|',
@@ -160,6 +157,12 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   });
   expect(doc.status(), 'criar o doc').toBe(201);
   const docId = ((await doc.json()) as { id: string }).id;
+  // Uma tabela do Viagens, para a Biblioteca mostrar os dois tipos (doc e tabela) do agente.
+  const table = await page.context().request.post(`${ORIGIN}/api/bots/${travel}/tables`, {
+    headers,
+    data: { name: 'Reservas de Lisboa', columns: [{ name: 'Item', type: 'text' }, { name: 'Situação', type: 'text' }], operationId: randomUUID() },
+  });
+  expect(table.status(), 'criar a tabela').toBe(201);
 
   // Telas no desktop.
   await page.goto('/');
@@ -174,15 +177,25 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   await expect(page.getByText('Notícias do mercado').first()).toBeVisible();
   await shot(page, 'rotina');
 
-  await page.goto('/rotinas');
-  await shot(page, 'rotinas');
+  // As tarefas programadas vivem dentro do agente: a lista na aba Tarefas do perfil (visível na captura acima) e o editor em `/bots/:id/tarefas/:routineId`.
+  // Os docs e as tabelas ficam na Biblioteca de cada um.
+  const routines = (await (await page.context().request.get(`${ORIGIN}/api/routines?botId=${news}`, { headers })).json()) as { routines: { id: string }[] };
+  await page.goto(`/bots/${news}/tarefas/${routines.routines[0]!.id}`);
+  await expect(page.getByRole('heading', { level: 1, name: 'Notícias do mercado' })).toBeVisible();
+  await shot(page, 'tarefas');
 
-  await page.goto(`/artefatos/docs/${docId}`);
+  await page.goto(`/docs/${docId}`);
   await expect(page.getByText('Alfama e Castelo de São Jorge')).toBeVisible();
   await shot(page, 'doc');
 
-  await page.goto('/artefatos');
-  await shot(page, 'artefatos');
+  await page.goto(`/bots/${travel}/biblioteca`);
+  await expect(page.getByText('Reservas de Lisboa')).toBeVisible();
+  await shot(page, 'biblioteca');
+
+  // Configurações é um modal sobre a tela atual (`?config=<seção>`); Permissões guarda as regras globais por ação.
+  await page.goto('/?config=permissoes');
+  await expect(page.getByRole('heading', { level: 2, name: 'Permissões' })).toBeVisible();
+  await shot(page, 'configuracoes');
 
   // Celular.
   await page.setViewportSize(MOBILE);
@@ -192,6 +205,32 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   await page.goto(`/bots/${finance}`);
   await expect(page.getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
   await shot(page, 'celular-aprovacao');
+
+  // Alma: o dono escreve o texto e o agente aprende uma preferência sozinho (o marcador `[alma:]` faz o modelo falso chamar `edit_soul`). Fica depois das
+  // telas do Início, porque a resposta muda a prévia do Estudos na lista dos agentes.
+  const soul = await page.context().request.put(`${ORIGIN}/api/bots/${study}/soul`, {
+    headers,
+    data: {
+      content: [
+        'Sou o agente de estudos do Alex.',
+        '',
+        '## Objetivo',
+        'Ajudar a aprender estatística até o fim do semestre, com um plano semanal e revisões curtas.',
+        '',
+        '## Como trabalhar',
+        '- Explicar cada conceito com um exemplo do dia a dia.',
+        '- Propor exercícios curtos no fim de cada bloco.',
+      ].join('\n'),
+      expectedVersion: 0,
+    },
+  });
+  expect(soul.status(), 'gravar a Alma').toBe(200);
+  await say(page, headers, study, '[alma:Revisar aos domingos, em sessões de 30 minutos.]');
+  await waitConversation(page, headers, study, 'soul_updated');
+  await page.setViewportSize(DESKTOP);
+  await page.goto(`/bots/${study}/alma`);
+  await expect(page.getByText('Revisar aos domingos, em sessões de 30 minutos.').first()).toBeVisible();
+  await shot(page, 'alma');
 
   // GIF: o dono pede pelo composer, o bot trabalha, pede aprovação, o dono permite e o bot conclui. A rota de envio acrescenta o
   // marcador do modelo falso ao texto digitado, e as regras de exibição o escondem de volta.

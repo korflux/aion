@@ -2,13 +2,12 @@
 
 // Cartão de aprovação na conversa (F9; design "Cartão de sistema: Aprovação pendente / respondida"). Pendente: cartão neutro (phase 18, sem borda colorida; o tom `warning` pinta só o título), a
 // ação legível e o app, os parâmetros resumidos, o tempo que falta e três respostas, todas com TEXTO (a ação é crítica e ambígua):
-// "Permitir uma vez" (primário), "Negar" (secundário) e o menu com "Sempre permitir" e "Negar sempre" (estas gravam a regra no bot).
-// No chat geral (sem `bot`) não há bot onde gravar a regra: o menu não existe, e o servidor também recusa a resposta permanente
-// (a regra permanente do chat geral é a global, na tela Aprovações). Respondida, expirada ou cancelada: colapsa numa linha com o selo do estado.
+// "Permitir uma vez" (primário), "Negar" (secundário) e o menu com "Sempre permitir" e "Negar sempre" (estas gravam a regra no agente).
+// Respondida, expirada ou cancelada: colapsa numa linha com o selo do estado.
 // Conta do conector (phase 13, A9): quando a ação executa numa conta, o cartão a mostra ao lado da ação (`accountLabel`, nome do dono ou rótulo automático), pendente e respondido.
 // Título do doc (decisão 23, A35, phase 14): a exclusão de doc mostra "Doc: <título>" ao lado da ação, pendente e respondido, vindo do impacto que o servidor gravou no cartão (`impact.kind` =
 // `delete_doc`); o impacto de tabela segue com o nome da tabela e a contagem. O `kind` do impacto discrimina os dois, e o cartão sem impacto cai no cartão genérico (categoria e parâmetros).
-// Faísca (F1 e F7 da phase 5): o cartão PENDENTE mostra a Faísca aguardando (na cor do bot ou, no chat geral, em `--faisca`), o único dos cartões que se
+// Faísca (F1 e F7 da phase 5): o cartão PENDENTE mostra a Faísca aguardando, na cor do agente, o único dos cartões que se
 // mexe; o cartão respondido, expirado ou cancelado não mostra a Faísca.
 //
 // A resposta vai à API; o estado novo chega pelo SSE (o cartão da conversa é atualizado na mesma transação do servidor), mas o
@@ -27,7 +26,7 @@ import {
 import { ChevronDown, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { formatTimeLeft } from '@/components/approvals/approvals-state';
+import { formatExpiry } from '@/components/approvals/approvals-state';
 import { respondApproval } from '@/components/approvals/approvals-api';
 import { notifyApprovalsChanged } from '@/components/approvals/pending-approvals';
 import { StatusBadge, type BadgeTone } from '@/components/settings/status-badge';
@@ -92,13 +91,12 @@ function Params({ params, omitted }: Pick<ApprovalCard, 'params' | 'omitted'>) {
   );
 }
 
-/** `bot` é o dono da conversa (a cor da Faísca do cartão pendente; as respostas permanentes gravam a regra nele); nulo no chat geral, onde a Faísca é a do Aion. */
-export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot | null }) {
+/** `bot` é o dono da conversa (a cor da Faísca do cartão pendente; as respostas permanentes gravam a regra nele). */
+export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot }) {
   const tableAction = Object.values(TABLE_ACTIONS).find((action) => action.slug === card.action);
   // O impacto do cartão é da tabela ou do doc, e se discrimina por `kind` (decisão 23): `tableImpact` e `docImpact` são o mesmo `card.impact` visto por cada lado.
   const docImpact = card.impact?.kind === 'delete_doc' ? card.impact : undefined;
   const tableImpact = card.impact?.kind === 'delete_doc' ? undefined : card.impact;
-  const allowPermanent = bot !== null;
   const { csrfToken } = useSession();
   const now = useNow(30_000);
   const [busy, setBusy] = useState(false);
@@ -162,24 +160,22 @@ export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot |
           <Button variant="secondary" size="sm" disabled={busy} onClick={() => void respond('deny')}>
             Negar
           </Button>
-          {allowPermanent ? (
-            <Menu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <MenuTrigger asChild>
-                    <Button variant="secondary" size="icon" aria-label="Mais opções de resposta" disabled={busy}>
-                      <ChevronDown className="size-4" strokeWidth={1.5} aria-hidden />
-                    </Button>
-                  </MenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="top">Mais opções de resposta</TooltipContent>
-              </Tooltip>
-              <MenuContent>
-                <MenuItem onSelect={() => void respond('allow_always')}>Sempre permitir</MenuItem>
-                <MenuItem onSelect={() => void respond('deny_always')}>Negar sempre</MenuItem>
-              </MenuContent>
-            </Menu>
-          ) : null}
+          <Menu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <MenuTrigger asChild>
+                  <Button variant="secondary" size="icon" aria-label="Mais opções de resposta" disabled={busy}>
+                    <ChevronDown className="size-4" strokeWidth={1.5} aria-hidden />
+                  </Button>
+                </MenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent side="top">Mais opções de resposta</TooltipContent>
+            </Tooltip>
+            <MenuContent>
+              <MenuItem onSelect={() => void respond('allow_always')}>Sempre permitir</MenuItem>
+              <MenuItem onSelect={() => void respond('deny_always')}>Negar sempre</MenuItem>
+            </MenuContent>
+          </Menu>
         </>
       }
     >
@@ -189,8 +185,8 @@ export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot |
         <DocNote impact={card.impact} />
         <AccountNote label={card.accountLabel} />
       </div>
-      {tableAction ? <><p className="mt-2 whitespace-pre-wrap break-words text-sm">Tabela: {tableImpact?.tableName ?? 'Tabela indisponível'}{tableImpact?.columnName ? ` · Coluna: ${tableImpact.columnName}` : ''}</p><p className="mt-1 text-sm">{tableImpact?.recordCount ?? 0} registro(s) afetado(s). Esta ação não pode ser desfeita.</p>{allowPermanent && <p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {tableAction.label.toLocaleLowerCase('pt-BR')} para este bot, nas tabelas às quais ele tenha acesso. A regra do bot prevalece sobre a global. Não concede acesso a outras tabelas.</p>}</> : docImpact ? <><p className="mt-2 text-sm">Esta ação não pode ser desfeita.</p>{allowPermanent && <p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {DOC_ACTIONS.delete.label.toLocaleLowerCase('pt-BR')} para este bot, nos docs aos quais ele tenha acesso. A regra do bot prevalece sobre a global. Não concede acesso a outros docs.</p>}</> : <><p className="font-mono text-[13px]/5 text-subtle [overflow-wrap:anywhere]">{card.action}</p><Params params={card.params} omitted={card.omitted} /></>}
-      <p className="mt-2 text-xs text-subtle">Expira em {formatTimeLeft(card.expiresAt, now)}</p>
+      {tableAction ? <><p className="mt-2 whitespace-pre-wrap break-words text-sm">Tabela: {tableImpact?.tableName ?? 'Tabela indisponível'}{tableImpact?.columnName ? ` · Coluna: ${tableImpact.columnName}` : ''}</p><p className="mt-1 text-sm">{tableImpact?.recordCount ?? 0} registro(s) afetado(s). Esta ação não pode ser desfeita.</p><p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {tableAction.label.toLocaleLowerCase('pt-BR')} para este agente, nas tabelas às quais ele tenha acesso. A regra do agente prevalece sobre a global. Não concede acesso a outras tabelas.</p></> : docImpact ? <><p className="mt-2 text-sm">Esta ação não pode ser desfeita.</p><p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {DOC_ACTIONS.delete.label.toLocaleLowerCase('pt-BR')} para este agente, nos docs aos quais ele tenha acesso. A regra do agente prevalece sobre a global. Não concede acesso a outros docs.</p></> : <><p className="font-mono text-[13px]/5 text-subtle [overflow-wrap:anywhere]">{card.action}</p><Params params={card.params} omitted={card.omitted} /></>}
+      <p className="mt-2 text-xs text-subtle">{formatExpiry(card.expiresAt, now)}</p>
     </SystemCard>
   );
 }

@@ -48,12 +48,21 @@ export async function readOwnerName(db: Queryable): Promise<string> {
 
 /**
  * O interruptor da pesquisa na web: ligado por padrão (spec, Suposição 17), inclusive sem a linha de `app_settings`. Lida com qualquer
- * `Queryable` porque o motor dos bots e do Chat geral (T9) a consulta no início de CADA execução, e é isso que faz a mudança valer "a partir
+ * `Queryable` porque o motor dos agentes (T9) a consulta no início de CADA execução, e é isso que faz a mudança valer "a partir
  * da próxima execução".
  */
 export async function readWebSearchEnabled(db: Queryable): Promise<boolean> {
   const found = await db.query<{ web_search_enabled: boolean }>('SELECT web_search_enabled FROM app_settings');
   return found.rows[0]?.web_search_enabled ?? true;
+}
+
+/**
+ * A chave do aprendizado automático da Alma (A2, migration 0056): ligada por padrão, inclusive sem a linha de `app_settings`. Desligada, o agente só propõe
+ * mudanças na Alma. Lida dentro da transação da edição (`MemoryService.editSoulAsBot`), então a troca vale a partir da próxima edição.
+ */
+export async function readSoulAutolearn(db: Queryable): Promise<boolean> {
+  const found = await db.query<{ soul_autolearn: boolean }>('SELECT soul_autolearn FROM app_settings');
+  return found.rows[0]?.soul_autolearn ?? true;
 }
 
 /** O modelo do resumo que o dono escolheu em Preferências; nulo = "o modelo da conversa" (padrão, e o valor de quem nunca escolheu). */
@@ -174,9 +183,8 @@ export class SettingsService {
         await recordAudit(tx, { action: 'settings.context', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: 'app_settings', details: { scope: update.scope, summaryModel: update.summaryModel } }, at);
         return;
       }
-      const column = update.scope === 'bots' ? 'bot_context_window_tokens' : 'general_chat_context_window_tokens';
-      await tx.query(`INSERT INTO app_settings (singleton, ${column}, updated_at) VALUES (true, $1, $2)
-        ON CONFLICT (singleton) DO UPDATE SET ${column} = excluded.${column}, updated_at = excluded.updated_at`, [update.windowTokens, at]);
+      await tx.query(`INSERT INTO app_settings (singleton, bot_context_window_tokens, updated_at) VALUES (true, $1, $2)
+        ON CONFLICT (singleton) DO UPDATE SET bot_context_window_tokens = excluded.bot_context_window_tokens, updated_at = excluded.updated_at`, [update.windowTokens, at]);
       await recordAudit(tx, { action: 'settings.context', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: 'app_settings', details: { scope: update.scope, windowTokens: update.windowTokens } }, at);
     });
     return this.readContextPreferences();
@@ -203,6 +211,28 @@ export class SettingsService {
       await recordAudit(
         tx,
         { action: 'settings.web_search', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: 'app_settings', details: { enabled } },
+        at,
+      );
+    });
+    return enabled;
+  }
+
+  /** A chave do aprendizado automático da Alma (A2): grava e audita; vale a partir da próxima edição da Alma (`readSoulAutolearn`). */
+  async readSoulAutolearn(): Promise<boolean> {
+    return readSoulAutolearn(this.pool);
+  }
+
+  async setSoulAutolearn(enabled: boolean, origin: RequestOrigin): Promise<boolean> {
+    const at = this.now();
+    await withTransaction(this.pool, async (tx) => {
+      await tx.query(
+        `INSERT INTO app_settings (singleton, soul_autolearn, updated_at) VALUES (true, $1, $2)
+         ON CONFLICT (singleton) DO UPDATE SET soul_autolearn = excluded.soul_autolearn, updated_at = excluded.updated_at`,
+        [enabled, at],
+      );
+      await recordAudit(
+        tx,
+        { action: 'settings.soul_autolearn', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: 'app_settings', details: { enabled } },
         at,
       );
     });

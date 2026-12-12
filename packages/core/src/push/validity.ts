@@ -19,7 +19,7 @@ import { hasLivePresence, isReadThrough } from '../presence/service';
 export interface PushEventFacts {
   id: string;
   kind: PushEventKind;
-  /** Nulo quando o evento é de uma sessão do Chat geral. */
+  /** Nulo só em evento antigo do Chat geral (removido no plano "agentes com perfil"): o despachante o descarta (`no_destination`) e a conferência o dá por inválido. */
   bot_id: string | null;
   run_id: string | null;
   /** Conversa do evento (`conversations.id`): a da execução ou, sem ela, a conversa única do bot. Nula se nenhuma das duas existe mais. */
@@ -66,7 +66,7 @@ async function approvalStillPending(db: Queryable, event: PushEventFacts): Promi
   return found.rows[0]?.pending === true;
 }
 
-/** O dono silenciou este tipo de aviso para a origem do evento (o bot, ou o Chat geral quando `bot_id` é nulo)? */
+/** O dono silenciou este tipo de aviso para o agente do evento? */
 async function isMuted(db: Queryable, event: PushEventFacts): Promise<boolean> {
   const muted = await db.query('SELECT 1 FROM push_mutes WHERE kind = $1 AND bot_id IS NOT DISTINCT FROM $2::uuid', [event.kind, event.bot_id]);
   return muted.rows.length > 0;

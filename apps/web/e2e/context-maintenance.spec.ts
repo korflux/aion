@@ -47,13 +47,16 @@ async function validateModel(page: Page, model = 'opencode/glm-5.1'): Promise<vo
   expect((await page.request.post(`${ORIGIN}/api/models/test`, { headers, data: { model } })).status()).toBe(200);
 }
 
-test('abertura abre o painel sem aviso de capacidade, sem criar sessão e preserva composer em desktop/mobile', async ({ page }, testInfo) => {
+test('abertura abre o painel sem aviso de capacidade, sem gravar nada na conversa e preserva composer em desktop/mobile', async ({ page }, testInfo) => {
   await ensureCredential(page, 'provider', 'valid-e2e-context-1111');
-  let createdSessions = 0;
+  // O campo do Início escreve na conversa de um agente ("Para"): o cenário escolhe um agente próprio, com modelo sem capacidade confirmada.
+  const bot = await createBot(page, 'Abertura T4');
+  // Abrir o Início e o painel não grava nada na conversa do agente (mensagem, anexo ou preferência de modelo).
+  const writes: string[] = [];
   const problems = watchPage(page);
-  page.on('request', (request) => { if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/chat/sessions') createdSessions += 1; });
-  await page.route('**/api/chat/settings', (route) => route.fulfill({ json: { model: 'opencode/glm-5.1', effort: null, effortLevels: [] } }));
+  page.on('request', (request) => { if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith(`/api/bots/${bot.id}`)) writes.push(`${request.method()} ${new URL(request.url()).pathname}`); });
   await page.goto('/');
+  await page.getByLabel('Para', { exact: true }).selectOption(bot.id);
   for (const width of [1440, 390, 360]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     const trigger = page.getByRole('button', { name: 'Contexto: Ainda não calculado', exact: true });
@@ -62,7 +65,7 @@ test('abertura abre o painel sem aviso de capacidade, sem criar sessão e preser
     // Modelo sem capacidade confirmada (glm-5.1) usa a janela escolhida pelo dono: nenhum aviso de teto provisório.
     await expect(panel.getByText('Ainda não calculado', { exact: true })).toBeVisible();
     await expect(panel.getByText(/provisório|provisoriamente|não confirmada/i)).toHaveCount(0);
-    // Abertura não tem conversa: sem inventar execução, consumo, preço ou manutenção.
+    // O painel da abertura não lê a conversa do agente: sem inventar execução, consumo, preço ou manutenção.
     await expect(panel.getByRole('heading', { name: /Consumo|Manutenção/ })).toHaveCount(0);
     await expect(panel.getByText(/Custo estimado/)).toHaveCount(0);
     await expect(panel.getByRole('button', { name: 'Compactar agora', exact: true })).toHaveCount(0);
@@ -73,7 +76,7 @@ test('abertura abre o painel sem aviso de capacidade, sem criar sessão e preser
     await expect(trigger).toBeFocused();
   }
   await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion', exact: true })).toBeEnabled();
-  expect(createdSessions).toBe(0);
+  expect(writes).toEqual([]);
   expect(problems).toEqual([]);
 });
 
@@ -347,24 +350,21 @@ test('logo depois de uma resposta o indicador não fica "Desatualizado"; conteú
   await attachShot(page, testInfo, 'phase9-t6-bot-apos-resposta-1280');
 });
 
-test('Chat geral: sem "Desatualizado" logo depois da resposta, com ele quando texto novo chega depois da medição e sem ele de novo na resposta seguinte', async ({ page }, testInfo) => {
+test('conversa aberta: sem "Desatualizado" logo depois da resposta, com ele quando texto novo chega depois da medição e sem ele de novo na resposta seguinte', async ({ page }, testInfo) => {
   await ensureCredential(page, 'provider', 'valid-e2e-context-1111');
   const headers = await apiHeaders(page);
   await validateModel(page);
   const problems = watchPage(page);
-  const created = await page.request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-  expect(created.status()).toBe(201);
-  const session = await created.json() as { id: string };
-  expect((await page.request.patch(`${ORIGIN}/api/chat/sessions/${session.id}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
-  const base = `${ORIGIN}/api/chat/sessions/${session.id}/conversation`;
+  const bot = await createBot(page, 'Desatualizado T6');
+  const base = `${ORIGIN}/api/bots/${bot.id}/conversation`;
   const contextOf = async () => (await (await page.request.get(`${base}/context`, { headers })).json()) as ContextState;
-  const send = async (content: string) => expect((await page.request.post(`${ORIGIN}/api/chat/sessions/${session.id}/messages`, { headers, data: { content } })).status()).toBe(201);
+  const send = async (content: string) => expect((await page.request.post(`${ORIGIN}/api/bots/${bot.id}/messages`, { headers, data: { content } })).status()).toBe(201);
   const idle = async () => expect.poll(async () => (await (await page.request.get(base, { headers })).json()).runs.length, { timeout: 30_000 }).toBe(0);
-  await send('Primeira pergunta do Chat geral.');
+  await send('Primeira pergunta do cenário desatualizado.');
   await idle();
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/chat/${session.id}`);
-  await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Primeira pergunta do Chat geral.');
+  await page.goto(`/bots/${bot.id}`);
+  await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Primeira pergunta do cenário desatualizado.');
   const trigger = page.getByRole('button', { name: /^Contexto:/ });
   await expect(trigger).toHaveAccessibleName(/^Contexto: ≈ \d+%$/);
   const panel = await openPanel(page);
@@ -372,7 +372,7 @@ test('Chat geral: sem "Desatualizado" logo depois da resposta, com ele quando te
   await expect(panel.getByText('Desatualizado desde a última medição.')).toHaveCount(0);
   await expect(panel.getByRole('button', { name: 'Compactar agora', exact: true })).toBeVisible();
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'phase9-t6-chat-apos-resposta-1280');
+  await attachShot(page, testInfo, 'phase9-t6-conversa-apos-resposta-1280');
   await page.keyboard.press('Escape');
   // Nova mensagem do dono. Em tempo real o estado desatualizado só dura enquanto o texto novo chega depois da medição da preparação (a linha da mensagem nasce quando
   // o worker a reivindica, e a preparação mede logo em seguida), então o cenário usa a resposta que não termina ([demorar]): o texto em escrita muda a revisão e o
@@ -384,20 +384,20 @@ test('Chat geral: sem "Desatualizado" logo depois da resposta, com ele quando te
   await expect(page.getByRole('button', { name: 'Contexto: Desatualizado', exact: true })).toBeVisible();
   await expect(stalePanel.getByText('Desatualizado desde a última medição.')).toBeVisible();
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'phase9-t6-chat-desatualizado-1280');
+  await attachShot(page, testInfo, 'phase9-t6-conversa-desatualizado-1280');
   await page.keyboard.press('Escape');
   // Para a resposta que não termina e envia uma nova: a preparação mede de novo e o fim da chamada fecha a medição, então o indicador volta ao percentual sem "Desatualizado".
   await page.getByRole('button', { name: 'Parar execução' }).click();
   await idle();
-  await send('Terceira pergunta do Chat geral.');
+  await send('Terceira pergunta do cenário desatualizado.');
   await idle();
-  await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Terceira pergunta do Chat geral.');
+  await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Terceira pergunta do cenário desatualizado.');
   await expect(trigger).toHaveAccessibleName(/^Contexto: ≈ \d+%$/);
   expect((await contextOf()).measurement!.stale).toBe(false);
   const settledPanel = await openPanel(page);
   await expect(settledPanel.getByText('Desatualizado desde a última medição.')).toHaveCount(0);
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'phase9-t6-chat-nova-resposta-1280');
+  await attachShot(page, testInfo, 'phase9-t6-conversa-nova-resposta-1280');
   expect(problems).toEqual([]);
 });
 
@@ -412,12 +412,10 @@ test('trocar a janela do bot recalcula o percentual sobre o orçamento novo, sem
   const send = async (content: string) => expect((await page.request.post(`${ORIGIN}/api/bots/${bot.id}/messages`, { headers, data: { content } })).status()).toBe(201);
   const idle = async () => expect.poll(async () => (await (await page.request.get(base, { headers })).json()).runs.length, { timeout: 30_000 }).toBe(0);
   const problems = watchPage(page);
-  // O primeiro acesso à página de um bot novo grava o cartão de convite do objetivo (conteúdo novo da conversa). Abre a página ANTES da primeira mensagem, para a
-  // medição ser posterior a ele e o cenário partir de uma medição atualizada.
+  // Abrir a conversa não grava nada nela (o convite do objetivo saiu no passo 6 do plano "agentes com perfil"); a tela só precisa estar aberta antes da primeira mensagem.
   await page.setViewportSize({ width: 1280, height: 800 });
-  const invitation = page.waitForResponse((response) => response.url().endsWith(`/api/bots/${bot.id}/objective/invitation`));
   await page.goto(`/bots/${bot.id}`);
-  await invitation;
+  await expect(page.getByRole('textbox', { name: 'Mensagem' })).toBeVisible();
   await send('Mensagem do cenário de troca de janela.');
   await idle();
   const before = await contextOf();

@@ -1,7 +1,7 @@
 'use client';
 
 // Página do doc (phase 14, passo 5; DOC-02 a DOC-04, A8, A11, A15, A17 a A20): o dono LÊ o texto formatado, EDITA no editor visual (ou no "Ver Markdown", o texto cru) e SALVA
-// sobre a versão que leu. É a tela de `/artefatos/docs/[docId]` e a que o painel ao lado da conversa mostra (variante `embedded`, abaixo).
+// sobre a versão que leu. É a tela de `/docs/[docId]` e a que o painel ao lado da conversa mostra (variante `embedded`, abaixo).
 //
 // FLUXO
 //   leitura    título, quem alterou por último e quando, e o texto formatado (`Markdown`, o leitor seguro do chat: sem HTML cru, sem imagem, links com noopener). Daqui saem
@@ -134,8 +134,8 @@ function NoticeBanner({ notice, editing, onCopy, onReload }: { notice: Notice; e
         ) : null}
         {notice === 'gone' ? (
           <Button asChild variant="secondary" size="sm">
-            <Link href="/artefatos" prefetch={false}>
-              Ir para Artefatos
+            <Link href="/" prefetch={false}>
+              Ir para o Início
             </Link>
           </Button>
         ) : (
@@ -318,7 +318,7 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
       toast('Doc excluído');
       // O doc não existe mais: a tela sai dele (o botão fica travado até lá), fechando o painel quando embutida.
       if (embedded) embedded.onDeleted();
-      else router.replace('/artefatos');
+      else router.replace('/');
     } catch (error) {
       setDeleteError(apiErrorMessage(error));
       setDeleteBusy(false);
@@ -350,19 +350,33 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
     );
   }
   if (load.status === 'not-found' || doc === null) {
-    return (
+    const missing = (
       <EmptyState
         icon={SearchX}
         action={
           <Button asChild variant="secondary">
-            <Link href="/artefatos" prefetch={false}>
-              Ir para Artefatos
+            <Link href="/" prefetch={false}>
+              Ir para o Início
             </Link>
           </Button>
         }
       >
         Doc não encontrado. Ele não existe ou foi excluído.
       </EmptyState>
+    );
+    // Na página própria o "Voltar" ao pai fixo (o Início) fica também neste estado, como em toda tela sem barra inferior (A15); no painel quem sai é o "Fechar".
+    if (embedded) return missing;
+    return (
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[44rem] flex-col">
+        <header className="flex shrink-0 items-center px-4 py-2 md:px-6">
+          <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0">
+            <Link href="/" prefetch={false} aria-label="Voltar">
+              <ArrowLeft className="size-[18px]" strokeWidth={1.5} aria-hidden />
+            </Link>
+          </Button>
+        </header>
+        {missing}
+      </div>
     );
   }
 
@@ -379,14 +393,14 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
         {embedded ? null : (
           <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0">
             <Link
-              href="/artefatos"
+              href="/"
               prefetch={false}
               aria-label="Voltar"
               onClick={(event) => {
                 // A navegação do app não dispara `beforeunload`: com texto não salvo, a saída pede confirmação.
                 if (dirty) {
                   event.preventDefault();
-                  setDiscard({ kind: 'leave', href: '/artefatos' });
+                  setDiscard({ kind: 'leave', href: '/' });
                 }
               }}
             >

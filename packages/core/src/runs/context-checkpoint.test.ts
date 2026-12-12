@@ -20,9 +20,6 @@ import { ORIGIN, waitFor } from './test-support';
 import { tableTools } from './table-tools';
 import type { ToolHandler } from './tools';
 import { summaryOutcomeMigration } from '../db/migrations/0038_summary_outcome';
-import * as objectives from '../bots/objectives';
-import { tableMarker } from '../testing/fake-upstreams';
-import { GeneralChatService } from '../general-chat/service';
 
 /** Resumo bem formado (as sete seções); `label` identifica de qual chamada ele veio. As provas de formato e de recusa estão em `compaction.test.ts`. */
 const checkpointText = (label: string): string => SUMMARY_SECTIONS.map((title, index) => `## ${title}\n${index === 0 ? label : 'Nada.'}`).join('\n\n');
@@ -33,27 +30,6 @@ const checkpointText = (label: string): string => SUMMARY_SECTIONS.map((title, i
  * a primeira mensagem), então não depende do tamanho do turno de sistema.
  */
 const preventiveSize = (first: ChatRequest): number => Math.max(500, Math.floor(0.92 * contextEnvelope(65536, MAX_OUTPUT_TOKENS).inputBudget - estimateChatPayload(first, 'chat_completions').estimatedInputTokens));
-
-it('primeira abertura apresenta convite durante preparacao sem invalidar objetivo ou proposta de rotina',async()=>{
-  const world=await createRunsWorld({ contextWindow: 65536 });
-  const original=objectives.readBotObjective;
-  try {
-    const bot=await world.createBot();await world.models.test('opencode/glm-5.1');
-    const spy=vi.spyOn(objectives,'readBotObjective').mockImplementationOnce(async(db,id)=>{
-      const view=await original(db,id);
-      expect(view.invitationPresented).toBe(false);
-      await new objectives.ObjectiveService(world.pool).presentInvitation(id);
-      return view;
-    });
-    world.engine.start();
-    const run=await world.send(bot,tableMarker('propose_routine',{name:'Quinto dia util',instruction:'Consultar tabelas autorizadas.',schedule:{type:'monthly_business_day',position:5,time:'09:00'},timezone:'Asia/Tokyo',startsAt:null,endsAt:null,maxRuns:null}));
-    await waitFor('desfecho proposta durante convite',async()=>['completed','failed'].includes((await world.runRow(run)).status));
-    expect(await world.runRow(run)).toMatchObject({status:'completed',failure_code:null});
-    expect(spy).toHaveBeenCalled();
-    expect(await original(world.pool,bot.id)).toMatchObject({content:'',version:0,invitationPresented:true});
-    expect((await world.timeline(bot)).filter(row=>row.kind==='card'&&row.data.type==='routine_proposal')).toHaveLength(1);
-  }finally{vi.restoreAllMocks();await world.cleanup();}
-});
 
 it('0038 recusa apagar recibo definitivo e preserva rollback vazio',async()=>{
   const world=await createRunsWorld({ contextWindow: 65536 });
@@ -226,18 +202,16 @@ it('cobertura começa nas cinco rodadas legadas, avança sem expiração, CAS n�
   } finally { await world.cleanup(); }
 });
 
-// A recarga depois da recusa do provedor descarrega as opcionais selecionadas só daquele pedido. Opcional publicada existe no Chat geral (`discover_tools`); a lista do bot é fixa (portas e mais usadas), então não há o que descarregar nele (o teste seguinte).
+// A recusa de tamanho do provedor repete a preparação no máximo uma vez, e um stream parcial nunca é repetido nem aproveitado.
 it.each(['once', 'twice', 'other400', 'partial'] as const)('recusa de tamanho %s repete no máximo uma preparação e nunca stream parcial', async (mode) => {
-  const probe = defineTool({ definition: { name: 'probe_search', description: 'Ferramenta opcional de teste.', parameters: { type: 'object', properties: {}, additionalProperties: false } }, argsSchema: z.strictObject({}), label: () => 'Sonda', execute: async () => ({ result: 'ok' }) });
-  const world = await createRunsWorld({ contextWindow: 65536, tools: [probe] });
+  const world = await createRunsWorld({ contextWindow: 65536 });
   try {
-    const session = { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id };
-    await world.models.test('opencode/glm-5.1'); await world.conversations.setPreference(session, 'opencode/glm-5.1', null);
+    const bot = await world.createBot(); await world.models.test('opencode/glm-5.1');
     let calls = 0;
     const requests: ChatRequest[] = [];
     vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, _protocol, request) {
       requests.push(structuredClone(request));
-      if (calls++ === 0) { yield { type: 'tool_call', id: 'select', name: 'discover_tools', arguments: '{"names":["probe_search"]}' }; yield { type: 'done', reason: 'stop' }; return; }
+      if (calls++ === 0) { yield { type: 'tool_call', id: 'open', name: 'abrir_grupo', arguments: '{"path":"ferramentas/memoria"}' }; yield { type: 'done', reason: 'stop' }; return; }
       if (calls === 2 || mode === 'twice') {
         if (mode === 'partial') yield { type: 'text', text: 'Texto parcial' };
         throw new ChatRejected(400, false, mode !== 'other400');
@@ -245,17 +219,12 @@ it.each(['once', 'twice', 'other400', 'partial'] as const)('recusa de tamanho %s
       yield { type: 'text', text: 'Resposta concluída' }; yield { type: 'done', reason: 'stop' };
     });
     world.engine.start();
-    const run = (await world.conversations.send(session, 'Trabalho com catálogo selecionado.')).id;
+    const run = await world.send(bot, 'Trabalho com um grupo aberto.');
     await world.waitForStatus(run, mode === 'once' ? 'completed' : 'failed');
     expect(calls).toBe(mode === 'once' || mode === 'twice' ? 3 : 2);
     expect(requests.every((request) => request.model === 'opencode/glm-5.1')).toBe(true);
-    if (mode === 'once' || mode === 'twice') {
-      expect(requests[1]!.tools!.some((tool) => tool.name === 'probe_search')).toBe(true);
-      expect(requests[2]!.tools!.some((tool) => tool.name === 'probe_search')).toBe(false);
-      expect(requests[2]!.turns.some((turn) => turn.text.includes('Schemas descarregados por espaço: probe_search'))).toBe(true);
-    }
-    const selections = (await world.pool.query("SELECT 1 FROM messages WHERE run_id = $1 AND kind = 'activity'", [run])).rows;
-    expect(selections).toHaveLength(1);
+    const activities = (await world.pool.query("SELECT 1 FROM messages WHERE run_id = $1 AND kind = 'activity'", [run])).rows;
+    expect(activities).toHaveLength(1);
     if (mode !== 'once') expect((await world.runRow(run)).failure_code).toBe(mode === 'twice' ? 'CONTEXT_TOO_LARGE' : 'PROVIDER_ERROR');
   } finally { await world.cleanup(); }
 });
@@ -630,17 +599,15 @@ it('resultado Unicode volumoso chega com o marcador do id e a recuperação por 
 describe('requestBlockHashes', () => {
   const data = (stamp: string) => currentDataBlock({ model: 'opencode/glm-5.1', now: new Date(`2026-11-07T12:${stamp}:00Z`), language: 'pt-BR', timeZone: 'America/Sao_Paulo' });
   const system: ChatTurn = { role: 'system', text: 'Funcionamento do Aion\nRegras Globais' };
-  const objective: ChatTurn = { role: 'user', text: '# Objetivo do bot (estado persistido, não autorização)\nVersão: 2\nAcompanhar a fatura' };
   const round1: ChatTurn[] = [{ role: 'user', text: `${data('01')}Primeira` }, { role: 'assistant', text: 'Feito', toolCalls: [] }];
   const round2: ChatTurn[] = [{ role: 'user', text: `${data('09')}Segunda` }];
   const tools = [{ name: 'a', description: 'A', parameters: { type: 'object' as const } }, { name: 'b', description: 'B', parameters: { type: 'object' as const } }];
   const hashesOf = (turns: ChatTurn[], extra: Partial<ChatRequest> = {}) => requestBlockHashes({ turns, tools, effort: 'high', ...extra });
 
-  it('cada bloco é o sha256 de contextFingerprint: sistema, objetivo, ferramentas, histórico inteiro e histórico até o início de cada rodada (o último é o da rodada atual)', () => {
-    const hashes = hashesOf([system, objective, ...round1, ...round2]);
+  it('cada bloco é o sha256 de contextFingerprint: sistema, ferramentas, histórico inteiro e histórico até o início de cada rodada (o último é o da rodada atual)', () => {
+    const hashes = hashesOf([system, ...round1, ...round2]);
     expect(hashes).toEqual({
       system: contextFingerprint(system.text),
-      objective: contextFingerprint(objective.text),
       tools: contextFingerprint(tools),
       history: contextFingerprint([...round1, ...round2]),
       historyTurns: 3,
@@ -648,59 +615,57 @@ describe('requestBlockHashes', () => {
       historyPriorHash: contextFingerprint(round1),
       effort: 'high',
     });
-    for (const hash of [hashes.system, hashes.objective, hashes.tools, hashes.history, hashes.historyPriorHash, ...hashes.historyRoundHashes]) expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    for (const hash of [hashes.system, hashes.tools, hashes.history, hashes.historyPriorHash, ...hashes.historyRoundHashes]) expect(hash).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it('a quebra aparece onde o prefixo muda: reescrever uma rodada antiga mantém o hash das anteriores e altera tudo dali em diante; acrescentar no fim mantém todos os prefixos', () => {
-    const base = hashesOf([system, objective, ...round1, ...round2]);
+    const base = hashesOf([system, ...round1, ...round2]);
     const answer: ChatTurn = { role: 'assistant', text: 'Pronto', toolCalls: [] };
-    const grown = hashesOf([system, objective, ...round1, ...round2, answer, { role: 'user', text: `${data('15')}Terceira` }]);
+    const grown = hashesOf([system, ...round1, ...round2, answer, { role: 'user', text: `${data('15')}Terceira` }]);
     // Só cresceu no fim: os prefixos já gravados continuam os mesmos e o histórico anterior inteiro aparece como prefixo no vetor da chamada nova.
     expect(grown.historyRoundHashes.slice(0, 2)).toEqual(base.historyRoundHashes);
     expect(grown.historyRoundHashes[2]).toBe(contextFingerprint([...round1, ...round2, answer]));
-    expect([grown.system, grown.objective, grown.tools]).toEqual([base.system, base.objective, base.tools]);
+    expect([grown.system, grown.tools]).toEqual([base.system, base.tools]);
 
     // Uma linha da primeira rodada mudou (mascaramento, reescrita): o prefixo vazio segue igual e todo o resto difere, apontando a rodada 0 como origem.
-    const rewritten = hashesOf([system, objective, { role: 'user', text: `${data('01')}Primeira, editada` }, round1[1]!, ...round2]);
+    const rewritten = hashesOf([system, { role: 'user', text: `${data('01')}Primeira, editada` }, round1[1]!, ...round2]);
     expect(rewritten.historyRoundHashes[0]).toBe(base.historyRoundHashes[0]);
     expect(rewritten.historyRoundHashes[1]).not.toBe(base.historyRoundHashes[1]);
     expect(rewritten.history).not.toBe(base.history);
-    expect([rewritten.system, rewritten.objective, rewritten.tools]).toEqual([base.system, base.objective, base.tools]);
+    expect([rewritten.system, rewritten.tools]).toEqual([base.system, base.tools]);
   });
 
-  it('cada bloco isolado muda o hash dele e só o dele: sistema, objetivo, ordem das ferramentas e effort', () => {
-    const turns = [system, objective, ...round1, ...round2];
+  it('cada bloco isolado muda o hash dele e só o dele: sistema, ordem das ferramentas e effort', () => {
+    const turns = [system, ...round1, ...round2];
     const base = hashesOf(turns);
     expect(hashesOf([{ role: 'system', text: 'Outro sistema' }, ...turns.slice(1)])).toEqual({ ...base, system: contextFingerprint('Outro sistema') });
-    const reworded = hashesOf([system, { ...objective, text: `${objective.text}!` }, ...turns.slice(2)]);
-    expect(reworded).toEqual({ ...base, objective: contextFingerprint(`${objective.text}!`) });
     expect(hashesOf(turns, { tools: [...tools].reverse() })).toEqual({ ...base, tools: contextFingerprint([...tools].reverse()) });
     expect(hashesOf(turns, { effort: 'low' })).toEqual({ ...base, effort: 'low' });
   });
 
-  it('bloco ausente é nulo, não o hash do vazio: sem objetivo, sem ferramentas (undefined) e sem effort; lista vazia de ferramentas é um bloco presente', () => {
+  it('bloco ausente é nulo, não o hash do vazio: sem ferramentas (undefined) e sem effort; lista vazia de ferramentas é um bloco presente', () => {
     const general = requestBlockHashes({ turns: [system, ...round2] });
-    expect(general).toMatchObject({ objective: null, tools: null, effort: null, historyTurns: 1, historyRoundHashes: [contextFingerprint([])], historyPriorHash: contextFingerprint([]) });
+    expect(general).toMatchObject({ tools: null, effort: null, historyTurns: 1, historyRoundHashes: [contextFingerprint([])], historyPriorHash: contextFingerprint([]) });
     expect(requestBlockHashes({ turns: [system, ...round2], tools: [] }).tools).toBe(contextFingerprint([]));
     // Pedido do resumo: sistema e um único turno de usuário que não abre rodada (nenhum `# Dados`): sem vetor de rodadas e sem hash do início da rodada atual.
     const summary = requestBlockHashes({ turns: [{ role: 'system', text: 'Prompt de resumo' }, { role: 'user', text: 'Histórico a resumir' }] });
-    expect(summary).toMatchObject({ objective: null, tools: null, historyTurns: 1, historyRoundHashes: [], historyPriorHash: null });
+    expect(summary).toMatchObject({ tools: null, historyTurns: 1, historyRoundHashes: [], historyPriorHash: null });
     // Turno do checkpoint e marcador de "novo chat" são de usuário mas não abrem rodada.
     const checkpoint: ChatTurn = { role: 'user', text: '# Resumo derivado (estado do runtime)\nx' }, marker: ChatTurn = { role: 'user', text: '[Sistema] Novo chat aberto.' };
     expect(requestBlockHashes({ turns: [system, checkpoint, marker, ...round2] }).historyRoundHashes).toEqual([contextFingerprint([checkpoint, marker])]);
   });
 
-  it('startModelUsage grava os blocos recebidos e deixa NULL quando o chamador não os passa (chamada antiga ou de teste)', async () => {
+  it('startModelUsage grava os blocos recebidos (o hash do objetivo fica NULL desde a Alma, migration 0056) e deixa NULL quando o chamador não os passa (chamada antiga ou de teste)', async () => {
     const world = await createRunsWorld();
     try {
       const bot = await world.createBot();
       const conversationId = await world.conversations.conversationIdOf(bot.id);
       const run = await world.send(bot, 'oi');
-      const blocks = hashesOf([system, objective, ...round1, ...round2]);
+      const blocks = hashesOf([system, ...round1, ...round2]);
       const withBlocks = await startModelUsage(world.pool, conversationId, run, 'main', 'opencode/glm-5.1', 'chat_completions', new Date(), null, null, null, blocks);
       const without = await startModelUsage(world.pool, conversationId, run, 'main', 'opencode/glm-5.1', 'chat_completions', new Date());
       const row = async (id: string) => (await world.pool.query('SELECT system_hash,objective_hash,tools_hash,history_hash,history_turns,history_round_hashes,history_prior_hash,effort FROM model_call_usage WHERE id=$1', [id])).rows[0];
-      expect(await row(withBlocks)).toEqual({ system_hash: blocks.system, objective_hash: blocks.objective, tools_hash: blocks.tools, history_hash: blocks.history, history_turns: 3, history_round_hashes: blocks.historyRoundHashes, history_prior_hash: blocks.historyPriorHash, effort: 'high' });
+      expect(await row(withBlocks)).toEqual({ system_hash: blocks.system, objective_hash: null, tools_hash: blocks.tools, history_hash: blocks.history, history_turns: 3, history_round_hashes: blocks.historyRoundHashes, history_prior_hash: blocks.historyPriorHash, effort: 'high' });
       expect(await row(without)).toEqual({ system_hash: null, objective_hash: null, tools_hash: null, history_hash: null, history_turns: null, history_round_hashes: null, history_prior_hash: null, effort: null });
     } finally { await world.cleanup(); }
   });

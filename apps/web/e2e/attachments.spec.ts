@@ -14,7 +14,7 @@ async function setup(page: Page, name: string, model = 'opencode/deepseek-v4.1-f
   await ensureCredential(page, 'provider', 'valid-e2e-attachments-1111');
   const headers = await apiHeaders(page);
   const request = page.context().request;
-  const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', instructions: '', model, effort: null, stepLimit: 25 } });
+  const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', model, effort: null, stepLimit: 25 } });
   expect(response.status(), await response.text()).toBe(201);
   const { id } = await response.json();
   await page.goto(`/bots/${id}`);
@@ -143,27 +143,9 @@ test('recusas locais e do servidor, reteste de visão e mensagens seguras perman
   await input.setInputFiles(Array.from({ length: 4 }, (_, index) => ({ name: `espera-${index}.txt`, mimeType: 'text/plain', buffer: Buffer.from('Fila local') })));
   await expect.poll(() => started).toEqual(['espera-0.txt', 'espera-1.txt']);
   await page.getByRole('button', { name: 'Remover espera-2.txt' }).click(); await expect(page.getByRole('button', { name: 'Remover espera-2.txt' })).toHaveCount(0);
-  await openBotAction(page, 'editar'); await expect(input).toHaveCount(0);
+  await openBotAction(page, 'memoria'); await expect(input).toHaveCount(0); // sair da conversa (o editor abre em modal sobre ela e não a desmonta)
   await expect.poll(() => aborted.length).toBe(2); expect(started).toEqual(['espera-0.txt', 'espera-1.txt']);
   await page.unroute('**/attachments');
-});
-
-test('Chat geral compartilha upload, bolha, imagem e download com a origem correta', async ({ page }, info) => {
-  test.setTimeout(90_000);
-  await ensureCredential(page, 'provider', 'valid-e2e-attachments-1111');
-  const headers = await apiHeaders(page); const request = page.context().request;
-  const created = await request.post(`${ORIGIN}/api/chat/sessions`, { headers }); expect(created.status()).toBe(201);
-  const { id } = await created.json();
-  // Este ID tem estimativa visual fundamentada; vision-model segue reservado às sondas de recusa/reteste.
-  expect((await request.patch(`${ORIGIN}/api/chat/sessions/${id}/conversation`, { headers, data: { model: 'opencode/deepseek-v4.1-flash', effort: null } })).status()).toBe(200);
-  await page.goto(`/chat/${id}`);
-  await expect(page.getByRole('button', { name: 'Anexar arquivo' })).toBeVisible();
-  await page.locator('input[type=file]').setInputFiles([await png(page), { name: 'chat.txt', mimeType: 'text/plain', buffer: Buffer.from('Nota do chat geral') }]);
-  const field = page.getByRole('textbox', { name: 'Mensagem', exact: true }); await field.fill('Arquivos do chat');
-  await expect(page.getByRole('button', { name: 'Enviar mensagem' })).toBeEnabled(); await field.press('Enter');
-  const log = page.getByRole('log', { name: 'Conversa' });
-  const link = log.getByRole('link', { name: 'Baixar texto de chat.txt' }); await expect(link).toHaveAttribute('href', new RegExp(`/api/chat/sessions/${id}/attachments/\\d+/content`));
-  for (const width of [1440, 375]) { await page.setViewportSize({ width, height: width === 375 ? 812 : 900 }); await shot(page, info, `${width}-chat`); await log.getByRole('button', { name: 'Abrir imagem paisagem.png' }).click(); await shot(page, info, `${width}-chat-modal`); await page.keyboard.press('Escape'); }
 });
 
 // Phase 4, T5 (F9, ATT-01, A19): chips de planilha e JSON no composer, recusa do servidor, bolha com download do original e a linha

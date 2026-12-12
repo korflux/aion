@@ -13,12 +13,12 @@ export type FaiscaState = BotRunState;
 export const FAISCA_STATES: readonly FaiscaState[] = ['idle', 'working', 'waiting', 'done', 'error', 'sleep'];
 
 /**
- * Cor do corpo quando a Faísca representa o próprio Aion (Chat geral, login, erros, estados vazios do app): o token de marca `--faisca`, resolvido pelo
+ * Cor do corpo quando a Faísca representa o próprio Aion (Início, login, erros, estados vazios do app): o token de marca `--faisca`, resolvido pelo
  * CSS. Quando representa um bot, o corpo é a cor do bot (`#RRGGBB`).
  */
 export const FAISCA_AION_COLOR = 'var(--faisca)';
 
-/** Menor tamanho (px) da Faísca; abaixo dele o avatar do bot é o marcador de inicial (`BotAvatar`). O Chat geral nunca usa marcador. */
+/** Menor tamanho (px) da Faísca; abaixo dele o avatar do bot é o marcador de inicial (`BotAvatar`). O Aion nunca usa marcador. */
 export const FAISCA_MIN_SIZE = 24;
 /** A partir deste tamanho (px) o desenho é o completo; de `FAISCA_MIN_SIZE` até aqui, o liso. */
 export const FAISCA_FULL_SIZE = 48;
@@ -26,7 +26,7 @@ export const FAISCA_FULL_SIZE = 48;
 /**
  * Nível de detalhe: `full` (48 px ou mais) tem pelo, miolo e brilho na estrela, dedinhos e o ícone flutuante do estado; `small` (24 a 47 px) é liso, com a
  * estrela de contorno grosso e sem ícone flutuante, e o estado vai em texto ao lado. ponytail: abaixo de 24 px devolve `small` mesmo assim (renderiza, mas
- * borrado) em vez de recusar; quem decide a inicial é o `BotAvatar`, e o Chat geral nunca pede menos de 24 px.
+ * borrado) em vez de recusar; quem decide a inicial é o `BotAvatar`, e o Aion nunca pede menos de 24 px.
  */
 export type FaiscaDetail = 'full' | 'small';
 export const faiscaDetailOf = (size: number): FaiscaDetail => (size >= FAISCA_FULL_SIZE ? 'full' : 'small');
@@ -34,5 +34,8 @@ export const faiscaDetailOf = (size: number): FaiscaDetail => (size >= FAISCA_FU
 /** Só a Faísca que trabalha ou espera uma aprovação se mexe; as demais ficam paradas (orçamento de movimento do design). */
 const MOVING_STATES: readonly FaiscaState[] = ['working', 'waiting'];
 
-/** A Faísca roda os laços de movimento? Só em `working` e `waiting`, e nunca com `still` (listas e qualquer Faísca que não seja o foco da tela). */
-export const faiscaMoves = (state: FaiscaState, still: boolean): boolean => !still && MOVING_STATES.includes(state);
+/**
+ * A Faísca roda os laços de movimento? Em `working` e `waiting` e, com `alive`, em qualquer estado (A4: a Faísca do perfil e do topo da conversa respira e
+ * balança a antena mesmo ociosa); nunca com `still` (listas e qualquer Faísca que não seja o foco da tela), que vence `alive`.
+ */
+export const faiscaMoves = (state: FaiscaState, still: boolean, alive = false): boolean => !still && (alive || MOVING_STATES.includes(state));

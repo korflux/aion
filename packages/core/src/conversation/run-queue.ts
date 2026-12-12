@@ -1,18 +1,15 @@
 // Inserção de uma execução na fila de uma conversa: o ÚNICO lugar que cria linhas `queued` em `runs`, usado pela mensagem do dono
 // (`ConversationService`), pelas rotinas (disparo da agenda e "Executar agora") e pela promoção de complementos no desfecho (`complements.ts`).
-// Assim a regra "fila FIFO por conversa, até 20 aguardando" não se duplica. A conversa de um bot é 1:1 com ele (a fila "do bot"); a sessão do
-// chat geral tem a fila própria.
+// Assim a regra "fila FIFO por conversa, até 20 aguardando" não se duplica. A conversa de um agente é 1:1 com ele (a fila "do agente").
 //
-// A trava (`SELECT ... FOR UPDATE`) serializa quem enfileira na mesma fila: dois envios simultâneos não furam o teto de 20, e arquivar
-// o bot (que também trava a linha dele) não corre ao lado de um disparo de rotina. Num bot trava-se o bot; numa sessão, a conversa
-// (que também é o que a retenção trava ao apagar, então um envio nunca cai numa sessão sendo apagada).
+// A trava (`SELECT ... FOR UPDATE` na linha do agente) serializa quem enfileira na mesma fila: dois envios simultâneos não furam o teto de 20, e
+// arquivar o agente (que também trava a linha dele) não corre ao lado de um disparo de rotina.
 //
 // A manutenção de contexto (a execução sem rodada que compacta o histórico) também entra por aqui, em `queueContextMaintenance`: o clique do dono em "Compactar agora" e a
 // compactação fria enfileirada pelo worker (phase 11, T8) compartilham a mesma inserção, o mesmo recibo e a mesma auditoria.
 //
 // Partes reaproveitadas fora de `queueRun`:
-// - `lockPendingAttachments`: as regras de anexo de um envio, valendo também para o complemento (Suposição 19), e `lockVersionAttachments`, a
-//   variante da edição no Chat geral, que também aceita arquivos já ligados a outra versão (phase 4, ATT-01);
+// - `lockPendingAttachments`: as regras de anexo de um envio, valendo também para o complemento (Suposição 19);
 // - `insertQueuedRun`: a inserção sem a trava do dono, para a promoção de complementos, que já segura a trava da EXECUÇÃO e não pode travar o dono
 //   depois dela (impasse com o envio, ver `complements.ts`).
 import { ATTACHMENT_LIMIT, QUEUE_LIMIT_PER_BOT } from '@aion/shared';
@@ -25,8 +22,7 @@ import { RUN_COLUMNS, type RunRow } from './views';
 import { resolveModelChoice } from './model-choice';
 
 export interface QueueRunInput {
-  /** Nulo na execução de uma sessão do chat geral (conversa sem bot). */
-  botId: string | null;
+  botId: string;
   conversationId: string;
   /** Texto da execução: a mensagem do dono ou a instrução da rotina. */
   input: string;
@@ -72,34 +68,11 @@ async function assertImagesAccepted(tx: Queryable, conversationId: string, files
   if (profile.rows[0]?.accepts_images !== true) throw new DomainError('MODEL_NO_IMAGE_SUPPORT');
 }
 
-/**
- * Trava e confere os arquivos da versão nova de uma mensagem editada (phase 4, F1, ATT-01): até 5, sem repetição, da própria sessão, não removidos
- * e fora de complemento ou rascunho; cada um é PENDENTE do composer (solto, vira da mensagem nova) ou já LIGADO a uma mensagem da sessão (a
- * versão nova ganha um vínculo extra, sem copiar o arquivo, então o espaço conta uma vez). Arquivo de execução que ainda não começou fica de fora
- * (não existe com a sessão parada). Mesmas recusas de `lockPendingAttachments`.
- */
-export async function lockVersionAttachments(tx: Queryable, conversationId: string, attachmentIds: readonly string[]): Promise<{ pending: string[]; linked: string[] }> {
-  if (attachmentIds.length > ATTACHMENT_LIMIT) throw new DomainError('ATTACHMENT_LIMIT_REACHED');
-  if (new Set(attachmentIds).size !== attachmentIds.length) throw new DomainError('ATTACHMENT_NOT_FOUND');
-  if (!attachmentIds.length) return { pending: [], linked: [] };
-  const files = await tx.query<{ id: string; kind: string; linked: boolean }>(
-    `SELECT id::text AS id, kind, message_id IS NOT NULL AS linked FROM attachments WHERE conversation_id = $1 AND id = ANY($2::bigint[])
-     AND removed_at IS NULL AND complement_id IS NULL AND (message_id IS NOT NULL OR run_id IS NULL) ORDER BY id FOR UPDATE`,
-    [conversationId, attachmentIds],
-  );
-  if (files.rows.length !== attachmentIds.length) throw new DomainError('ATTACHMENT_NOT_FOUND');
-  await assertImagesAccepted(tx, conversationId, files.rows);
-  return { pending: files.rows.filter((file) => !file.linked).map((file) => file.id), linked: files.rows.filter((file) => file.linked).map((file) => file.id) };
-}
-
-/** Cria fila, vínculo de anexos e evento atomicamente. Recusa QUEUE_FULL, BOT_NOT_FOUND, SESSION_NOT_FOUND e os erros de `lockPendingAttachments`. */
+/** Cria fila, vínculo de anexos e evento atomicamente. Recusa QUEUE_FULL, BOT_NOT_FOUND e os erros de `lockPendingAttachments`. */
 export async function queueRun(tx: PoolClient, { botId, conversationId, input, triggerMessageId = null, attachmentIds = [], routine, at, enforceLimit, contextOperationId }: QueueRunInput): Promise<RunRow> {
-  const locked =
-    botId === null
-      ? await tx.query('SELECT id FROM conversations WHERE id = $1 AND bot_id IS NULL FOR UPDATE', [conversationId])
-      : await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE', [botId]);
-  // Exclusão do bot ou retenção da sessão entre resolução e trava deve responder erro de domínio antes do INSERT/FK.
-  if (locked.rowCount === 0) throw new DomainError(botId === null ? 'SESSION_NOT_FOUND' : 'BOT_NOT_FOUND');
+  const locked = await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE', [botId]);
+  // Exclusão do agente entre resolução e trava deve responder erro de domínio antes do INSERT/FK.
+  if (locked.rowCount === 0) throw new DomainError('BOT_NOT_FOUND');
   // Locks de arquivo depois do dono da fila: descarte concorrente ou outro envio só podem ganhar uma vez.
   await lockPendingAttachments(tx, conversationId, attachmentIds);
   if (enforceLimit) {
@@ -124,8 +97,7 @@ export async function summarizeBlocker(db: Queryable, conversationId: string): P
 }
 
 export interface QueueContextMaintenanceInput {
-  /** Nulo na conversa de uma sessão do chat geral. */
-  botId: string | null;
+  botId: string;
   conversationId: string;
   /** Identidade idempotente da operação (também é `runs.context_operation_id`): o pedido do dono a traz do cliente, a compactação fria a deriva da conversa e da revisão. */
   requestId: string;

@@ -26,7 +26,8 @@ export function FileRow({ file, selected, pending, now, onSelect, onDelete }: { 
   const menuOpenedImage = useRef(false);
   const url = globalAttachmentContentUrl(file.id);
   const type = typeOf(file);
-  const origin = file.bot ? `${file.bot.name}${file.bot.archived ? ' (arquivado)' : ''}` : `Chat geral${file.sessionTitle ? ` · ${file.sessionTitle}` : ''}`;
+  // Sem agente: arquivo de uma sessão do antigo Chat geral, que segue na cota até a limpeza destrutiva (C4) e pode ser excluído aqui.
+  const origin = file.bot ? `${file.bot.name}${file.bot.archived ? ' (arquivado)' : ''}` : 'Chat geral (removido)';
   const nameClass = 'block w-full truncate text-left text-sm font-medium text-fg';
   return <li className="flex min-h-14 min-w-0 items-center gap-2 border-b border-line bg-surface py-2 pr-1 last:border-0">
     <label className="flex size-11 shrink-0 items-center justify-center" title={file.inUse ? 'Em uso por uma execução' : undefined}>

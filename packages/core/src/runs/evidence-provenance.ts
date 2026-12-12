@@ -36,7 +36,7 @@ export function mergeEvidence(...sources: readonly EvidenceProvenance[]): Eviden
 }
 
 /** Resolve a closure de arquivos realmente carregados, incluindo todas as gerações anteriores. */
-export async function attachmentEvidence(db: Queryable, conversationId: string, botId: string | null, ids: readonly string[]): Promise<EvidenceProvenance | null> {
+export async function attachmentEvidence(db: Queryable, conversationId: string, botId: string, ids: readonly string[]): Promise<EvidenceProvenance | null> {
   let evidence = mergeEvidence({ attachments: [...ids], tables: [], docs: [] });
   if (!parseEvidence(evidence)) return null;
   const visited = new Set<string>();
@@ -59,7 +59,7 @@ export async function attachmentEvidence(db: Queryable, conversationId: string, 
 }
 
 /** Revalida conversa, exclusões e concessões atuais; revogar e conceder novamente não revive a evidência antiga. */
-export async function validateEvidence(db: Queryable, conversationId: string, botId: string | null, raw: EvidenceProvenance): Promise<boolean> {
+export async function validateEvidence(db: Queryable, conversationId: string, botId: string, raw: EvidenceProvenance): Promise<boolean> {
   const evidence = parseEvidence(raw);
   if (!evidence) return false;
   const conversation = await db.query('SELECT 1 FROM conversations WHERE id=$1 AND bot_id IS NOT DISTINCT FROM $2::uuid', [conversationId, botId]);
@@ -76,7 +76,7 @@ export async function validateEvidence(db: Queryable, conversationId: string, bo
     }
   }
   if (evidence.tables.length) {
-    if (!botId || evidence.tables.some((table) => table.botId !== botId)) return false;
+    if (evidence.tables.some((table) => table.botId !== botId)) return false;
     const found = await db.query<{ id: string; access_version: number }>(
       `SELECT t.id, t.access_version FROM data_tables t JOIN table_bot_access a ON a.table_id=t.id
        WHERE a.bot_id=$1 AND t.id=ANY($2::uuid[])`, [botId, evidence.tables.map((table) => table.tableId)]);
@@ -84,7 +84,7 @@ export async function validateEvidence(db: Queryable, conversationId: string, bo
   }
   if (evidence.docs.length) {
     // Mesma regra das tabelas: só o bot da conversa, e só enquanto o acesso dele ao doc segue na revisão que ele leu (doc excluído ou compartilhamento revogado = inválida).
-    if (!botId || evidence.docs.some((doc) => doc.botId !== botId)) return false;
+    if (evidence.docs.some((doc) => doc.botId !== botId)) return false;
     const found = await db.query<{ id: string; access_version: number }>(
       `SELECT d.id, d.access_version FROM docs d JOIN doc_bot_access a ON a.doc_id=d.id
        WHERE a.bot_id=$1 AND d.id=ANY($2::uuid[])`, [botId, evidence.docs.map((doc) => doc.docId)]);

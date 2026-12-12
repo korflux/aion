@@ -1,4 +1,4 @@
-// Ferramenta interna `run_python` (phase 4, F8; SEC-06, CODE-02, ATT-01): o bot, o Chat geral e as rotinas executam Python no serviço sandbox, com os
+// Ferramenta interna `run_python` (phase 4, F8; SEC-06, CODE-02, ATT-01): o agente e as rotinas executam Python no serviço sandbox, com os
 // anexos da conversa em /data/ e os arquivos de /out/ gravados como anexos "gerados pelo Python".
 //
 // O QUE ESTE MÓDULO GARANTE (o cliente HTTP e as vagas ficam em `python/client.ts`; a gravação dos arquivos, em `attachments/generated.ts`):

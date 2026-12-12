@@ -1,5 +1,5 @@
 // Rotas binárias de anexos, protegidas pelos hooks centrais de sessão e CSRF.
-import { DomainError, type AttachmentContent, type AttachmentService, type ConversationRef } from '@aion/core';
+import { DomainError, type AttachmentContent, type AttachmentService } from '@aion/core';
 import { ATTACHMENT_PRIVATE_CACHE, XLSX_MEDIA_TYPE, type GeneratedFormat, ATTACHMENT_UPLOAD_MAX, attachmentParamsSchema, attachmentUploadHeadersSchema, attachmentViewSchema, botIdParamsSchema, attachmentListQuerySchema, attachmentPageSchema, attachmentGlobalParamsSchema, attachmentDeleteBatchSchema, attachmentDeleteResultSchema } from '@aion/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import type { FastifyReply } from 'fastify';
@@ -47,7 +47,7 @@ function sendContent(reply: FastifyReply, content: AttachmentContent): FastifyRe
     .header('Cache-Control', delivery.cacheable ? ATTACHMENT_PRIVATE_CACHE : 'no-store').send(content.bytes);
 }
 
-/** Sessão e CSRF centrais protegem operações globais do único dono; uploads continuam por ConversationRef. */
+/** Sessão e CSRF centrais protegem operações globais do único dono; upload, descarte e conteúdo da conversa ficam sob o agente (`/bots/:id`). */
 export const attachmentRoutes: FastifyPluginAsyncZod<{ attachments: AttachmentService }> = async (app, { attachments }) => {
   app.get('/attachments', { schema: { querystring: attachmentListQuerySchema, response: { 200: attachmentPageSchema } } }, (request) => attachments.list(request.query));
   app.get('/attachments/:attachmentId/content', { schema: { params: attachmentGlobalParamsSchema }, config: { attachmentContent: true } }, async (request, reply) => sendContent(reply, await attachments.globalContent(request.params.attachmentId)));
@@ -58,26 +58,20 @@ export const attachmentRoutes: FastifyPluginAsyncZod<{ attachments: AttachmentSe
   });
   app.post('/attachments/delete-batch', { schema: { body: attachmentDeleteBatchSchema, response: { 200: attachmentDeleteResultSchema } } }, (request) => attachments.removeBatch(request.body.ids, originOf(request)));
   app.addContentTypeParser('application/octet-stream', { parseAs: 'buffer', bodyLimit: ATTACHMENT_UPLOAD_MAX }, (_request, body, done) => done(null, body));
-  const owners: { prefix: string; ref: (id: string) => ConversationRef }[] = [
-    { prefix: '/bots/:id', ref: (id) => id },
-    { prefix: '/chat/sessions/:id', ref: (id) => ({ sessionId: id }) },
-  ];
-  for (const { prefix, ref } of owners) {
-    app.post(`${prefix}/attachments`, {
-      config: { attachmentUpload: true },
-      bodyLimit: ATTACHMENT_UPLOAD_MAX,
-      schema: { params: botIdParamsSchema, headers: attachmentUploadHeadersSchema, response: { 201: attachmentViewSchema } },
-    }, async (request, reply) => {
-      if (!Buffer.isBuffer(request.body) || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/octet-stream') throw new DomainError('ATTACHMENT_TYPE_UNSUPPORTED');
-      return reply.status(201).send(await attachments.upload(ref(request.params.id), request.headers['x-attachment-name'], request.body));
-    });
-    app.delete(`${prefix}/attachments/:attachmentId`, { schema: { params: attachmentParamsSchema } }, async (request, reply) => {
-      await attachments.discard(ref(request.params.id), request.params.attachmentId);
-      return reply.status(204).send();
-    });
-    app.get(`${prefix}/attachments/:attachmentId/content`, { schema: { params: attachmentParamsSchema }, config: { attachmentContent: true } }, async (request, reply) => {
-      const content = await attachments.content(ref(request.params.id), request.params.attachmentId);
-      return sendContent(reply, content);
-    });
-  }
+  app.post(`/bots/:id/attachments`, {
+    config: { attachmentUpload: true },
+    bodyLimit: ATTACHMENT_UPLOAD_MAX,
+    schema: { params: botIdParamsSchema, headers: attachmentUploadHeadersSchema, response: { 201: attachmentViewSchema } },
+  }, async (request, reply) => {
+    if (!Buffer.isBuffer(request.body) || request.headers['content-type']?.split(';')[0]?.trim() !== 'application/octet-stream') throw new DomainError('ATTACHMENT_TYPE_UNSUPPORTED');
+    return reply.status(201).send(await attachments.upload(request.params.id, request.headers['x-attachment-name'], request.body));
+  });
+  app.delete(`/bots/:id/attachments/:attachmentId`, { schema: { params: attachmentParamsSchema } }, async (request, reply) => {
+    await attachments.discard(request.params.id, request.params.attachmentId);
+    return reply.status(204).send();
+  });
+  app.get(`/bots/:id/attachments/:attachmentId/content`, { schema: { params: attachmentParamsSchema }, config: { attachmentContent: true } }, async (request, reply) => {
+    const content = await attachments.content(request.params.id, request.params.attachmentId);
+    return sendContent(reply, content);
+  });
 };

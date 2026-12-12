@@ -6,30 +6,57 @@
 // - Cabeçalhos de segurança e CSP com nonce NÃO ficam aqui: são aplicados por request em src/proxy.ts.
 // - `rewrites` só em desenvolvimento: `next dev` encaminha /api para a API local (mesma origem, como em
 //   produção, onde o Easypanel roteia /api direto ao serviço `api`).
-// - `redirects`: as rotas antigas de Configurações (11 áreas, antes da phase 5) levam de forma PERMANENTE (308) às 6 áreas novas, para links salvos, avisos e favoritos
-//   continuarem valendo. O Next repassa a query string da requisição ao destino (`/configuracoes/conta?a=1` vai a `/configuracoes/conta-e-seguranca?a=1`). Ficam aqui, e não
-//   no `proxy.ts`, porque o redirecionamento acontece antes do proxy e não depende de sessão (o login, depois, preserva o destino novo em `next`). Do mesmo modo, as duas listas
-//   antigas de tabelas (por bot e em Configurações) levam à área Artefatos (phase 14, A31); as páginas próprias de cada tabela, que têm mais um segmento, não casam e continuam.
+// - `redirects`: as rotas antigas de Configurações (as 6 áreas da phase 5, as 11 anteriores e o índice) levam de forma PERMANENTE (308) ao modal de Configurações
+//   no Início (`/?config=<secao>`, plano "agentes com perfil"), para links salvos, avisos e favoritos continuarem valendo. O Next junta a query string da requisição à
+//   do destino (`/configuracoes/conta?a=1` vai a `/?config=seguranca&a=1`). Ficam aqui, e não no `proxy.ts`, porque o redirecionamento acontece antes do proxy e não
+//   depende de sessão (o login, depois, preserva o destino novo em `next`). `/bots/novo` (o editor de criação antigo) leva à lista de agentes, onde fica o "Novo
+//   agente" (diálogo da cor), e `/bots/:id/editar` leva ao editor do agente na seção Agentes do modal, sobre a conversa dele. Rotinas, Aprovações e Artefatos foram
+//   para dentro do agente: as listas (`/rotinas`, `/aprovacoes`, `/artefatos`) levam ao Início, que lista os agentes e reúne as pendências; as páginas de doc e de
+//   tabela (de Artefatos e as antigas por bot e em Configurações) levam a `/docs/:id` e `/tabelas/:id`; a lista antiga de tabelas por bot leva à Biblioteca dele, e a
+//   de Configurações à seção Atividade e armazenamento. `/rotinas/:id` não está aqui: a URL não diz o agente, e a página resolve a rotina (`routine-resolver.tsx`).
+//   O Chat geral saiu (passo 8): `/chat`, as sessões (`/chat/:id`) e a lista `/chats` levam ao Início, onde o campo escreve a um agente.
 import { fileURLToPath } from 'node:url';
 import type { NextConfig } from 'next';
 
 const apiInternalUrl = process.env.AION_API_INTERNAL_URL ?? 'http://localhost:3001';
 
-/** Rota antiga de Configurações → área nova (spec F9, Suposição 23). `/configuracoes/arquivos` não está aqui: continua existindo, fora do menu. */
+/**
+ * Rota antiga de Configurações → seção do modal (`SETTINGS_SECTIONS` em `components/settings/settings-sections.ts`). `/configuracoes/arquivos` (a lista completa de
+ * arquivos) continua página; as tabelas de Configurações estão em `AGENT_AREA_REDIRECTS`.
+ */
 const SETTINGS_REDIRECTS: Record<string, string> = {
+  conexoes: 'conexoes',
+  preferencias: 'geral',
+  personalizacao: 'regras',
+  notificacoes: 'notificacoes',
+  'atividade-e-arquivos': 'dados',
+  'conta-e-seguranca': 'seguranca',
   provedores: 'conexoes',
   conectores: 'conexoes',
   'pesquisa-na-web': 'conexoes',
   python: 'conexoes',
-  'chat-geral': 'preferencias',
-  'idioma-e-fuso': 'preferencias',
-  'regras-globais': 'personalizacao',
-  atividades: 'atividade-e-arquivos',
-  conta: 'conta-e-seguranca',
+  'chat-geral': 'geral',
+  'idioma-e-fuso': 'geral',
+  'regras-globais': 'regras',
+  atividades: 'dados',
+  conta: 'seguranca',
 };
 
-/** Listas antigas de tabelas → área Artefatos, que passou a listar tabelas e docs (phase 14, A31). Só a lista: `/bots/:id/tabelas/:tableId` e `/configuracoes/tabelas/:tableId` não casam. */
-const TABLE_LIST_REDIRECTS: readonly string[] = ['/bots/:id/tabelas', '/configuracoes/tabelas'];
+/** Endereços antigos de Rotinas, Aprovações, Artefatos e do Chat geral (fonte → destino), todos permanentes. A ordem não importa: cada fonte casa só o próprio número de segmentos. */
+const AGENT_AREA_REDIRECTS: Record<string, string> = {
+  '/rotinas': '/',
+  '/aprovacoes': '/',
+  '/artefatos': '/',
+  '/artefatos/docs/:docId': '/docs/:docId',
+  '/artefatos/tabelas/:tableId': '/tabelas/:tableId',
+  '/bots/:id/tabelas/:tableId': '/tabelas/:tableId',
+  '/configuracoes/tabelas/:tableId': '/tabelas/:tableId',
+  '/bots/:id/tabelas': '/bots/:id/biblioteca',
+  '/configuracoes/tabelas': '/?config=dados',
+  '/chat': '/',
+  '/chat/:sessionId': '/',
+  '/chats': '/',
+};
 
 const config: NextConfig = {
   // A pilha E2E usa saída fixa isolada para não apagar/encerrar uma prévia local em .next.
@@ -44,8 +71,11 @@ const config: NextConfig = {
   reactStrictMode: true,
   async redirects() {
     return [
-      ...Object.entries(SETTINGS_REDIRECTS).map(([from, to]) => ({ source: `/configuracoes/${from}`, destination: `/configuracoes/${to}`, permanent: true })),
-      ...TABLE_LIST_REDIRECTS.map((source) => ({ source, destination: '/artefatos', permanent: true })),
+      { source: '/configuracoes', destination: '/?config=', permanent: true },
+      ...Object.entries(SETTINGS_REDIRECTS).map(([from, to]) => ({ source: `/configuracoes/${from}`, destination: `/?config=${to}`, permanent: true })),
+      { source: '/bots/novo', destination: '/bots', permanent: true },
+      { source: '/bots/:id/editar', destination: '/bots/:id?config=agentes&agente=:id', permanent: true },
+      ...Object.entries(AGENT_AREA_REDIRECTS).map(([source, destination]) => ({ source, destination, permanent: true })),
     ];
   },
   async rewrites() {

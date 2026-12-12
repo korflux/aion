@@ -130,7 +130,7 @@ export async function runCacheProbe({ provider, apiKey, emit, model = DEFAULT_MO
   /** Turno de sistema do bot da sonda, remontado a cada preparação como o executor o remonta a cada posse: o texto é o mesmo enquanto memória e Configurações não mudam. */
   const systemTurn = (): ChatTurn => ({
     role: 'system',
-    text: buildSystemText({ botName: 'Validação de cache', botInstructions: 'Responda em uma palavra.', botMemory: memory, globalMemory: '', ...SETTINGS }),
+    text: buildSystemText({ botName: 'Validação de cache', botSoul: 'Responda em uma palavra.', botMemory: memory, globalMemory: '', ...SETTINGS }),
   });
 
   /**

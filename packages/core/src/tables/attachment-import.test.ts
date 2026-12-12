@@ -92,7 +92,6 @@ describe('importação por referência a anexo', () => {
     // Contexto conserva o arquivo no banco, mas transmite só referência; documentos comuns continuam completos.
     const rows = await loadContextRows(world.pool, context.conversationId); await loadAttachmentContext(world.pool, rows, context.conversationId, context.runId);
     const turns = buildTurns(rows); expect(turns[0]!.text).not.toContain('1.2'); expect(turns[0]!.text).toContain('table_import_attachment');
-    expect(buildTurns(rows, { generalChat: true })[1]!.text).toContain('1.2');
     expect((await world.pool.query('SELECT extracted_text FROM attachments WHERE id=$1', [attachment.id])).rows[0].extracted_text).toBe(setupResult.bytes.toString());
     await service.write(bindings[0]!.tableId, { operationId: randomUUID(), expectedSchemaVersion: before[0]!.table.schemaVersion, creates: [{ values: {} }], updates: [] }, actor);
     expect(await execute({ operation: 'verify', attachmentId: attachment.id, sourceHash: inspection.sourceHash, bindings }, context)).toMatchObject({ passed: false, tables: [{ extra: 1 }, { extra: 0 }] });

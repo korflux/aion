@@ -2,9 +2,9 @@
 //
 // A tela é um ÍNDICE de leitura sobre o que já existe, sem estado próprio (decisão do dono: "a aba Atividades apenas indexa os cartões"):
 // - PENDENTES ("Aguardando você"): os pedidos de aprovação ainda respondíveis (pendentes e dentro do prazo, como o badge da barra), de
-//   todos os bots e das sessões do chat geral. A resposta NÃO é dada aqui: o item leva ao cartão na conversa, onde o dono vê o contexto
+//   todos os agentes. A resposta NÃO é dada aqui: o item leva ao cartão na conversa, onde o dono vê o contexto
 //   antes de decidir.
-// - RECENTES: as execuções de todos os bots e do chat geral, da mais nova para a mais antiga, com a origem (mensagem do dono ou rotina) e o estado. As
+// - RECENTES: as execuções de todos os agentes, da mais nova para a mais antiga, com a origem (mensagem do dono ou rotina) e o estado. As
 //   execuções `cancelled` (rotina tirada da fila antes de começar) ficam de fora: nunca começaram, não há o que mostrar nem cartão.
 // Paginação por cursor (o id da última execução da página), 50 itens por página. As pendências só vêm na primeira página (sem cursor).
 import { z } from 'zod';
@@ -19,13 +19,9 @@ export const ACTIVITIES_PAGE_SIZE = 50;
 export const activityBotSchema = z.object({ id: z.uuid(), name: z.string(), color: z.string(), archived: z.boolean() });
 export type ActivityBot = z.infer<typeof activityBotSchema>;
 
-/**
- * Dono de uma execução ou de um pedido: um bot (`bot` preenchido, `sessionId` nulo) ou uma sessão do chat geral (`bot` nulo e
- * `sessionId` preenchido). Nunca os dois: é o que decide o destino do clique (`/bots/:id` ou `/chat/:sessionId`) e a rota de "Parar".
- */
+/** Dono de uma execução ou de um pedido: o agente, que decide o destino do clique (`/bots/:id`) e a rota de "Parar". */
 export const activityOwnerShape = {
-  bot: activityBotSchema.nullable(),
-  sessionId: z.uuid().nullable(),
+  bot: activityBotSchema,
 };
 
 /** Aprovação pendente: o dono, a ação, quanto falta e o cartão da conversa para onde o clique leva. */
@@ -60,11 +56,6 @@ export const recentActivitySchema = z.object({
    * mesma que o toque do push abre) ou, sem nenhuma ainda, a que abriu a rodada. Nulo só enquanto a execução ainda espera na fila.
    */
   messageId: bigintIdSchema.nullable(),
-  /**
-   * Phase 4 (Suposição 12): a execução é de uma sessão do Chat geral e está fora do caminho ativo (outra versão, ou rodada retrocedida); o link
-   * abre a sessão e a tela avisa "Esta atividade está em outra versão da conversa.". Falso no bot e na fila. Opcional como os campos novos.
-   */
-  offPath: z.boolean().default(false).optional(),
 });
 export type RecentActivity = z.infer<typeof recentActivitySchema>;
 
@@ -77,4 +68,5 @@ export const activitiesPageSchema = z.object({
 });
 export type ActivitiesPage = z.infer<typeof activitiesPageSchema>;
 
-export const activitiesQuerySchema = z.strictObject({ cursor: bigintIdSchema.optional() });
+/** Consulta da página: cursor e, para o feed "Hoje" do perfil (A8), o agente e o instante a partir do qual vale (ISO com fuso). */
+export const activitiesQuerySchema = z.strictObject({ cursor: bigintIdSchema.optional(), botId: z.uuid().optional(), since: z.iso.datetime({ offset: true }).optional() });

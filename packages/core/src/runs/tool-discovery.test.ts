@@ -1,17 +1,12 @@
-// Exposição das ferramentas no worker real. Duas variantes (phase 15, passo 11): o BOT tem a lista `tools` fixa (portas e mais usadas) e a árvore de grupos (`abrir_grupo` + `use_tool`), e o CHAT GERAL segue com
-// `discover_tools`: seleção durável e acumulativa (o catálogo só cresce na conversa e só uma compactação retira opcional, phase 12) sem alterar handlers ou aprovação. Os testes de seleção (A5 a A8, rede de
-// segurança, reinício) rodam numa sessão do Chat geral; os da árvore, da porta `use_tool` e da lista fixa, no bot.
+// Exposição das ferramentas no worker real (phase 15, passo 11): o bot tem a lista `tools` fixa (portas e mais usadas) e a árvore de grupos (`abrir_grupo` + `use_tool`), sem alterar handlers
+// nem aprovação. Aqui ficam as provas da lista fixa, da árvore, da porta `use_tool` e das mais usadas.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import { PROTOCOLS, type ChatEvent, type ChatProtocol, type ChatRequest, type ChatTool, type ChatTurn } from '../models/chat-protocols';
-import { SUMMARY_SECTIONS } from './compaction';
-import { CATALOG_SHARE, MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
 import { createRunsWorld, ORIGIN } from './test-support';
-import { readTokenCalibration } from './token-calibration';
 import { defineTool, type ToolHandler } from './tools';
-import { GeneralChatService } from '../general-chat/service';
-import { ABRIR_GRUPO, CONNECTOR_PORTS, DEFAULT_MOST_USED, DISCOVER_TOOLS, MOST_USED_MAX_BYTES, MOST_USED_MAX_TOOLS, MOST_USED_TOGETHER, READ_ACTIVITY, RESERVED_RUNTIME_TOOLS, TOOL_TREE, USE_TOOL, USE_TOOL_UNREACHABLE, abrirGrupoTool, assertRuntimeToolNames, assertToolTree, botCatalogNames, groupOpeningResults, parseGroupOpening, readToolSelectionHistory, resolveMostUsed, resolveTreePath, selectCatalog, selectMostUsed, selectedBeforeCut, treeIndex, ungroupedTools, useToolPort, type ToolGroup } from './tool-discovery';
+import { ABRIR_GRUPO, CONNECTOR_PORTS, DEFAULT_MOST_USED, MOST_USED_MAX_BYTES, MOST_USED_MAX_TOOLS, MOST_USED_TOGETHER, READ_ACTIVITY, RESERVED_RUNTIME_TOOLS, TOOL_TREE, USE_TOOL, USE_TOOL_UNREACHABLE, abrirGrupoTool, assertRuntimeToolNames, assertToolTree, botCatalogNames, catalogDefinitions, groupOpeningResults, parseGroupOpening, resolveMostUsed, resolveTreePath, selectMostUsed, treeIndex, ungroupedTools, useToolPort, type ToolGroup } from './tool-discovery';
 import type { Bot } from '@aion/shared';
 import { commitContextSummary, loadManagedContext } from './context-checkpoint';
 import { mergeEvidence } from './evidence-provenance';
@@ -23,13 +18,12 @@ import { COLD_AFTER_MS, COLD_MASK_MIN_CHARS, readMostUsedAnchor } from './cold-m
 import { COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL } from './composio-tools';
 import { INTERNAL_TOOLS } from './engine';
 import { attachmentBlock } from './untrusted-content';
-import { startFakeSandbox } from '../testing/fake-sandbox';
 import { RUN_PYTHON_TOOL } from './run-python';
 import { WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from './web-tools';
 
 /** Ferramenta de teste volumosa prova economia do catálogo, sem valores reais nem mudança de autorização. */
-function localTool(name: string, botOnly = false, descriptionRepeats=150) {
-  return defineTool({ definition: { name, description: `Responsabilidade ${name}. ` + 'regra completa '.repeat(descriptionRepeats), parameters: { type: 'object', properties: { payload: { type: 'string' } }, additionalProperties: false } }, argsSchema: z.strictObject({ payload: z.string().optional() }), botOnly, label: () => name, execute: async ({ payload }) => ({ result: payload ?? 'confirmado' }) });
+function localTool(name: string, descriptionRepeats = 150) {
+  return defineTool({ definition: { name, description: `Responsabilidade ${name}. ` + 'regra completa '.repeat(descriptionRepeats), parameters: { type: 'object', properties: { payload: { type: 'string' } }, additionalProperties: false } }, argsSchema: z.strictObject({ payload: z.string().optional() }), label: () => name, execute: async ({ payload }) => ({ result: payload ?? 'confirmado' }) });
 }
 /** O modelo falso chama schemas nativos; nenhum efeito passa por proxy de execução ou inferência real. */
 function event(name: string, args: unknown): ChatEvent { return { type: 'tool_call', id: randomUUID(), name, arguments: JSON.stringify(args) }; }
@@ -38,28 +32,13 @@ const toolsBytes = (protocol: ChatProtocol, request: ChatRequest): string => JSO
 /** Nomes do campo `tools` de um pedido, na ordem em que seguem para o provedor. */
 const toolNames = (request: ChatRequest): string[] => (request.tools ?? []).map((tool) => tool.name);
 type World = Awaited<ReturnType<typeof createRunsWorld>>;
-/**
- * Uma sessão do Chat geral no `opencode/glm-5.1` (o modelo precisa estar testado no mundo). O catálogo com `discover_tools` (selecionar opcionais, acumular, teto e rede de segurança) é do Chat geral desde a phase 15
- * (decisão 26): `send` envia uma mensagem à sessão e devolve a execução; `conversationId` é a conversa dela.
- */
-async function chatSession(world: World): Promise<{ send: (text: string) => Promise<string>; conversationId: string }> {
-  const session = await new GeneralChatService({ pool: world.pool }).create();
-  await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-  return { send: async (text) => (await world.conversations.send({ sessionId: session.id }, text)).id, conversationId: session.id };
-}
 
-describe('descoberta durável de ferramentas (Chat geral) e lista fixa (bot)', () => {
-  it('schemas nativos chegam aos três protocolos: o bot publica a lista fixa e o Chat geral seleciona por discover_tools, com o índice excluindo botOnly', async () => {
-    const world = await createRunsWorld({ tools: [localTool('source'), localTool('bot_only', true)] });
+describe('lista fixa do bot', () => {
+  it('schemas nativos chegam aos três protocolos: o bot publica a mesma lista fixa em cada formato', async () => {
+    const world = await createRunsWorld({ tools: [localTool('source')] });
     try {
       for (const model of ['opencode/glm-5.1', 'opencode/kimi-k2.7-code', 'opencode/grok-4.7']) await world.models.test(model);
       world.engine.start();
-      const original = world.provider.streamChat.bind(world.provider); let choose = true; const indexes: string[] = [];
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (key, protocol, request, signal) {
-        indexes.push(request.tools?.find((tool) => tool.name === DISCOVER_TOOLS)?.description ?? '');
-        if (choose && request.tools?.some((tool) => tool.name === DISCOVER_TOOLS)) { choose = false; yield event(DISCOVER_TOOLS, { names: ['source'] }); yield { type: 'done', reason: 'stop' }; }
-        else yield* original(key, protocol, request, signal);
-      });
       const wireNames = (conversationId: string, wrapped: boolean): (string | undefined)[] => {
         const body = world.upstreams.requests.findLast((entry) => entry.sessionId === conversationId)!.body!, tools = body.tools as { name?: string; function?: { name: string } }[];
         return tools.map((tool) => (wrapped ? tool.function?.name : tool.name));
@@ -69,104 +48,9 @@ describe('descoberta durável de ferramentas (Chat geral) e lista fixa (bot)', (
         const bot = await world.createBot({ model });
         const run = await world.send(bot, 'Olá'); await world.waitForStatus(run, 'completed');
         expect(wireNames(await world.conversations.conversationIdOf(bot.id), wrapped)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY]);
-        // Chat geral com o mesmo modelo: a seleção acrescenta a ferramenta nos três formatos.
-        const session = await new GeneralChatService({ pool: world.pool }).create();
-        await world.conversations.setPreference({ sessionId: session.id }, model, null); choose = true;
-        await world.waitForStatus((await world.conversations.send({ sessionId: session.id }, 'Olá')).id, 'completed');
-        expect(wireNames(session.id, wrapped)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'source']);
       }
-      expect(indexes.at(-1)).toContain('source:'); expect(indexes.at(-1)).not.toContain('bot_only:');
     } finally { await world.cleanup(); }
   });
-
-  // A6 (phase 12, F2): a seleção ACUMULA. Antes ela substituía a anterior e `names:[]` descarregava; agora a nova entra no fim, repetir e `names:[]` não mudam nada e nada sai.
-  it('Chat geral: publica índice compacto e acumula as seleções: a nova entra no fim, repetir, names:[] e a falha não mudam nada; payload confirmado continua intacto', async () => {
-    // Cada ferramenta tem ~15 mil caracteres: juntas pesam bem mais que o índice compacto das portas, e com a escala calibrada (0,36) cabem no orçamento de 64k (47.104).
-    const tools = [localTool('first_source', false, 1000), localTool('second_source', false, 1000)], world = await createRunsWorld({ contextWindow: 65536, tools });
-    try {
-      await world.models.test('opencode/glm-5.1'); const { send } = await chatSession(world);
-      const payload = '😀<dado>'.repeat(700), requests: { tools: ChatTool[]; turns: ChatTurn[]; bytes: string }[] = [];
-      // A ordem do registry é first, second; o modelo seleciona primeiro a segunda: a lista publicada segue a ordem da PRIMEIRA SELEÇÃO, não a do registry.
-      const calls = [event(DISCOVER_TOOLS, { names: ['second_source'] }), event('second_source', { payload }), event(DISCOVER_TOOLS, { names: ['first_source'] }), event('first_source', {}), event(DISCOVER_TOOLS, { names: ['missing'] }), event(DISCOVER_TOOLS, { names: [] }), event(DISCOVER_TOOLS, { names: ['second_source'] })];
-      let step = 0;
-      // Usage realista (30% da estimativa crua do pedido, como um provedor de verdade): o motor calibra a escala já na primeira chamada e a estimativa do pedido deixa de ser o
-      // teto de 1 token por byte, que com os dois schemas e o payload de 14 KB no histórico passaria do orçamento de 64k (CONTEXT_TOO_LARGE) sem que a prova seja disso.
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, protocol, request) { requests.push({ tools: request.tools ?? [], turns: request.turns, bytes: toolsBytes(protocol, request) }); const call = calls[step++]; if (call) yield call; else yield { type: 'text', text: 'Concluído' }; yield { type: 'usage', usage: { inputTokens: Math.round(estimateChatPayload(request, 'chat_completions').textTokens * 0.3), outputTokens: 5 } }; yield { type: 'done', reason: 'stop' }; });
-      world.engine.start(); const run = await send('Selecionar e executar'); await world.waitForStatus(run, 'completed');
-      const names = (index: number) => requests[index]!.tools.map((tool) => tool.name);
-      expect(names(0)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY]);
-      expect(Buffer.byteLength(JSON.stringify(requests[0]!.tools))).toBeLessThan(Buffer.byteLength(JSON.stringify(tools.map((tool) => tool.definition))) / 4);
-      // Depois de selecionar a segunda, ela chega já na etapa seguinte; selecionar a primeira a põe DEPOIS dela (ordem da seleção), e as anteriores mantêm o lugar.
-      expect(names(1)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'second_source']);
-      expect(names(2)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'second_source']);
-      expect(names(3)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'second_source', 'first_source']);
-      // Nada sai depois: a seleção inexistente (falha), `names:[]` e repetir uma já selecionada deixam o campo `tools` idêntico em bytes, até o fim da execução.
-      expect(requests).toHaveLength(8);
-      for (const request of requests.slice(3)) expect(request.bytes).toBe(requests[3]!.bytes);
-      expect(requests[3]!.turns.some((turn) => turn.text.includes('Schemas descarregados por espaço'))).toBe(false);
-      // A seleção válida e a falha ficam no histórico; só a válida conta para o catálogo, e o resultado do que falhou não o altera.
-      expect((await readToolSelectionHistory(world.pool, run)).names).toEqual(['second_source', 'first_source']);
-      const original = (await world.pool.query<{ content: string; tool_arguments: string }>("SELECT content,tool_arguments FROM messages WHERE run_id=$1 AND data->>'tool'='second_source'", [run])).rows[0]!;
-      expect(original.content).toBe(payload); expect(JSON.parse(original.tool_arguments)).toEqual({ payload });
-      const historical = requests.at(-1)!.turns.flatMap((turn) => turn.role === 'assistant' ? turn.toolCalls : []).find((call) => call.name === 'second_source')!;
-      // Argumentos de resultados antigos voltam como foram gravados em todo pedido (forma única, CTX-10): só o colapso de último recurso os troca por referência.
-      expect(JSON.parse(historical.arguments)).toEqual({ payload });
-      // A seleção vale para a conversa: a execução seguinte começa já com as duas, na mesma ordem e com os mesmos bytes, sem nova descoberta paga.
-      step = calls.length; const second = await send('Outra execução'); await world.waitForStatus(second, 'completed'); expect(requests.at(-1)!.bytes).toBe(requests[3]!.bytes);
-      // Sem capacidade de recuperação, o modelo recebe os argumentos originais, nunca referências inacessíveis.
-      await world.pool.query("UPDATE model_profiles SET test_status='no_tools' WHERE model_id='opencode/glm-5.1'");
-      const withoutTools = await send('Sem ferramentas'); await world.waitForStatus(withoutTools, 'completed');
-      expect(requests.at(-1)!.tools).toEqual([]);
-      const oldCall = requests.at(-1)!.turns.flatMap((turn) => turn.role === 'assistant' ? turn.toolCalls : []).find((call) => call.name === 'second_source')!;
-      expect(JSON.parse(oldCall.arguments)).toEqual({ payload }); expect(JSON.stringify(requests.at(-1)!.turns)).not.toContain('aionActivityReference');
-    } finally { await world.cleanup(); }
-  });
-
-  // A5 e A6 (phase 12, F2): pedidos reais do motor, capturados no provedor falso com o corpo que o adaptador serializa. Os dois schemas pesam ~27 mil caracteres: com a escala em 1 sistema + catálogo (~35 mil) passam
-  // de 65% do orçamento de 64k (30.617) e o motor de antes o retiraria; com a escala calibrada baixa, não. O provedor falso devolve razões de usage diferentes a cada chamada, então a escala muda
-  // de uma etapa para a outra (aqui, de 0,36 a 1): o campo `tools` não pode mudar junto.
-  it('Chat geral, A5/A6: o campo tools é idêntico em bytes entre etapas e rodadas sem descoberta, mesmo com a escala de calibração mudando, e depois de uma descoberta só cresce no fim', async () => {
-    const world = await createRunsWorld({ contextWindow: 65536, tools: [localTool('alpha_source', false, 900), localTool('beta_source', false, 900)] });
-    try {
-      await world.models.test('opencode/glm-5.1'); const { send } = await chatSession(world);
-      // Cada rodada responde com o roteiro dela; `ratios` é a razão usage ÷ estimativa de CADA chamada, em ordem (o motor usa a MAIOR das últimas 20 vezes 1,2).
-      const rounds: ChatEvent[][] = [[event(DISCOVER_TOOLS, { names: ['alpha_source'] })], [], [], [event(DISCOVER_TOOLS, { names: ['beta_source'] })], [event(DISCOVER_TOOLS, { names: ['alpha_source'] })], [event(DISCOVER_TOOLS, { names: [] })]];
-      const ratios = [0.3, 0.3, 0.55, 0.9, 0.2, 0.7, 0.4, 0.95, 0.3, 0.3], seen: { round: number; bytes: string; names: string[]; scale: number; notice: boolean }[] = [];
-      let round = 0, call = 0, perRound = 0;
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, protocol, request) {
-        const scale = (await readTokenCalibration(world.pool, 'opencode/glm-5.1')).scale;
-        seen.push({ round, bytes: toolsBytes(protocol, request), names: toolNames(request), scale, notice: request.turns.some((turn) => turn.text.includes('Schemas descarregados por espaço')) });
-        // Cada rodada faz as chamadas de ferramenta do roteiro e fecha com texto.
-        const scripted = rounds[round]![perRound++];
-        if (scripted) yield scripted; else { yield { type: 'text', text: `Rodada ${round}` }; perRound = 0; }
-        yield { type: 'usage', usage: { inputTokens: Math.round(estimateChatPayload(request, 'chat_completions').textTokens * ratios[call++ % ratios.length]!), outputTokens: 5 } };
-        yield { type: 'done', reason: 'stop' };
-      });
-      world.engine.start();
-      for (round = 0; round < rounds.length; round++) { perRound = 0; await world.waitForStatus(await send(`Mensagem ${round}`), 'completed'); }
-      const at = (index: number) => seen[index]!;
-      // Rodada 0: descoberta da alpha (1ª chamada só com as portas; a 2ª já com a alpha no fim).
-      expect(at(0).names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY]);
-      expect(at(1).names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'alpha_source']);
-      // Rodadas 1 e 2 e a etapa de descoberta da rodada 3 (sem nada novo): campo idêntico em bytes ao da etapa que veio depois da descoberta, com escalas de calibração diferentes entre elas.
-      const afterAlpha = seen.filter((entry) => entry.round >= 1 && entry.round <= 3 && entry.names.length === 3);
-      expect(afterAlpha).toHaveLength(3);
-      for (const entry of afterAlpha) expect(entry.bytes).toBe(at(1).bytes);
-      expect(new Set([at(1), ...afterAlpha].map((entry) => entry.scale)).size).toBeGreaterThanOrEqual(3);
-      // Rodada 3: a beta entra no FIM, as anteriores mantêm a ordem (o campo anterior é prefixo do novo, na lista JSON).
-      const withBeta = seen.filter((entry) => entry.names.includes('beta_source'));
-      expect(withBeta.length).toBeGreaterThanOrEqual(3);
-      for (const entry of withBeta) {
-        expect(entry.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'alpha_source', 'beta_source']);
-        expect(entry.bytes).toBe(withBeta[0]!.bytes);
-        expect(entry.bytes.startsWith(at(1).bytes.slice(0, -1))).toBe(true);
-      }
-      // Selecionar de novo a alpha (rodada 4) e `names:[]` (rodada 5) não mudam nada, e em nenhum pedido há aviso de omissão (nada foi compactado).
-      expect(seen.filter((entry) => entry.round >= 4).every((entry) => entry.bytes === withBeta[0]!.bytes)).toBe(true);
-      expect(seen.some((entry) => entry.notice)).toBe(false);
-      expect((await readToolSelectionHistory(world.pool, String((await world.pool.query<{ id: string }>('SELECT max(id)::text AS id FROM runs')).rows[0]!.id))).names).toEqual(['alpha_source', 'beta_source']);
-    } finally { await world.cleanup(); }
-  }, 60_000);
 
   // A7 (phase 12, F2, decisão 9; lista fixa do bot, phase 15): a pesquisa na web e as contas do Composio só mudam o campo `tools` do BOT quando o conteúdo muda. Cada estado vale por duas execuções (a segunda
   // relê o interruptor no banco; o conector vem do cache de 60 s da fonte, e a releitura depois do ttl é provada em composio-tools.test.ts): o campo é idêntico dentro do estado, muda uma única vez a cada
@@ -228,225 +112,19 @@ describe('descoberta durável de ferramentas (Chat geral) e lista fixa (bot)', (
     } finally { await world.cleanup(); }
   }, 90_000);
 
-  // A8 (phase 12, F2, decisão 10): o teto de 65% (CATALOG_SHARE) só retira opcional DEPOIS de uma compactação aplicada, e só a que ela deixou para trás. A `big_source` pesa ~25 mil caracteres: com
-  // sistema e portas (~8 mil) passa do teto de 64k (30.617), então o motor de antes a retiraria assim que fosse selecionada; agora ela segue no campo `tools` em todas as etapas até o checkpoint, sai
-  // junto com ele (a compactação já reescreveu o prefixo), o aviso fica idêntico depois disso e selecioná-la de novo a protege até a compactação seguinte. As portas ficam em todo pedido.
-  it('Chat geral, A8: o teto de 65% do orçamento só retira opcional numa compactação aplicada; antes dela a selecionada fica, depois o aviso e o campo ficam estáveis e selecionar de novo a devolve', async () => {
-    const world = await createRunsWorld({ contextWindow: 65536, tools: [localTool('big_source', false, 1700)] });
-    try {
-      await world.models.test('opencode/glm-5.1'); const { send, conversationId: chatId } = await chatSession(world);
-      const budget = contextEnvelope(65536, MAX_OUTPUT_TOKENS).inputBudget, cap = Math.floor(budget * CATALOG_SHARE);
-      const checkpoint = SUMMARY_SECTIONS.map((title, index) => `## ${title}\n${index === 0 ? 'Checkpoint do histórico antigo; ids preservados.' : 'Nada.'}`).join('\n\n');
-      const isSummary = (request: ChatRequest) => request.turns[0]?.role === 'system' && request.turns[0].text.startsWith('Você produz o checkpoint do histórico');
-      const noticeOf = (request: ChatRequest) => request.turns.findIndex((turn) => turn.text.startsWith('# Catálogo publicado nesta etapa'));
-      const mains: { bytes: string; names: string[]; notice: string | null; noticeAt: number; floor: number }[] = [], summaries: ChatRequest[] = [];
-      let discoverNext = false;
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, protocol, request): AsyncGenerator<ChatEvent> {
-        if (isSummary(request)) { summaries.push(request); yield { type: 'text', text: checkpoint }; }
-        else {
-          const at = noticeOf(request);
-          mains.push({ bytes: toolsBytes(protocol, request), names: toolNames(request), notice: at === -1 ? null : request.turns[at]!.text, noticeAt: at, floor: estimateChatPayload({ ...request, turns: [request.turns[0]!] }, 'chat_completions').estimatedInputTokens });
-          // O modelo seleciona a big_source na primeira etapa pedida (`discoverNext`) e responde com texto na seguinte.
-          if (discoverNext) { discoverNext = false; yield event(DISCOVER_TOOLS, { names: ['big_source'] }); yield { type: 'done', reason: 'stop' }; return; }
-          yield { type: 'text', text: 'Ok.' };
-        }
-        // Usage implausível de propósito (100 tokens): nenhuma amostra de calibração, então a escala fica em 1 e o pedido é o do teto conservador, igual em toda etapa.
-        yield { type: 'usage', usage: { inputTokens: 100, outputTokens: 5 } };
-        yield { type: 'done', reason: 'stop' };
-      });
-      world.engine.start();
-      discoverNext = true;
-      const first = await send('Início da conversa.'); await world.waitForStatus(first, 'completed');
-      const conversationId = chatId;
-      // Antes da compactação: a big_source segue publicada mesmo com sistema + catálogo acima do teto de 65% (o motor de antes a retiraria na etapa seguinte à seleção).
-      expect(mains.map((entry) => entry.names)).toEqual([[DISCOVER_TOOLS, READ_ACTIVITY], [DISCOVER_TOOLS, READ_ACTIVITY, 'big_source']]);
-      expect(mains[1]!.floor).toBeGreaterThan(cap);
-      expect(mains[1]!.notice).toBeNull();
-      const published = mains[1]!.bytes;
-      // O histórico cresce em linhas gravadas (a rodada já concluída) até a ocupação chegar a 90% e UMA compactação ser aplicada. Em nenhuma etapa antes dela a lista muda.
-      let step = 100;
-      const iterate = async (text: string) => {
-        for (let index = 0; index < 2; index++) {
-          await world.pool.query(
-            `INSERT INTO messages(conversation_id,run_id,role,kind,status,opens_round,step,content,data,tool_arguments,evidence_provenance,created_at)
-             VALUES($1,$2,'assistant','text','done',false,$3,$4,'{}','{}','{"attachments":[],"tables":[]}',now())`,
-            [conversationId, first, step++, `texto ${step} `.padEnd(600, 'x')]);
-        }
-        const summariesBefore = summaries.length;
-        await world.waitForStatus(await send(text), 'completed');
-        return summaries.length > summariesBefore;
-      };
-      let compacted = false;
-      for (let index = 0; index < 40 && !compacted; index++) {
-        compacted = await iterate(`Mensagem ${index}.`);
-        if (!compacted) expect(mains.at(-1)!.bytes).toBe(published);
-      }
-      expect(compacted).toBe(true);
-      expect(summaries).toHaveLength(1);
-      // Na etapa que compactou a opcional sai com o aviso (o prefixo já foi reescrito); as portas ficam.
-      const afterCompaction = mains.at(-1)!;
-      expect(afterCompaction.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY]);
-      expect(afterCompaction.notice).toContain('Schemas descarregados por espaço: big_source.');
-      expect(afterCompaction.noticeAt).toBe(1);
-      // Depois da compactação, etapa e rodada seguintes: o campo e o aviso (texto e posição) são idênticos, e nada é compactado de novo.
-      await world.waitForStatus(await send('Depois da compactação.'), 'completed');
-      await world.waitForStatus(await send('Outra rodada.'), 'completed');
-      expect(summaries).toHaveLength(1);
-      for (const entry of mains.slice(-2)) expect({ bytes: entry.bytes, notice: entry.notice, at: entry.noticeAt }).toEqual({ bytes: afterCompaction.bytes, notice: afterCompaction.notice, at: 1 });
-      // O histórico de seleções não muda: a big_source continua registrada como selecionada, só não é mais exposta.
-      expect((await readToolSelectionHistory(world.pool, first)).names).toEqual(['big_source']);
-      // Selecionar de novo a protege até a compactação seguinte: volta ao campo (no lugar da primeira seleção), o aviso some e fica estável.
-      discoverNext = true;
-      await world.waitForStatus(await send('Preciso da big_source de novo.'), 'completed');
-      const reselected = mains.slice(-2);
-      expect(reselected[0]!.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY]);
-      expect(reselected[1]!.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'big_source']);
-      expect(reselected[1]!.bytes).toBe(published);
-      expect(reselected[1]!.notice).toBeNull();
-      await world.waitForStatus(await send('E mais uma.'), 'completed');
-      expect(mains.at(-1)!.bytes).toBe(published);
-      expect(summaries).toHaveLength(1);
-    } finally { await world.cleanup(); }
-  }, 120_000);
-
-  // Rede de segurança do catálogo (phase 12, F2): a opcional selecionada só sai fora da compactação quando a única saída seria recusar o pedido (CONTEXT_TOO_LARGE). Aí ela sai SÓ daquele pedido (a mesma
-  // regra da recarga depois da recusa do provedor), com o aviso de omitidas, e a execução segue; antes da phase 12 o teto de 65% a retirava na hora e a execução nunca travava por causa dela. Sem histórico
-  // a compactar nos dois casos: (1) a opcional sozinha passa do orçamento (piso acima de 100%); (2) o piso cabe, mas piso + a mensagem do dono, que o colapso nunca tira, não cabem.
-  it.each([
-    { caminho: 'o piso com a opcional passa do orçamento', optionalRepeats: 11000, message: 'Selecionar e executar', followUpSameRequest: true },
-    { caminho: 'o piso cabe, mas piso e mensagem do dono não', optionalRepeats: 6700, message: 'm'.repeat(32_000), followUpSameRequest: false },
-  ])('Chat geral, rede de segurança: a opcional selecionada que impede o pedido de caber ($caminho) sai só daquele pedido, com o aviso, em vez de CONTEXT_TOO_LARGE', async ({ optionalRepeats, message, followUpSameRequest }) => {
-    const world = await createRunsWorld({ contextWindow: 65536, tools: [localTool('huge_source', false, optionalRepeats)] });
-    try {
-      await world.models.test('opencode/glm-5.1'); const { send } = await chatSession(world);
-      const requests: { names: string[]; notice: string | null; bytes: string }[] = [];
-      const noticeOf = (request: ChatRequest) => request.turns.find((turn) => turn.text.startsWith('# Catálogo publicado nesta etapa'))?.text ?? null;
-      let step = 0;
-      // Usage realista (30% da estimativa crua): o motor calibra a escala (0,36) já na primeira chamada, então a recusa local por tamanho é definitiva (CONTEXT_TOO_LARGE) se nada sair.
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, protocol, request) {
-        requests.push({ names: toolNames(request), notice: noticeOf(request), bytes: toolsBytes(protocol, request) });
-        if (step++ === 0) yield event(DISCOVER_TOOLS, { names: ['huge_source'] }); else yield { type: 'text', text: 'Concluído' };
-        yield { type: 'usage', usage: { inputTokens: Math.round(estimateChatPayload(request, 'chat_completions').textTokens * 0.3), outputTokens: 5 } };
-        yield { type: 'done', reason: 'stop' };
-      });
-      world.engine.start();
-      const run = await send(message); await world.waitForStatus(run, 'completed');
-      expect((await world.runRow(run)).failure_code).toBeNull();
-      // A seleção valeu e continua registrada, mas a etapa seguinte sai sem a opcional e com o aviso (antes da seleção, o pedido não tinha nenhum dos dois).
-      expect(requests).toHaveLength(2);
-      expect(requests[0]).toMatchObject({ names: [DISCOVER_TOOLS, READ_ACTIVITY], notice: null });
-      expect(requests[1]!.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY]);
-      expect(requests[1]!.notice).toContain('Schemas descarregados por espaço: huge_source.');
-      expect((await readToolSelectionHistory(world.pool, run)).names).toEqual(['huge_source']);
-      // A rodada seguinte segue sem recusa. No caso (1) nada muda (a opcional continua sozinha acima do orçamento): campo e aviso idênticos. No caso (2) o colapso do histórico antigo já basta, então a
-      // rede de segurança nem é chamada e a opcional volta ao pedido (só sai quando a única saída é recusar).
-      const second = await send('Outra rodada'); await world.waitForStatus(second, 'completed');
-      expect((await world.runRow(second)).failure_code).toBeNull();
-      if (followUpSameRequest) expect(requests.at(-1)).toMatchObject({ names: [DISCOVER_TOOLS, READ_ACTIVITY], notice: requests[1]!.notice, bytes: requests[1]!.bytes });
-      else expect(requests.at(-1)!.names).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'huge_source']);
-    } finally { await world.cleanup(); }
-  }, 60_000);
-
-  it('Chat geral: restart/aprovação mantém seleção e execução original; oferta não é autorização nem contorno de limite', async () => {
-    let effects = 0;
-    const dangerous = defineTool({ definition: { name: 'dangerous', description: 'Operação destrutiva local.', parameters: { type: 'object', additionalProperties: false } }, argsSchema: z.strictObject({}), approvalRequired: true, action: { slug: 'TEST_DANGEROUS', label: 'Destrutiva', appSlug: 'local', appName: 'Local' }, label: () => 'Destrutiva', execute: async () => { effects++; return { result: 'confirmado' }; } });
-    const world = await createRunsWorld({ tools: [dangerous] });
-    try {
-      await world.models.test('opencode/glm-5.1'); const { send } = await chatSession(world);
-      let step = 0; const offered: string[][] = [];
-      vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, _protocol, request) { offered.push((request.tools ?? []).map((tool) => tool.name)); if (step++ === 0) yield event(DISCOVER_TOOLS, { names: ['dangerous'] }); else if (step === 2) yield event('dangerous', {}); else yield { type: 'text', text: 'Após aprovação' }; yield { type: 'done', reason: 'stop' }; });
-      world.engine.start(); const run = await send('Ação'); await world.waitForStatus(run, 'waiting_approval');
-      expect(effects).toBe(0); await world.engine.stop();
-      const approval = await world.approvalOf(run); await world.approvals.respond(approval!.id, 'allow_once', ORIGIN);
-      const resumed = world.createEngine(); resumed.start(); try { await world.waitForStatus(run, 'completed'); } finally { await resumed.stop(); }
-      expect(effects).toBe(1); expect(offered.at(-1)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'dangerous']);
-      expect((await readToolSelectionHistory(world.pool, run)).names).toEqual(['dangerous']);
-      expect((await world.pool.query('SELECT tool_calls FROM runs WHERE id=$1', [run])).rows[0].tool_calls).toBe(2);
-      // Execução nova da mesma conversa já recebe o schema selecionado na primeira chamada: sem nova descoberta paga.
-      const next = world.createEngine(); next.start();
-      try { const second = await send('De novo'); await world.waitForStatus(second, 'completed'); } finally { await next.stop(); }
-      expect(offered.at(-1)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'dangerous']);
-      expect(effects).toBe(1);
-    } finally { await world.cleanup(); }
-  });
-
-  it('nomes reservados não podem sobrescrever portas; seleção respeita botOnly e registro estável', async () => {
-    const world = await createRunsWorld({ tools: [localTool('bot_only', true)] });
+  it('nomes reservados não podem sobrescrever portas, validados na origem antes de montar o registry', async () => {
+    const world = await createRunsWorld();
     try {
       expect(() => world.createEngine()).not.toThrow();
-      // Validação na origem confiável, antes de construir o Map silenciosamente substituível.
-      const { assertRuntimeToolNames, discoveryTool } = await import('./tool-discovery');
-      expect(() => assertRuntimeToolNames([localTool(DISCOVER_TOOLS)])).toThrow(); expect(() => assertRuntimeToolNames([localTool(READ_ACTIVITY)])).toThrow(); expect(() => assertRuntimeToolNames([localTool(ABRIR_GRUPO)])).toThrow();
-      const a = localTool('a'), b = localTool('b'), registry = new Map([['a', a], ['b', b]]), discovery = discoveryTool(registry);
-      // A publicação segue a ordem da primeira seleção (b antes de a), não a do registry (phase 12, A6).
-      expect(selectCatalog(registry, { names: ['b', 'a'], lastSelectedId: new Map([['b', '1'], ['a', '2']]) }, () => false).optional).toEqual([b.definition, a.definition]);
-      expect(() => discovery.prepare(JSON.stringify({ names: ['a', 'a'] }))).toThrow();
-      expect(() => discovery.prepare(JSON.stringify({ names: Array.from({ length: 9 }, (_, index) => `t${index}`) }))).toThrow();
+      expect(() => assertRuntimeToolNames([localTool(READ_ACTIVITY)])).toThrow();
+      expect(() => assertRuntimeToolNames([localTool(ABRIR_GRUPO)])).toThrow();
+      expect(() => assertRuntimeToolNames([localTool(USE_TOOL)])).toThrow();
     } finally { await world.cleanup(); }
-  });
-});
-
-// A conta pura do catálogo (phase 12, F2): sem banco nem motor, as seleções e o corte decidem tudo.
-describe('catálogo estável: seleções da conversa e corte da compactação', () => {
-  /** Handler de teste; `core` marca a ferramenta como core, como o motor faz com os nomes de `CORE_TOOLS`. */
-  const handler = (name: string, core = false): ToolHandler => ({ ...localTool(name, false, 1), ...(core ? { core: true } : {}) });
-  const registry = new Map([['core_a', handler('core_a', true)], ['opt_x', handler('opt_x')], ['core_b', handler('core_b', true)], ['opt_y', handler('opt_y')], ['opt_z', handler('opt_z')], [READ_ACTIVITY, handler(READ_ACTIVITY)], [DISCOVER_TOOLS, handler(DISCOVER_TOOLS)]]);
-  const namesOf = (definitions: { name: string }[]) => definitions.map((definition) => definition.name);
-  /** opt_z foi a primeira selecionada (id 5), opt_x a segunda (id 9); `ghost` saiu do registry (conta desconectada) e não aparece. */
-  const history = { names: ['opt_z', 'ghost', 'opt_x'], lastSelectedId: new Map([['opt_z', '5'], ['ghost', '7'], ['opt_x', '9']]) };
-
-  it('as portas e as core são fixas na ordem do registry; as opcionais seguem a ordem da primeira seleção, com a nova no fim, e nome fora do registry é ignorado', () => {
-    const plan = selectCatalog(registry, history, () => false);
-    expect(namesOf(plan.fixed)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'core_a', 'core_b']);
-    expect(namesOf(plan.optional)).toEqual(['opt_z', 'opt_x']);
-    expect(plan.droppable).toEqual([]);
-    // Uma seleção nova entra no fim, e as anteriores não saem do lugar.
-    const grown = selectCatalog(registry, { names: [...history.names, 'opt_y'], lastSelectedId: new Map([...history.lastSelectedId, ['opt_y', '11']]) }, () => false);
-    expect(namesOf(grown.optional)).toEqual(['opt_z', 'opt_x', 'opt_y']);
-    // Selecionar de novo uma já selecionada não muda a ordem, nem a lista.
-    const again = selectCatalog(registry, { ...history, lastSelectedId: new Map([...history.lastSelectedId, ['opt_z', '12']]) }, () => false);
-    expect(namesOf(again.optional)).toEqual(['opt_z', 'opt_x']);
-    // Se o registry volta a ter a ferramenta que sumiu, ela volta ao lugar de origem.
-    registry.set('ghost', handler('ghost'));
-    try { expect(namesOf(selectCatalog(registry, history, () => false).optional)).toEqual(['opt_z', 'ghost', 'opt_x']); } finally { registry.delete('ghost'); }
-  });
-
-  it('só sai do catálogo o selecionado até o corte do checkpoint, o mais antigo primeiro; sem checkpoint, e para o selecionado de novo depois do corte, nada pode sair', () => {
-    expect(namesOf(selectCatalog(registry, history, selectedBeforeCut(null)).droppable)).toEqual([]);
-    // Corte em 7: só a opt_z (seleção 5); a opt_x (9) foi selecionada depois e fica protegida.
-    expect(namesOf(selectCatalog(registry, history, selectedBeforeCut('7')).droppable)).toEqual(['opt_z']);
-    // Corte em 9 (igual ao id): as duas, da seleção mais antiga à mais nova, mesmo que a ordem da lista seja outra.
-    const swapped = { names: ['opt_x', 'opt_z'], lastSelectedId: history.lastSelectedId };
-    expect(namesOf(selectCatalog(registry, swapped, selectedBeforeCut('9')).droppable)).toEqual(['opt_z', 'opt_x']);
-    expect(namesOf(selectCatalog(registry, swapped, selectedBeforeCut('9')).optional)).toEqual(['opt_x', 'opt_z']);
-    // Selecionada de novo depois do corte: protegida até a compactação seguinte, sem mudar o lugar.
-    const reselected = { names: history.names, lastSelectedId: new Map([...history.lastSelectedId, ['opt_z', '20']]) };
-    expect(namesOf(selectCatalog(registry, reselected, selectedBeforeCut('9')).droppable)).toEqual(['opt_x']);
-    // Ids de mais de 15 dígitos (messages.id é bigint) comparam como números inteiros exatos, não como texto nem ponto flutuante.
-    expect(selectedBeforeCut('9007199254740993')('9007199254740992')).toBe(true);
-    expect(selectedBeforeCut('9007199254740992')('9007199254740993')).toBe(false);
-    expect(selectedBeforeCut('100')('99')).toBe(true);
-    // Core e portas nunca são candidatas, nem quando o modelo as "seleciona".
-    const withCore = { names: ['core_a', 'opt_z'], lastSelectedId: new Map([['core_a', '1'], ['opt_z', '2']]) };
-    expect(namesOf(selectCatalog(registry, withCore, () => true).droppable)).toEqual(['opt_z']);
-  });
-
-  it('as seleções vêm da conversa, da mais antiga à mais nova: união na ordem da primeira, id da última, leitura tolerante e falha ignorada', async () => {
-    const rows = [
-      { id: '3', tool_arguments: JSON.stringify({ names: ['b', 'a'] }) },
-      { id: '8', tool_arguments: JSON.stringify({ names: JSON.stringify(['c', 'b']) }) },
-      { id: '9', tool_arguments: 'não é JSON' },
-      { id: '12', tool_arguments: null },
-    ];
-    const db = { query: async () => ({ rows }) } as never;
-    expect(await readToolSelectionHistory(db, '1')).toEqual({ names: ['b', 'a', 'c'], lastSelectedId: new Map([['b', '8'], ['a', '3'], ['c', '8']]) });
-    expect((await readToolSelectionHistory(db, '1')).names).toEqual(['b', 'a', 'c']);
-    expect(await readToolSelectionHistory({ query: async () => ({ rows: [] }) } as never, '1')).toEqual({ names: [], lastSelectedId: new Map() });
   });
 });
 
 // A porta `use_tool` (phase 15, passo 9; spec decisões 21 e 30). Cada risco da decisão 21 (E1 a E6) tem teste próprio, no motor real com um modelo roteirizado e ferramentas locais de efeito contável.
-// Desde o passo 11 o bot publica a porta na lista fixa (ao lado de `abrir_grupo`); o Chat geral a tem no registry mas não a publica (decisão 26). Nestes testes o modelo roteirizado a chama pelo nome, e um teste prende que o pedido do bot a leva.
+// Desde o passo 11 o bot publica a porta na lista fixa (ao lado de `abrir_grupo`). Nestes testes o modelo roteirizado a chama pelo nome, e um teste prende que o pedido do bot a leva.
 describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a retomada o reconfere (phase 15, E1 a E6)', () => {
   const ACTION = { slug: 'TEST_DANGEROUS', label: 'Destrutiva', appSlug: 'local', appName: 'Local' };
   type World = Awaited<ReturnType<typeof makeWorld>>['world'];
@@ -475,12 +153,6 @@ describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a 
   }
   const activitiesOf = async (world: World, run: string) =>
     (await world.pool.query<{ id: string; status: string; content: string; data: Record<string, unknown> }>("SELECT id::text, status, content, data FROM messages WHERE run_id = $1 AND kind = 'activity' ORDER BY messages.id", [run])).rows;
-  /** Manda a mensagem a uma sessão nova do Chat geral, com o modelo `opencode/glm-5.1`, e devolve a execução. */
-  async function sendToSession(world: World, text: string): Promise<string> {
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    return (await world.conversations.send({ sessionId: session.id }, text)).id;
-  }
 
   it('A27, E1 e E5: sem regra a chamada pelo alvo PERGUNTA e pausa; o pedido guarda o alvo e a ação DELE; reiniciar o worker e aprovar executa UMA vez, e o histórico volta a porta como o modelo a chamou', async () => {
     const { world, effects } = await makeWorld();
@@ -579,12 +251,11 @@ describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a 
     } finally { await world.cleanup(); }
   }, 60_000);
 
-  it('A30, E4 e E5: reservadas (inclusive abrir_grupo), a própria porta, portas do conector, alvo inexistente e argumentos fora do esquema do alvo (ou da porta) são recusados: nada executa, nenhuma aprovação nasce e a seleção do discover_tools não muda', async () => {
+  it('A30, E4 e E5: reservadas (inclusive abrir_grupo), a própria porta, portas do conector, alvo inexistente e argumentos fora do esquema do alvo (ou da porta) são recusados: nada executa e nenhuma aprovação nasce', async () => {
     const { world, effects } = await makeWorld();
     try {
       const bot = await world.createBot();
       const attempts: unknown[] = [
-        { name: DISCOVER_TOOLS, arguments: { names: ['reader'] } },
         { name: ABRIR_GRUPO, arguments: { path: 'artefatos' } },
         { name: READ_ACTIVITY, arguments: { messageId: '1' } },
         { name: USE_TOOL, arguments: { name: 'reader', arguments: {} } },
@@ -604,18 +275,17 @@ describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a 
       expect(rows.map((row) => row.status)).toEqual(Array(attempts.length).fill('failed'));
       expect(effects).toEqual({ dangerous: 0, reader: 0, strict: 0 });
       expect(await world.approvalOf(run)).toBeNull();
-      expect((await readToolSelectionHistory(world.pool, run)).names).toEqual([]);
       // As que a porta nunca alcança ficam gravadas na própria porta (sem alvo, sem `via`) e dizem para chamar direto; o inexistente responde como qualquer ferramenta desconhecida.
-      for (const index of [0, 1, 2, 3, 4, 5]) {
+      for (const index of [0, 1, 2, 3, 4]) {
         expect(rows[index]!.data).toMatchObject({ tool: USE_TOOL });
         expect(rows[index]!.data).not.toHaveProperty('via');
         expect(refusalText(rows[index]!.content)).toMatch(/se chamam direto/u);
       }
-      expect(rows[6]!.data).toMatchObject({ tool: 'ferramenta_que_nao_existe', via: USE_TOOL });
-      expect(JSON.parse(rows[6]!.content)).toMatchObject({ code: 'TOOL_NOT_FOUND', message: expect.stringContaining('Ferramenta desconhecida: ferramenta_que_nao_existe') });
+      expect(rows[5]!.data).toMatchObject({ tool: 'ferramenta_que_nao_existe', via: USE_TOOL });
+      expect(JSON.parse(rows[5]!.content)).toMatchObject({ code: 'TOOL_NOT_FOUND', message: expect.stringContaining('Ferramenta desconhecida: ferramenta_que_nao_existe') });
       // Argumentos do alvo recusados pelo esquema DELE; os da porta, pelo dela.
-      for (const index of [7, 8, 9, 10]) expect(JSON.parse(rows[index]!.content)).toMatchObject({ code: 'VALIDATION_FAILED' });
-      for (const index of [11, 12]) {
+      for (const index of [6, 7, 8, 9]) expect(JSON.parse(rows[index]!.content)).toMatchObject({ code: 'VALIDATION_FAILED' });
+      for (const index of [10, 11]) {
         expect(rows[index]!.data).toMatchObject({ tool: USE_TOOL });
         expect(JSON.parse(rows[index]!.content)).toMatchObject({ code: 'VALIDATION_FAILED' });
       }
@@ -665,22 +335,8 @@ describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a 
     } finally { await world.cleanup(); }
   }, 60_000);
 
-  it('no Chat geral a aprovação pendente de um alvo comum retoma e executa pela porta: a recusa da pendência vale só para o via do conector', async () => {
-    const { world, effects } = await makeWorld();
-    try {
-      script(world, [[event(USE_TOOL, { name: 'dangerous', arguments: {} })]]);
-      const run = await sendToSession(world, 'Executar no chat geral');
-      await world.waitForStatus(run, 'waiting_approval');
-      expect(effects.dangerous).toBe(0);
-      await world.approvals.respond((await world.approvalOf(run))!.id, 'allow_once', ORIGIN);
-      await world.waitForStatus(run, 'completed');
-      expect(effects.dangerous).toBe(1);
-      expect((await activitiesOf(world, run))[0]).toMatchObject({ status: 'completed', content: 'confirmado', data: { tool: 'dangerous', via: USE_TOOL } });
-    } finally { await world.cleanup(); }
-  }, 60_000);
-
   it('E4 e E6: a lista de recusa da porta inclui as reservadas e as duas portas do conector, que NÃO entram em RESERVED_RUNTIME_TOOLS (o conector continua carregando); unwrap só traduz o alcançável e o alvo sai só do mapa recebido', async () => {
-    expect([...USE_TOOL_UNREACHABLE].sort()).toEqual([ABRIR_GRUPO, COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL, DISCOVER_TOOLS, READ_ACTIVITY, USE_TOOL].sort());
+    expect([...USE_TOOL_UNREACHABLE].sort()).toEqual([ABRIR_GRUPO, COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL, READ_ACTIVITY, USE_TOOL].sort());
     // Os nomes literais das portas do conector (para tool-discovery.ts seguir livre de ciclos) são os de composio-tools.ts.
     expect([...CONNECTOR_PORTS].sort()).toEqual([COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL].sort());
     expect(RESERVED_RUNTIME_TOOLS.has(COMPOSIO_EXECUTE_TOOL) || RESERVED_RUNTIME_TOOLS.has(COMPOSIO_SEARCH_TOOL)).toBe(false);
@@ -693,9 +349,10 @@ describe('use_tool: o portão decide pelo ALVO, o alvo sai do mapa filtrado e a 
     for (const name of USE_TOOL_UNREACHABLE) expect(port.unwrap!(JSON.stringify({ name, arguments: {} }))).toBeNull();
     expect(port.unwrap!('{"name":7}')).toBeNull();
     // O alvo sai SÓ do mapa recebido: o que ele não tem (filtrado ou inexistente) é indistinguível, e as portas nunca são alvo.
-    expect(await port.target!('reader', { botId: null })).toBe(reader);
-    expect(await port.target!('bot_only', { botId: null })).toBeUndefined();
-    expect(await port.target!(USE_TOOL, { botId: null })).toBeUndefined();
+    const context = { botId: randomUUID() };
+    expect(await port.target!('reader', context)).toBe(reader);
+    expect(await port.target!('fora_do_mapa', context)).toBeUndefined();
+    expect(await port.target!(USE_TOOL, context)).toBeUndefined();
   });
 
   it('E5: a chamada pela porta volta ao modelo com o nome e os argumentos do alvo dentro, e a leitura de anexo por ela deduplica a página inicial como a direta (o via do conector não)', () => {
@@ -751,7 +408,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     expect(ungroupedTools([...INTERNAL_TOOLS, orphan])).toEqual(['ferramenta_sem_caminho']);
     expect(() => assertToolTree([orphan])).toThrow(/ferramenta_sem_caminho/u);
     // As portas ficam fora da árvore (decisão 23): abrir_grupo, use_tool e discover_tools não têm galho.
-    expect(ungroupedTools([localTool(ABRIR_GRUPO), localTool(USE_TOOL), localTool(DISCOVER_TOOLS)])).toEqual([]);
+    expect(ungroupedTools([localTool(ABRIR_GRUPO), localTool(USE_TOOL)])).toEqual([]);
     expect(Object.fromEntries(TOOL_TREE.map((group) => [group.path, group.tools]))).toEqual({
       'artefatos/docs': ['doc_list', 'doc_read', 'doc_create', 'doc_append', 'doc_replace', 'doc_rewrite', 'doc_versions', 'doc_restore', 'doc_delete'],
       'artefatos/tabelas/dados': ['table_list', 'table_get', 'table_query', 'table_write', 'table_import_attachment'],
@@ -759,7 +416,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
       'artefatos/tabelas/exclusao': ['table_prepare_operation', 'table_delete_records', 'table_delete_column', 'table_convert_column', 'table_delete_table'],
       'conector/composio': ['composio_search_actions', 'composio_execute_action'],
       'ferramentas/memoria': ['edit_memory'],
-      'ferramentas/objetivo': ['update_objective'],
+      'ferramentas/alma': ['edit_soul'],
       'ferramentas/rotinas': ['propose_routine', 'propose_routine_change', 'list_routines', 'get_routine'],
       'ferramentas/historico': ['search_history', 'read_activity', 'read_attachment'],
       'ferramentas/web': ['web_search', 'web_fetch'],
@@ -786,7 +443,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     for (const raw of ['', ' ', '/', 'doc', 'artefatos/doc', 'docs', 'artefatos/docs/table_query', 'artefatos/tabelas/doc_list', 'nao/existe', '..']) expect(resolveTreePath(raw), raw).toBeNull();
   });
 
-  it('a lista fixa do bot: as portas, as do conector e só depois as mais usadas, só o que o registry tem, na mesma ordem em qualquer seleção; o Chat geral não usa a árvore', () => {
+  it('a lista fixa do bot: as portas, as do conector e só depois as mais usadas, só o que o registry tem, sempre na mesma ordem', () => {
     const registry = new Map<string, ToolHandler>([[ABRIR_GRUPO, localTool(ABRIR_GRUPO)], [USE_TOOL, localTool(USE_TOOL)], [READ_ACTIVITY, localTool(READ_ACTIVITY)], ['table_query', localTool('table_query')], ['edit_memory', localTool('edit_memory')], ['doc_list', localTool('doc_list')]]);
     // Sem conector no registry e com "mais usadas" que o registry não tem, a lista é o que existe.
     expect(botCatalogNames(registry, ['edit_memory', 'ghost', 'table_query'])).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, 'edit_memory', 'table_query']);
@@ -796,18 +453,15 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     // Uma "mais usada" que é porta não duplica; vazio é só as portas.
     expect(botCatalogNames(registry, [READ_ACTIVITY, 'edit_memory'])).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS, 'edit_memory']);
     expect(botCatalogNames(registry, [])).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]);
-    // selectCatalog no bot (o registry tem abrir_grupo) ignora seleções, corte e a marca core: a lista é função só do registry e da lista das mais usadas.
-    const plan = selectCatalog(registry, { names: ['doc_list', 'table_query'], lastSelectedId: new Map([['doc_list', '3'], ['table_query', '4']]) }, () => true, ['edit_memory']);
-    expect(plan.fixed.map((definition) => definition.name)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS, 'edit_memory']);
-    expect(plan.optional).toEqual([]);
-    expect(plan.droppable).toEqual([]);
+    // As definições publicadas são função só do registry e da lista das mais usadas.
+    expect(catalogDefinitions(registry, ['edit_memory']).map((definition) => definition.name)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS, 'edit_memory']);
     // O DEFAULT_MOST_USED provisório cabe nas "até 5" da decisão 24 e só tem ferramentas do catálogo que não são portas.
     expect(DEFAULT_MOST_USED.length).toBeLessThanOrEqual(5);
     for (const name of DEFAULT_MOST_USED) expect(knownNames().has(name) && !RESERVED_RUNTIME_TOOLS.has(name) && !CONNECTOR_PORTS.includes(name) && name !== READ_ACTIVITY, name).toBe(true);
   });
 
   it('abrir_grupo (unidade): o índice cita só os galhos com ferramenta no registry, e uma folha, um galho, o que já está na lista e o que não existe respondem como a decisão 23 diz', async () => {
-    const registry = new Map<string, ToolHandler>([[ABRIR_GRUPO, localTool(ABRIR_GRUPO)], ['doc_list', localTool('doc_list', true, 1)], ['doc_read', localTool('doc_read', true, 1)], ['edit_memory', localTool('edit_memory', true, 1)]]);
+    const registry = new Map<string, ToolHandler>([[ABRIR_GRUPO, localTool(ABRIR_GRUPO)], ['doc_list', localTool('doc_list', 1)], ['doc_read', localTool('doc_read', 1)], ['edit_memory', localTool('edit_memory', 1)]]);
     const tool = abrirGrupoTool(registry, ['edit_memory']);
     // O índice: um galho por linha, só os que têm ferramenta aqui, sem marcar o que está publicado.
     const index = treeIndex(registry);
@@ -908,9 +562,9 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
       expect(webFailure.message).toContain('artefatos/docs');
       expect(webFailure.message).not.toContain('ferramentas/web,');
       expect(JSON.parse(rows[2]!.content)).toMatchObject({ code: 'TOOL_NOT_FOUND', message: expect.stringContaining('Grupo desconhecido: "nao/existe"') });
-      // Galho de nível 1, com caixa e espaços: tudo o que o registry tem sob ele (sem a web nem o Python, que este mundo não tem), menos o que já está na lista (edit_memory, a única da lista padrão sob este galho, e read_activity).
+      // Galho de nível 1, com caixa e espaços: tudo o que o registry tem sob ele (sem a web nem o Python, que este mundo não tem), menos o que já está na lista (edit_memory e edit_soul, as da lista padrão sob este galho, e read_activity).
       const level1 = JSON.parse(toolTurns(seen[4]!).find((text) => text.includes('"path":"ferramentas"'))!) as { path: string; opened: string[]; inYourList: string[] };
-      expect(level1).toEqual({ path: 'ferramentas', opened: ['update_objective', 'propose_routine', 'propose_routine_change', 'list_routines', 'get_routine', 'search_history', 'read_attachment'], inYourList: ['edit_memory', READ_ACTIVITY] });
+      expect(level1).toEqual({ path: 'ferramentas', opened: ['propose_routine', 'propose_routine_change', 'list_routines', 'get_routine', 'search_history', 'read_attachment'], inYourList: ['edit_memory', 'edit_soul', READ_ACTIVITY] });
       for (const request of seen) expect(JSON.stringify(request.tools)).toBe(JSON.stringify(seen[0]!.tools));
       expect(toolNames(seen[0]!)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
     } finally { await world.cleanup(); }
@@ -1040,28 +694,6 @@ describe('regra de aprovação, Chat geral e registro único no motor real (phas
     } finally { await world.cleanup(); }
   }, 90_000);
 
-  it('A46: o Chat geral segue com as mesmas 7 ferramentas (as core, read_activity, discover_tools e a web depois de selecionada), sem árvore no pedido, sem conector e sem docs, mesmo com o catálogo completo ligado', async () => {
-    const sandbox = await startFakeSandbox();
-    const world = await createRunsWorld({ coreCatalog: true, webSearch: true, python: { url: sandbox.url, token: sandbox.token }, contextWindow: 'product' });
-    try {
-      await world.models.test('opencode/glm-5.1');
-      await world.connectComposio();
-      world.engine.start();
-      const { send } = await chatSession(world);
-      const seen = script(world, [[event(DISCOVER_TOOLS, { names: ['web_search', 'web_fetch'] })]]);
-      await world.waitForStatus(await send('Pesquise algo'), 'completed');
-      // Antes da seleção: as core e as duas portas do Chat geral; depois dela, as 7 de hoje, nesta ordem.
-      expect(toolNames(seen[0]!)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'search_history', 'read_attachment', RUN_PYTHON_TOOL]);
-      expect(toolNames(seen[1]!)).toEqual([DISCOVER_TOOLS, READ_ACTIVITY, 'search_history', 'read_attachment', RUN_PYTHON_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL]);
-      // Sem árvore: nenhuma porta de grupo, nenhum galho, nenhum conector, nenhum doc nem tabela, nem nas definições nem no sistema.
-      for (const request of seen) {
-        const everything = JSON.stringify([request.tools, request.turns[0]]);
-        for (const absent of [ABRIR_GRUPO, USE_TOOL, 'artefatos/', 'conector/', 'ferramentas/', 'composio', 'edit_memory', 'doc_list', 'table_list']) expect(everything, absent).not.toContain(absent);
-        expect(request.tools!.map((tool) => tool.name).filter((name) => /^(doc|table|composio)_/u.test(name))).toEqual([]);
-      }
-    } finally { await world.cleanup(); await sandbox.stop(); }
-  }, 60_000);
-
   it('A32: uma ferramenta nova entra com UM registro (o nome dela no galho certo de TOOL_TREE): o índice de abrir_grupo, a abertura e a chamada por use_tool a enxergam sem outra edição', async () => {
     const extra = defineTool({ definition: { name: 'nova_ferramenta', description: 'Faz algo novo.', parameters: { type: 'object', properties: {}, additionalProperties: false } }, argsSchema: z.strictObject({}), label: () => 'Nova', execute: async () => ({ result: 'nova ok' }) });
     (TOOL_TREE as ToolGroup[]).push({ path: 'ferramentas/teste', when: 'um grupo só do teste', tools: ['nova_ferramenta'] });
@@ -1128,15 +760,15 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
     expect(selectMostUsed(registry, noise)).toEqual([...DEFAULT_MOST_USED]);
     // Nenhuma porta jamais é candidata, nem com a lista inteira de registry (as do conector e as de exposição).
     const withPorts = new Map(registry);
-    for (const name of [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]) withPorts.set(name, localTool(name, true, 1));
+    for (const name of [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]) withPorts.set(name, localTool(name, 1));
     expect(selectMostUsed(withPorts, noise)).toEqual([...DEFAULT_MOST_USED]);
   });
 
   it('A42: o uso do bot ordena a lista (até 5), o titular completa as vagas que o uso não preenche, e só entra o que o registry tem', () => {
-    const used = usage({ table_create: 40, update_objective: 30, doc_create: 25, table_update: 3 });
-    expect(selectMostUsed(registry, used, WIDE)).toEqual(['table_create', 'update_objective', 'doc_create', 'table_update', DEFAULT_MOST_USED[0]]);
+    const used = usage({ table_create: 40, search_history: 30, doc_create: 25, table_update: 3 });
+    expect(selectMostUsed(registry, used, WIDE)).toEqual(['table_create', 'search_history', 'doc_create', 'table_update', DEFAULT_MOST_USED[0]]);
     // Menos uso que vagas: os titulares completam, na ordem da lista padrão.
-    expect(selectMostUsed(registry, usage({ table_create: 5 }), WIDE)).toEqual(['table_create', 'table_query', 'table_write', 'edit_memory']); // o par de rotinas não cabe nas 5 vagas depois destas 4
+    expect(selectMostUsed(registry, usage({ table_create: 5 }), WIDE)).toEqual(['table_create', 'table_query', 'table_write', 'edit_memory', 'edit_soul']); // as 5 vagas se esgotam com os titulares
     // O registry decide: sem a ferramenta nele, ela nunca aparece, por mais usada que seja.
     const small = new Map([...registry].filter(([name]) => ['table_query', 'edit_memory', 'doc_create'].includes(name)));
     expect(selectMostUsed(small, usage({ table_create: 99, doc_create: 7 }), WIDE)).toEqual(['doc_create', 'table_query', 'edit_memory']);
@@ -1170,9 +802,9 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
     expect(selectMostUsed(registry, usage({ propose_routine: 30 }), WIDE).slice(0, 2)).toEqual(pair);
     expect(selectMostUsed(registry, usage({ propose_routine_change: 30 }), WIDE).slice(0, 2)).toEqual(pair);
     // Sem as duas vagas, nenhuma entra: 3 ferramentas mais usadas ocupam 3 das 4 vagas e o par (2) não cabe; o titular seguinte (1 vaga) entra.
-    const crowded = usage({ table_create: 200, update_objective: 150, doc_create: 120, propose_routine: 20 });
+    const crowded = usage({ table_create: 200, search_history: 150, doc_create: 120, propose_routine: 20 });
     const four = selectMostUsed(registry, crowded, { maxTools: 4, maxBytes: 1_000_000 });
-    expect(four).toEqual(['table_create', 'update_objective', 'doc_create', DEFAULT_MOST_USED[0]]);
+    expect(four).toEqual(['table_create', 'search_history', 'doc_create', DEFAULT_MOST_USED[0]]);
     // Sem os bytes do par, nenhuma entra: o teto é a soma exata dos bytes de `table_query` e `edit_memory` (derivada das definições, não um número fixo que mudaria a cada ajuste de descrição), o par pesa
     // bem mais que isso e fica de fora mesmo sendo o mais usado, e `table_write` já não cabe depois das duas.
     const cap = bytesOf(['table_query', 'edit_memory']);
@@ -1180,7 +812,7 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
     expect(heavy).toEqual(['table_query', 'edit_memory']);
     expect(bytesOf(['propose_routine', 'propose_routine_change'])).toBeGreaterThan(cap);
     // Propriedade: em qualquer combinação de uso e de vagas, as duas estão juntas ou as duas ausentes.
-    for (const maxTools of [1, 2, 3, 4, 5]) for (const used of [{}, { propose_routine: 1 }, { propose_routine_change: 40, table_create: 3 }, { table_create: 90, update_objective: 80, doc_create: 70, propose_routine: 60 }] as Record<string, number>[]) {
+    for (const maxTools of [1, 2, 3, 4, 5]) for (const used of [{}, { propose_routine: 1 }, { propose_routine_change: 40, table_create: 3 }, { table_create: 90, search_history: 80, doc_create: 70, propose_routine: 60 }] as Record<string, number>[]) {
       const chosen = selectMostUsed(registry, usage(used), { maxTools, maxBytes: 1_000_000 });
       expect(chosen.includes('propose_routine'), JSON.stringify([maxTools, used])).toBe(chosen.includes('propose_routine_change'));
     }
@@ -1192,9 +824,9 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
     expect(bytesOf(chosen)).toBeLessThanOrEqual(MOST_USED_MAX_BYTES);
     expect(chosen.length).toBeLessThanOrEqual(MOST_USED_MAX_TOOLS);
     expect(chosen.length).toBeGreaterThan(0);
-    // Teto de 5.200: a mais usada (4.254) cabe, a segunda (4.092) não, e a terceira, leve (869), entra no que sobra.
-    const capped = selectMostUsed(registry, usage({ table_prepare_operation: 90, table_update: 80, update_objective: 70 }), { maxTools: 5, maxBytes: 5_200 });
-    expect(capped).toEqual(['table_prepare_operation', 'update_objective']);
+    // Teto de 5.200: a mais usada (4.254) cabe, a segunda (4.092) não, e a terceira, leve (848), entra no que sobra.
+    const capped = selectMostUsed(registry, usage({ table_prepare_operation: 90, table_update: 80, list_routines: 70 }), { maxTools: 5, maxBytes: 5_200 });
+    expect(capped).toEqual(['table_prepare_operation', 'list_routines']);
     expect(bytesOf(capped)).toBeLessThanOrEqual(5_200);
   });
 });
@@ -1239,7 +871,7 @@ describe('a lista vigente das mais usadas, lida do banco (phase 15, passo 12; A4
       const cut = new Date('2026-03-10T12:00:00Z');
       const before = (days: number): Date => new Date(cut.getTime() - days * DAY);
       await seedUse(world, conversationId, 'table_create', 12, before(2));
-      await seedUse(world, conversationId, 'update_objective', 9, before(29)); // ainda dentro da janela de 30 dias
+      await seedUse(world, conversationId, 'search_history', 9, before(29)); // ainda dentro da janela de 30 dias
       await seedUse(world, conversationId, 'table_delete_table', 4, before(1), 'failed'); // a falha também é uso
       await seedUse(world, conversationId, 'doc_create', 50, before(31)); // fora da janela
       await seedUse(world, conversationId, 'doc_list', 50, new Date(cut.getTime() + 60_000)); // depois da compactação: só vale na seguinte
@@ -1257,8 +889,8 @@ describe('a lista vigente das mais usadas, lida do banco (phase 15, passo 12; A4
       const first = await readMostUsedAnchor(world.pool, conversationId);
       expect(first).toEqual(cut);
       const list = await resolveMostUsed(world.pool, conversationId, registry, first);
-      expect(list).toEqual(selectMostUsed(registry, usage({ table_create: 12, update_objective: 9, table_delete_table: 4 })));
-      expect(list.slice(0, 3)).toEqual(['table_create', 'update_objective', 'table_delete_table']);
+      expect(list).toEqual(selectMostUsed(registry, usage({ table_create: 12, search_history: 9, table_delete_table: 4 })));
+      expect(list.slice(0, 3)).toEqual(['table_create', 'search_history', 'table_delete_table']);
       // Função só da âncora e do que veio antes dela: reler dá a mesma lista (A43), e uso novo depois do corte não a muda.
       expect(await resolveMostUsed(world.pool, conversationId, registry, first)).toEqual(list);
       await seedUse(world, conversationId, 'doc_rewrite', 200, new Date(cut.getTime() + 2 * DAY));
@@ -1291,7 +923,7 @@ describe('a lista vigente das mais usadas, lida do banco (phase 15, passo 12; A4
       for (const request of [...first, ...second]) expect(toolsBytes('chat_completions', request)).toBe(baseline);
       // O uso do bot muda (outras ferramentas passam a ser as mais chamadas), mas sem compactação a lista não se mexe (A43).
       const yesterday = new Date(Date.now() - 86_400_000);
-      const sinceBaselineUse = { table_create: 12, update_objective: 9 };
+      const sinceBaselineUse = { table_create: 12, search_history: 9 };
       for (const [tool, count] of Object.entries(sinceBaselineUse)) await seedUse(world, conversationId, tool, count, yesterday);
       const third = await round(bot, 'Mais uma');
       expect(toolsBytes('chat_completions', third[0]!)).toBe(baseline);
@@ -1300,13 +932,13 @@ describe('a lista vigente das mais usadas, lida do banco (phase 15, passo 12; A4
       const secondOpening = managed.rows.filter((row) => row.opens_round)[1]!.id!;
       const covered = managed.rows.filter((row) => BigInt(row.id!) < BigInt(secondOpening));
       expect(await commitContextSummary(world.pool, conversationId, managed.checkpoint.revision, 'Checkpoint da rodada 1.', covered, mergeEvidence(), new Date())).toBe(true);
-      const fourth = await round(bot, 'Depois da compactação', [[event(ABRIR_GRUPO, { path: 'ferramentas/objetivo' })]]);
+      const fourth = await round(bot, 'Depois da compactação', [[event(ABRIR_GRUPO, { path: 'ferramentas/historico' })]]);
       const expected = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...selectMostUsed(new Map(INTERNAL_TOOLS.map((tool) => [tool.definition.name, tool])), new Map(Object.entries(sinceBaselineUse)))];
       expect(toolNames(fourth[0]!)).toEqual(expected);
       expect(toolNames(fourth[0]!)).not.toEqual(portsAndDefault);
-      expect(toolNames(fourth[0]!).slice(3, 5)).toEqual(['table_create', 'update_objective']);
-      // A porta abrir_grupo acompanha a lista nova: update_objective, que o uso trouxe para a lista, já está nela e não vem de novo (antes da compactação ela teria sido aberta).
-      expect(JSON.parse(fourth[1]!.turns.filter((turn) => turn.role === 'tool').at(-1)!.text)).toEqual({ path: 'ferramentas/objetivo', opened: [], inYourList: ['update_objective'], note: 'Todas já estão na sua lista: chame direto.' });
+      expect(toolNames(fourth[0]!).slice(3, 5)).toEqual(['table_create', 'search_history']);
+      // A porta abrir_grupo acompanha a lista nova: search_history, que o uso trouxe para a lista, já está nela e não vem de novo (antes da compactação ela teria sido aberta); só read_attachment é aberta.
+      expect(JSON.parse(fourth[1]!.turns.filter((turn) => turn.role === 'tool').map((turn) => turn.text).find((text) => text.includes('"path":"ferramentas/historico"'))!)).toMatchObject({ path: 'ferramentas/historico', opened: ['read_attachment'], inYourList: ['search_history', READ_ACTIVITY] });
       const afterCompaction = toolsBytes('chat_completions', fourth[0]!);
       expect(afterCompaction).not.toBe(baseline);
       const fifth = await round(bot, 'E outra');
@@ -1348,11 +980,11 @@ describe('as mais usadas recalculam quando a conversa esfria ou é compactada, e
       // Uma execução de quatro horas atrás, encerrada, com a última chamada ao modelo e o uso do bot; nenhum resultado grande, nenhuma compactação.
       const old = new Date(BASE.getTime() - 4 * HOUR);
       await seedUse(world, conversationId, 'table_create', 12, old, 'completed', { finishedAt: new Date(old.getTime() + 5 * MINUTE), callAt: new Date(old.getTime() + 4 * MINUTE) });
-      await seedUse(world, conversationId, 'update_objective', 9, new Date(old.getTime() + 6 * MINUTE));
+      await seedUse(world, conversationId, 'search_history', 9, new Date(old.getTime() + 6 * MINUTE));
 
       // A mensagem chega com a conversa fria: a lista é recalculada pelo uso (A42), e não é a padrão.
       const first = await round(bot, 'Primeira');
-      const usedSoFar = portsAnd(selectMostUsed(registry, usage({ table_create: 12, update_objective: 9 })));
+      const usedSoFar = portsAnd(selectMostUsed(registry, usage({ table_create: 12, search_history: 9 })));
       expect(toolNames(first[0]!)).toEqual(usedSoFar);
       expect(toolNames(first[0]!)).not.toEqual(portsAnd(DEFAULT_MOST_USED));
       expect(await count(world, 'SELECT count(*)::int AS n FROM context_cold_masks')).toBe(0);
@@ -1367,7 +999,7 @@ describe('as mais usadas recalculam quando a conversa esfria ou é compactada, e
       // A conversa esfria (três horas sem chamada): a mensagem seguinte recalcula, agora com o uso novo, e a lista nova fica igual na rodada seguinte.
       clock.advance(3 * HOUR);
       const third = await round(bot, 'Terceira');
-      const afterCold = portsAnd(selectMostUsed(registry, usage({ table_create: 12, update_objective: 9, doc_rewrite: 50 })));
+      const afterCold = portsAnd(selectMostUsed(registry, usage({ table_create: 12, search_history: 9, doc_rewrite: 50 })));
       expect(toolNames(third[0]!)).toEqual(afterCold);
       expect(afterCold[3]).toBe('doc_rewrite');
       expect(toolsBytes('chat_completions', third[0]!)).not.toBe(baseline);
@@ -1389,7 +1021,7 @@ describe('as mais usadas recalculam quando a conversa esfria ou é compactada, e
       const anchorAt = new Date(BASE.getTime() - HOUR);
       await seedUse(world, conversationId, 'table_create', 12, new Date(BASE.getTime() - 5 * HOUR)); // encerrada bem antes da âncora: conta
       // A execução que estava aberta na âncora: as atividades nasceram antes dela (90 minutos antes de agora), a execução só encerrou 30 minutos antes de agora.
-      const open = await seedUse(world, conversationId, 'update_objective', 20, new Date(BASE.getTime() - 90 * MINUTE), 'running', { finishedAt: new Date(BASE.getTime() - 30 * MINUTE) });
+      const open = await seedUse(world, conversationId, 'search_history', 20, new Date(BASE.getTime() - 90 * MINUTE), 'running', { finishedAt: new Date(BASE.getTime() - 30 * MINUTE) });
       await compact(world, conversationId, 'Checkpoint do recálculo.', anchorAt);
 
       const first = await round(bot, 'Primeira');
@@ -1537,7 +1169,7 @@ describe('o instante do recálculo das mais usadas: a conversa fria lida do hist
       await seedUse(world, conversationId, 'table_create', 12, at(2 * HOUR)); // encerrada antes do instante: conta
       await seedUse(world, conversationId, 'doc_create', 7, anchorAt); // encerrada exatamente no instante: conta
       // As atividades nasceram antes do instante, mas a execução que as guarda só encerrou depois (e a atividade, concluída depois): ficam fora da contagem do instante.
-      const openRun = await seedUse(world, conversationId, 'update_objective', 30, at(9 * HOUR), 'running', { finishedAt: at(10 * HOUR + 20 * MINUTE) });
+      const openRun = await seedUse(world, conversationId, 'search_history', 30, at(9 * HOUR), 'running', { finishedAt: at(10 * HOUR + 20 * MINUTE) });
       const stillOpen = await seedUse(world, conversationId, 'doc_rewrite', 30, at(9 * HOUR), 'running', { finishedAt: null });
       const frozen = await resolveMostUsed(world.pool, conversationId, registry, anchorAt);
       expect(frozen).toEqual(selectMostUsed(registry, usage({ table_create: 12, doc_create: 7 })));
@@ -1546,7 +1178,7 @@ describe('o instante do recálculo das mais usadas: a conversa fria lida do hist
       expect(await resolveMostUsed(world.pool, conversationId, registry, anchorAt)).toEqual(frozen);
       // Já num instante posterior ao encerramento da primeira, ela entra (a mudança só acontece num novo recálculo).
       const later = await resolveMostUsed(world.pool, conversationId, registry, at(11 * HOUR));
-      expect(later[0]).toBe('update_objective');
+      expect(later[0]).toBe('search_history');
     } finally { await world.cleanup(); }
   }, 60_000);
 });

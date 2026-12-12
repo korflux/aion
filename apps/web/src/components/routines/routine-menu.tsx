@@ -14,6 +14,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { deleteRoutine, pauseRoutine, resumeRoutine, runRoutineNow } from './routines-api';
+import { taskHref } from './task-href';
 
 interface RoutineMenuProps {
   routine: RoutineView;
@@ -45,7 +46,7 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
     perform(
       () => pauseRoutine(routine.id, csrfToken),
       (updated) => {
-        toast('Rotina pausada');
+        toast('Tarefa pausada');
         onChanged?.(updated);
       },
     );
@@ -53,7 +54,7 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
     perform(
       () => resumeRoutine(routine.id, csrfToken),
       (updated) => {
-        toast(updated.status === 'completed' ? 'A agenda desta rotina já terminou' : 'Rotina retomada');
+        toast(updated.status === 'completed' ? 'A agenda desta tarefa já terminou' : 'Tarefa retomada');
         onChanged?.(updated);
       },
     );
@@ -62,7 +63,7 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
     setBusy(true);
     try {
       await deleteRoutine(routine.id, csrfToken);
-      toast('Rotina excluída');
+      toast('Tarefa excluída');
       setConfirmOpen(false);
       onDeleted?.();
     } catch (error) {
@@ -76,7 +77,7 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
     <>
       <Menu>
         <MenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={`Ações da rotina ${routine.name}`}>
+          <Button variant="ghost" size="icon" aria-label={`Ações da tarefa ${routine.name}`}>
             <Ellipsis className="size-4" strokeWidth={1.5} aria-hidden />
           </Button>
         </MenuTrigger>
@@ -85,7 +86,7 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
           {routine.status === 'active' ? <MenuItem onSelect={() => void pause()}>Pausar</MenuItem> : null}
           {routine.status === 'paused' ? <MenuItem onSelect={() => void resume()}>Retomar</MenuItem> : null}
           <MenuItem asChild>
-            <Link href={`/rotinas/${routine.id}/historico`}>Histórico</Link>
+            <Link href={taskHref(routine.bot.id, routine.id, 'historico')}>Histórico</Link>
           </MenuItem>
           <MenuItem className="text-danger data-[highlighted]:bg-danger-soft" onSelect={() => setConfirmOpen(true)}>
             Excluir
@@ -95,9 +96,9 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
-        title={`Excluir a rotina “${routine.name}”?`}
-        description="O histórico da rotina será apagado. As execuções que ainda não começaram saem da fila; os cartões que já estão na conversa permanecem."
-        confirmLabel="Excluir rotina"
+        title={`Excluir a tarefa “${routine.name}”?`}
+        description="O histórico da tarefa será apagado. As execuções que ainda não começaram saem da fila; os cartões que já estão na conversa permanecem."
+        confirmLabel="Excluir tarefa"
         pending={busy}
         onConfirm={() => void confirmDelete()}
       />

@@ -9,7 +9,7 @@
 //   4. ferramenta com limite próprio (`resultLimitBytes`) mantém a GRAVAÇÃO e a tela (envelope íntegro até o limite dela e recusa acima dele), mas no PEDIDO passa pelo
 //      mesmo teto das demais.
 import { randomUUID } from 'node:crypto';
-import { tableCreateSchema, tableWriteSchema } from '@aion/shared';
+import { SOUL_MAX_CHARS, tableCreateSchema, tableWriteSchema } from '@aion/shared';
 import { z } from 'zod';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatTurn } from '../models/chat-protocols';
@@ -19,7 +19,7 @@ import { activityReadTool } from './activity-read';
 import { RESULT_PROMPT_MAX_CHARS } from './context';
 import { ORIGIN, createRunsWorld, type RunsWorld } from './test-support';
 import { ToolFailure, defineTool, toolFailure, type ToolHandler } from './tools';
-import { updateObjectiveTool } from './update-objective';
+import { editSoulTool } from './edit-soul';
 import { attachmentBlock } from './untrusted-content';
 
 /** Teto da gravação, em bytes (CTX-10): o mesmo valor do executor, escrito aqui de propósito para a prova não herdar um valor errado. */
@@ -70,7 +70,7 @@ const failing = (name: string, make: () => unknown): ToolHandler =>
   });
 
 const TOOLS = [
-  updateObjectiveTool,
+  editSoulTool,
   failing('plain_failure', () => new ToolFailure('Rotina não encontrada entre as suas. Use list_routines para ver os ids.')),
   failing('enveloped_failure', () => toolFailure('DOC_NOT_FOUND')),
   failing('crash', () => new Error('ECONNREFUSED 10.0.0.5:5432 em /var/lib/aion/segredo')),
@@ -255,42 +255,34 @@ describe('o resultado de ferramenta é gravado íntegro e limitado uma vez no pe
     expect(toolTurn(requests[1]!, 'ghost-1')).toBe(ghostRow.content);
   });
 
-  it('A16: update_objective recusado diz o que fazer (evidência do dono, versão do bloco Objetivo), em envelope, sem detalhe interno', async () => {
+  it('A16: edit_soul acima do limite diz o que fazer (reorganizar com replace), em envelope, sem detalhe interno, e nada muda', async () => {
     const bot = await world.createBot();
     let step = 0;
     vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* () {
       step += 1;
-      if (step === 1) {
-        const owner = (await world.pool.query<{ id: string }>("SELECT m.id::text FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.bot_id = $1 AND m.role = 'user' ORDER BY m.id DESC LIMIT 1", [bot.id])).rows[0]!.id;
-        yield { type: 'tool_call', id: 'obj-bad', name: 'update_objective', arguments: JSON.stringify({ content: 'Novo objetivo.', expectedVersion: 0, sourceMessageIds: ['999999'] }) };
-        yield { type: 'tool_call', id: 'obj-stale', name: 'update_objective', arguments: JSON.stringify({ content: 'Outro objetivo.', expectedVersion: 7, sourceMessageIds: [owner] }) };
-      } else yield { type: 'text', text: 'Concluído' };
+      if (step === 1) yield { type: 'tool_call', id: 'soul-big', name: 'edit_soul', arguments: JSON.stringify({ operation: 'replace', content: 'x'.repeat(SOUL_MAX_CHARS + 1) }) };
+      else yield { type: 'text', text: 'Concluído' };
       yield { type: 'done', reason: 'stop' };
     });
-    await world.waitForStatus(await world.send(bot, 'Mude a sua direção.'), 'completed');
-    const bad = JSON.parse((await stored('obj-bad')).content) as { code: string; message: string };
-    expect(bad).toEqual({ code: 'VALIDATION_FAILED', message: expect.stringContaining('sourceMessageIds') });
-    expect(bad.message).toMatch(/mensagens? do dono/i);
-    const stale = JSON.parse((await stored('obj-stale')).content) as { code: string; message: string };
-    expect(stale).toEqual({ code: 'OBJECTIVE_CONFLICT', message: expect.stringMatching(/bloco Objetivo/) });
-    expect(stale.message).toMatch(/nova mensagem do dono/i);
+    await world.waitForStatus(await world.send(bot, 'Reescreva a sua Alma.'), 'completed');
+    const big = JSON.parse((await stored('soul-big')).content) as { code: string; message: string };
+    expect(big).toEqual({ code: 'SOUL_TOO_LARGE', message: expect.stringMatching(/Nada foi alterado.*replace/s) });
+    expect((await world.pool.query('SELECT version FROM bot_souls WHERE bot_id = $1', [bot.id])).rows[0]).toEqual({ version: 0 });
   });
 
-  it('A16: o resultado de update_objective gravado diz que o objetivo orienta as próximas execuções e que basta confirmar ao dono', async () => {
+  it('A16: o resultado de edit_soul gravado diz que a Alma orienta as próximas execuções e que basta confirmar ao dono', async () => {
     const bot = await world.createBot();
     let step = 0;
     vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* () {
       step += 1;
-      if (step === 1) {
-        const owner = (await world.pool.query<{ id: string }>("SELECT m.id::text FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.bot_id = $1 AND m.role = 'user' ORDER BY m.id DESC LIMIT 1", [bot.id])).rows[0]!.id;
-        yield { type: 'tool_call', id: 'obj-ok', name: 'update_objective', arguments: JSON.stringify({ content: 'Acompanhar os gastos do mês.', expectedVersion: 0, sourceMessageIds: [owner] }) };
-      } else yield { type: 'text', text: 'Concluído' };
+      if (step === 1) yield { type: 'tool_call', id: 'soul-ok', name: 'edit_soul', arguments: JSON.stringify({ operation: 'append', content: 'Acompanhar os gastos do mês.' }) };
+      else yield { type: 'text', text: 'Concluído' };
       yield { type: 'done', reason: 'stop' };
     });
     await world.waitForStatus(await world.send(bot, 'De agora em diante, acompanhe os gastos do mês.'), 'completed');
-    const done = await stored('obj-ok');
+    const done = await stored('soul-ok');
     expect(done.status).toBe('completed');
-    expect(JSON.parse(done.content)).toMatchObject({ status: 'updated', version: 1, next: expect.stringMatching(/próximas execuções.*confirme ao dono/is) });
+    expect(done.content).toMatch(/^Alma atualizada \(versão 1\).*próximas execuções.*Confirme ao dono/s);
   });
 });
 

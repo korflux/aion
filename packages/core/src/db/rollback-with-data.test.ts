@@ -1,7 +1,7 @@
 // Prova dos planos de rollback das migrations 0010 a 0020, 0028, 0029, 0053, 0054 e 0055 (rotinas, push, chat geral, silenciar, modelo padrão do chat, idioma e fuso, busca com
 // unaccent, pesquisa na web, personagem do bot, remoção do personagem do bot) com o banco CHEIO (R22): o teste do migrator só roda os rollbacks num banco vazio, e estes apagam dados (a 0012 remove as
 // sessões do chat geral com mensagens, execuções, aprovações e eventos; a 0010 as rotinas e o histórico). Aqui o banco tem um bot com conversa, uma rotina
-// executada, uma sessão do chat geral com modelo padrão definido, um dispositivo de push com eventos, um silêncio, a chave da Parallel e o interruptor da
+// executada, uma sessão antiga do chat geral (semeada por SQL) com modelo padrão definido, um dispositivo de push com eventos, um silêncio, a chave da Parallel e o interruptor da
 // pesquisa desligado, e o rollback precisa terminar sem violar nenhuma chave estrangeira e deixar intacto o que é do bot. A 0016 só troca um índice: aqui
 // se prova que refazê-lo sobre mensagens existentes preserva todas e que o plano roda de novo sem erro (idempotente). A 0017 remove a chave da Parallel ANTES
 // de restaurar a restrição de `credentials.kind` (senão ela falharia contra o dado novo) e preserva as demais credenciais, preferências e dados. A 0028 (a mais nova, que
@@ -12,8 +12,6 @@
 // preservando favorito, protocolo, esforço e resultado normal do teste.
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { AttachmentService } from '../attachments/service';
-import { readActivePath } from '../conversation/path';
-import { GeneralChatService } from '../general-chat/service';
 import { PushService } from '../push/service';
 import { SettingsService, readAppSettings, readWebSearchEnabled } from '../settings/service';
 import { historySearchMode } from '../runs/search-history';
@@ -21,7 +19,7 @@ import { ORIGIN, createRunsWorld, type RunsWorld } from '../runs/test-support';
 import { pngFixture, xlsxFixture } from '../testing/attachment-fixtures';
 import { startFakeSandbox } from '../testing/fake-sandbox';
 import { pythonMarker } from '../testing/fake-upstreams';
-import { seedLegacyChatApproval } from '../testing/legacy-chat-approval';
+import { createLegacyChatSession, seedLegacyChatApproval } from '../testing/legacy-chat-approval';
 import { MIGRATIONS } from './migrations';
 import type { Migration } from './migrator';
 import { createPool, type Pool } from './pool';
@@ -126,17 +124,17 @@ describe('rollback das migrations 0010 a 0020 e 0028 com dados', () => {
     const routineRun = await world.routines.runNow(routine.id, ORIGIN);
     await world.waitForStatus(routineRun.id, 'completed');
 
-    await world.conversations.setSessionDefault('opencode/glm-5.1', null, ORIGIN); // o modelo padrão do chat (0014) também precisa sair sem deixar rastro
+    // O modelo padrão do antigo Chat geral (0014, gravado por SQL: nada mais o grava) também precisa sair sem deixar rastro.
+    await world.pool.query("INSERT INTO general_chat_settings (model, updated_at) VALUES ('opencode/glm-5.1', now())");
     const settings = new SettingsService({ pool: world.pool });
     await settings.update({ language: 'en', timeZone: 'America/New_York', ownerName: '' }, ORIGIN); // idioma e fuso (0015) idem
     await world.credentials.save('web_search', 'valid-parallel-rollback-9999', ORIGIN); // a chave da Parallel e o interruptor desligado (0017)
     await settings.setWebSearchEnabled(false, ORIGIN);
-    const chat = new GeneralChatService({ pool: world.pool });
-    const session = await chat.create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    // A sessão tem uma aprovação de ação do conector pendente, como a phase 12 a deixava no banco (nada mais a cria na phase 13, então a prova a semeia); o rollback da 0012 também a apaga, sem violar chave estrangeira.
-    await seedLegacyChatApproval({ pool: world.pool, approvals: world.approvals, sessionId: session.id });
-    await world.conversations.stop({ sessionId: session.id }).catch(() => undefined);
+    // Uma sessão antiga do Chat geral (semeada por SQL: nada mais a cria) com uma aprovação de ação do conector pendente, como a phase 12 a deixava no banco; o
+    // rollback da 0012 também a apaga, sem violar chave estrangeira.
+    const session = await createLegacyChatSession(world.pool);
+    await world.pool.query("UPDATE conversations SET preferred_model = 'opencode/glm-5.1' WHERE id = $1", [session]);
+    await seedLegacyChatApproval({ pool: world.pool, sessionId: session });
     await world.engine.stop();
 
     const count = async (sql: string, params: unknown[] = []): Promise<number> => Number((await world.pool.query<{ total: string }>(sql, params)).rows[0]?.total);
@@ -320,7 +318,7 @@ describe('rollback da 0025 com versões e retry antigo', () => {
       await data.pool.query("UPDATE runs SET version_seq = nextval('conversation_version_seq') WHERE id = $1", [r1]);
       await data.pool.query('UPDATE conversations SET rewound_run_id = $2, rewound_message_id = $3 WHERE id = $1', [session.id, r1, m2e]);
       await data.pool.query("INSERT INTO conversation_events (conversation_id, kind, ref, created_at) VALUES ($1, 'path', $2, now())", [session.id, r1]);
-      expect((await readActivePath(data.pool, session.id)).rewound).toEqual({ runId: r1, rounds: 1 });
+      expect((await data.pool.query('SELECT rewound_run_id::text AS run FROM conversations WHERE id = $1', [session.id])).rows).toEqual([{ run: r1 }]);
 
       const count = async (sql: string): Promise<number> => Number((await data.pool.query<{ total: string }>(sql)).rows[0]?.total);
       expect(await count('SELECT count(*) AS total FROM message_attachment_links')).toBe(1);
@@ -356,18 +354,18 @@ describe('rollback da 0025 com versões e retry antigo', () => {
       await data.pool.query(migration.rollback); // idempotente
       await data.pool.query(migration.up);
       // Backfill: as aberturas em ordem de id, cada uma pendendo da execução mais recente da anterior; a repetição mais recente fica ativa.
-      const path = await readActivePath(data.pool, session.id);
-      expect(path.rewound).toBeNull();
-      expect(path.rounds.map((round) => [round.messageId, round.runId])).toEqual([
-        [m1, r1b],
-        [m2, r2],
-        [m2e, oldRetry],
-        [m4, r4],
-      ]);
-      expect(path.rounds.map((round) => round.runVersions)).toEqual([[r1, r1b], [r2], [r2e, oldRetry], [r4]]);
+      // O leitor do caminho saiu com o Chat geral (plano "agentes com perfil"): a prova lê as colunas que ele lia. Cada abertura pende da execução mais
+      // recente da abertura anterior (`parent_run_id`) e as execuções de cada abertura ficam na ordem de escolha (`version_seq`, a maior é a ativa).
+      expect((await data.pool.query('SELECT rewound_run_id FROM conversations WHERE id = $1', [session.id])).rows).toEqual([{ rewound_run_id: null }]);
+      const openers = await data.pool.query('SELECT id::text AS id, parent_run_id::text AS parent FROM messages WHERE conversation_id = $1 AND opens_round ORDER BY id', [session.id]);
+      expect(openers.rows).toEqual([{ id: m1, parent: null }, { id: m2, parent: r1b }, { id: m2e, parent: r2 }, { id: m4, parent: oldRetry }]);
+      const versions = async () => (await data.pool.query<{ message: string; runs: string[] }>(
+        'SELECT trigger_message_id::text AS message, array_agg(id::text ORDER BY version_seq) AS runs FROM runs WHERE conversation_id = $1 GROUP BY trigger_message_id ORDER BY min(id)', [session.id],
+      )).rows;
+      expect(await versions()).toEqual([{ message: m1, runs: [r1, r1b] }, { message: m2, runs: [r2] }, { message: m2e, runs: [r2e, oldRetry] }, { message: m4, runs: [r4] }]);
       // A sequência começa acima dos ids preenchidos: uma escolha nova vence as linhas antigas.
       await data.pool.query("UPDATE runs SET version_seq = nextval('conversation_version_seq') WHERE id = $1", [r2e]);
-      expect((await readActivePath(data.pool, session.id)).rounds[2]?.runId).toBe(r2e);
+      expect((await versions())[2]).toEqual({ message: m2e, runs: [oldRetry, r2e] });
     } finally {
       await data.cleanup();
     }
@@ -615,8 +613,8 @@ describe('rollback da 0054 com os interruptores "Mostrar conteúdo" desligados',
       const bot = await data.createBot({ name: 'Bot da 0054' });
       const event = (await data.pool.query<{ id: string }>("INSERT INTO push_events (kind, bot_id, status, created_at, finished_at) VALUES ('run_completed', $1, 'sent', now(), now()) RETURNING id::text AS id", [bot.id])).rows[0]!.id;
       await data.pool.query("INSERT INTO push_deliveries (event_id, device_id, attempt, http_status, outcome, created_at) VALUES ($1, '3f0c1a52-8f7e-4d0e-9c1e-6a2b8d4e7f10', 1, 200, 'accepted', now())", [event]);
-      await push.setContent('bots', false, ORIGIN);
-      await push.setContent('general_chat', false, ORIGIN);
+      await push.setContent(false, ORIGIN);
+      await data.pool.query('UPDATE app_settings SET push_content_general_chat = false'); // a chave do antigo Chat geral: nada mais a grava
       await data.pool.query("UPDATE app_settings SET owner_name = 'Dono da 0054', web_search_enabled = false");
       const columns = async (): Promise<string[]> =>
         (await data.pool.query<{ column_name: string }>("SELECT column_name FROM information_schema.columns WHERE table_name = 'app_settings' AND column_name LIKE 'push_content_%' ORDER BY column_name")).rows.map((row) => row.column_name);
@@ -637,7 +635,8 @@ describe('rollback da 0054 com os interruptores "Mostrar conteúdo" desligados',
 
       await data.pool.query(migration.rollback); // idempotente
       await data.pool.query(migration.up);
-      expect(await push.contentSettings()).toEqual({ bots: true, generalChat: true });
+      expect(await push.contentSettings()).toEqual({ enabled: true });
+      expect((await data.pool.query('SELECT push_content_general_chat FROM app_settings')).rows).toEqual([{ push_content_general_chat: true }]);
       expect(await others()).toEqual(before);
     } finally {
       await data.cleanup();

@@ -2,9 +2,10 @@
 
 // Linha "Memória atualizada" (F11 passos 1 e 2; phase 18, A12: linha discreta, sem moldura, de `SystemLine`): o bot editou a própria memória. Mostra o
 // diff resumido (até 3 linhas que mudaram), o tamanho e o botão "Desfazer" (ghost, com texto). Desfazer restaura o texto de antes
-// da edição como VERSÃO NOVA do dono; só vale enquanto a memória ainda está na versão que o bot gravou (depois disso o servidor
-// responde MEMORY_CONFLICT e o dono usa o histórico). O estado "desfeito" chega pelo SSE (o servidor atualiza o cartão na mesma
-// transação), mas o cartão já o mostra com a resposta da própria chamada.
+// da edição como VERSÃO NOVA do dono; só vale enquanto a memória ainda está na versão que o bot gravou. Quando a versão atual (do contexto
+// da conversa, `agent-card-context.tsx`) já é outra, a linha diz "Já mudou depois" no lugar do botão; o conflito na resposta (MEMORY_CONFLICT)
+// dá o mesmo texto. O estado "desfeito" chega pelo SSE (o servidor atualiza o cartão na mesma transação), mas o cartão já o mostra com a
+// resposta da própria chamada.
 import { MEMORY_MAX_CHARS, type MemoryCard } from '@aion/shared';
 import { Brain } from 'lucide-react';
 import Link from 'next/link';
@@ -16,6 +17,7 @@ import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
+import { useAgentCards } from './agent-card-context';
 import { SystemLine } from './card-frame';
 
 export function MemoryCardView({ card, cardId, botId }: { card: MemoryCard; cardId: string; botId: string }) {
@@ -23,7 +25,10 @@ export function MemoryCardView({ card, cardId, botId }: { card: MemoryCard; card
   const [busy, setBusy] = useState(false);
   /** Desfeito pela resposta desta chamada, antes de o evento do SSE chegar. */
   const [undoneHere, setUndoneHere] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const { memoryVersion } = useAgentCards();
   const undone = card.status === 'undone' || undoneHere;
+  const superseded = conflict || (memoryVersion !== undefined && memoryVersion !== card.version);
 
   async function undo() {
     if (busy) return;
@@ -33,11 +38,8 @@ export function MemoryCardView({ card, cardId, botId }: { card: MemoryCard; card
       setUndoneHere(true);
       toast('Edição da memória desfeita');
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'MEMORY_CONFLICT') {
-        toast.error('A memória mudou depois desta edição. Abra o histórico para restaurar uma versão.', { duration: Infinity });
-      } else {
-        toast.error(apiErrorMessage(error), { duration: Infinity });
-      }
+      if (error instanceof ApiError && error.code === 'MEMORY_CONFLICT') setConflict(true);
+      else toast.error(apiErrorMessage(error), { duration: Infinity });
     } finally {
       setBusy(false);
     }
@@ -50,6 +52,8 @@ export function MemoryCardView({ card, cardId, botId }: { card: MemoryCard; card
       actions={
         undone ? (
           <StatusBadge tone="neutral">Desfeita</StatusBadge>
+        ) : superseded ? (
+          <span className="text-xs text-muted">Já mudou depois</span>
         ) : (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => void undo()}>
             Desfazer

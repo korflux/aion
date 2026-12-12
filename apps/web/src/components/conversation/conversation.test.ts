@@ -2,8 +2,8 @@
 // abertas) e agrupar a linha do tempo em blocos (marcador só no começo da sequência do bot, ações seguidas num grupo).
 import type { ActivityView, CardView, ConversationSnapshot, MessageView, RunView, TextMessageView } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
-import { activeRunOf, applyComplement, applyDraft, applyMessage, applyRun, compareIds, dropComplement, fromSnapshot, isBusy, prependPage, queuedRunsOf } from './conversation-state';
-import { bareAnswerAnchorsOf, buildBlocks, describeWork, elapsedLabel, generatedFilesOf, isWaitingApproval, isWorking, lastVisibleItem, visibleItems, workingDocId, workingPhrase, workLinesOf } from './timeline';
+import { activeRunOf, applyComplement, applyDraft, applyMessage, applyRun, compareIds, dropComplement, fromSnapshot, prependPage, queuedRunsOf } from './conversation-state';
+import { buildBlocks, describeWork, elapsedLabel, generatedFilesOf, isWaitingApproval, isWorking, lastVisibleItem, visibleItems, workingDocId, workingPhrase, workLinesOf } from './timeline';
 
 const AT = '2026-03-01T12:00:00.000Z';
 const text = (id: string, role: 'user' | 'assistant', content: string, status: TextMessageView['status'] = 'done'): TextMessageView => ({
@@ -198,43 +198,6 @@ describe('complemento e rascunho devolvido no cliente (phase 4, F5)', () => {
   });
 });
 
-describe('versões do Chat geral no cliente (phase 4, F1 a F4)', () => {
-  const round = (messageId: string, runId: string, messageVersions = [messageId], runVersions = [runId]) => ({ messageId, runId, messageVersions, runVersions });
-
-  it('o snapshot da sessão traz as rodadas e o retrocesso; a página antiga soma as rodadas dela antes, sem repetir; o bot fica sem rodadas', () => {
-    const session = fromSnapshot({ ...snapshot([text('3', 'user', 'c')]), hasMore: true, rounds: [round('3', '30', ['2', '3'])], rewound: { runId: '30', rounds: 2 } });
-    expect(session.rounds).toEqual([round('3', '30', ['2', '3'])]);
-    expect(session.rewound).toEqual({ runId: '30', rounds: 2 });
-    const older = prependPage(session, { items: [text('1', 'user', 'a')], hasMore: false, rounds: [round('1', '10'), round('3', '30', ['2', '3'])] });
-    expect(older.rounds?.map((item) => item.messageId)).toEqual(['1', '3']);
-    const bot = fromSnapshot(snapshot([text('1', 'user', 'a')]));
-    expect([bot.rounds, bot.rewound]).toEqual([null, null]);
-    expect(prependPage(bot, { items: [], hasMore: false }).rounds).toBeNull();
-  });
-
-  it('a mensagem do dono que chega pelo SSE abre uma rodada de versão única na sessão; o complemento e o bot não mexem nas rodadas', () => {
-    const session = fromSnapshot({ ...snapshot([]), rounds: [] });
-    const opened = applyMessage(session, { ...text('5', 'user', 'nova'), runId: '50' });
-    expect(opened.rounds).toEqual([round('5', '50')]);
-    expect(applyMessage(opened, { ...text('5', 'user', 'nova'), runId: '50' }).rounds).toEqual([round('5', '50')]);
-    expect(applyMessage(opened, { ...text('6', 'user', 'mais'), runId: '50', complement: true }).rounds).toEqual([round('5', '50')]);
-    expect(applyMessage(fromSnapshot(snapshot([])), text('7', 'user', 'bot')).rounds).toBeNull();
-  });
-
-  it('a sessão fica ocupada (controles de versão bloqueados) com qualquer execução aberta, inclusive a da fila', () => {
-    expect(isBusy(fromSnapshot(snapshot([])))).toBe(false);
-    expect(isBusy(fromSnapshot(snapshot([], [run('9', 'queued')])))).toBe(true);
-    expect(isBusy(fromSnapshot(snapshot([], [run('9', 'waiting_approval')])))).toBe(true);
-  });
-
-  it('a resposta sem texto (falha, só atividades) do caminho recebe a barra no último bloco dela; a com texto e a de fora do caminho, não', () => {
-    const failed = { ...card('5'), runId: '50' };
-    const tools = { ...activity('7'), runId: '70' };
-    const blocks = buildBlocks([text('1', 'user', 'a'), { ...text('2', 'assistant', 'b'), runId: '20' }, text('4', 'user', 'c'), failed, text('6', 'user', 'd'), tools, { ...card('8'), runId: '80' }]);
-    expect([...bareAnswerAnchorsOf(blocks, new Set(['20', '50', '70']))]).toEqual([['5', '50'], ['7', '70']]);
-  });
-});
-
 describe('arquivos gerados pelo Python sob a resposta (phase 4, F10)', () => {
   const file = (id: string, format: 'png' | 'csv') => ({ id, name: `arquivo-${id}.${format}`, kind: 'generated' as const, sizeBytes: 10, removed: false, format });
   const python = (id: string, runId: string, files: ReturnType<typeof file>[]): ActivityView => ({ ...activity(id), runId, tool: 'run_python', attachments: files });
@@ -302,9 +265,7 @@ describe('a linha da Faísca aparece só enquanto há trabalho (A6 e A8)', () =>
     expect(isWorking(fromSnapshot(snapshot([text('1', 'user', 'oi'), text('2', 'assistant', 'ok')])))).toBe(false);
   });
 
-  it('fila: a de bot ou de rotina não conta; a de uma versão nova do Chat geral, já no caminho, conta', () => {
+  it('fila: a execução que só espera na fila (do agente ou de rotina) não conta como trabalho', () => {
     expect(isWorking(fromSnapshot(snapshot([text('1', 'user', 'oi')], [run('5', 'queued')])))).toBe(false);
-    const onPath = { ...fromSnapshot(snapshot([text('1', 'user', 'oi')], [run('5', 'queued')])), rounds: [{ messageId: '1', messageVersions: ['1'], runId: '5', runVersions: ['5'] }] };
-    expect(isWorking(onPath)).toBe(true);
   });
 });

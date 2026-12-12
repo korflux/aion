@@ -2,7 +2,8 @@
 // montagem da visão vive em ActivityService (core) e o formato dos dados nos schemas de @aion/shared.
 //
 // Segurança: não é pública, então o hook de segurança exige sessão válida. É uma consulta (GET, sem CSRF) e a única entrada é o cursor,
-// um id de dígitos validado na borda (campos extras recusados); o cursor só desloca a página e nunca escolhe um recurso. Parar uma
+// um id de dígitos validado na borda (campos extras recusados); o cursor só desloca a página e nunca escolhe um recurso. `botId` (UUID) e `since`
+// (data ISO com fuso) só recortam a lista, para o feed "Hoje" do perfil do agente (A8). Parar uma
 // execução e responder a uma aprovação NÃO são feitos aqui: usam as rotas de F7 (`POST /bots/:id/runs/stop`) e de F9.
 import type { ActivityService } from '@aion/core';
 import { activitiesPageSchema, activitiesQuerySchema } from '@aion/shared';
@@ -16,6 +17,6 @@ export const activityRoutes: FastifyPluginAsyncZod<ActivityRoutesOptions> = asyn
   app.get(
     '/activities',
     { schema: { querystring: activitiesQuerySchema, response: { 200: activitiesPageSchema } } },
-    async (request) => activities.list(request.query.cursor),
+    async (request) => activities.list(request.query.cursor, { botId: request.query.botId, since: request.query.since }),
   );
 };

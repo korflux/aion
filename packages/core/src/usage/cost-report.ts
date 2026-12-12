@@ -1,15 +1,18 @@
 // Relatório de custo de tokens (P0 de docs/estudo-custo-tokens.md): lê o ledger `model_call_usage`, classifica cada chamada pela posição em que
 // aconteceu e calcula o custo em US$ dividido em entrada sem cache, entrada em cache (leitura), gravação de cache (só o protocolo `messages`, migration 0049) e saída. Serve para medir onde o cache de prefixo do provedor
-// se perde (abertura de rodada, retomada após aprovação, abertura de grupo por `abrir_grupo` ou seleção por `discover_tools`, compactação) antes de mudar o motor.
+// se perde (abertura de rodada, retomada após aprovação, abertura de grupo por `abrir_grupo` ou, no histórico do Chat geral, seleção por `discover_tools`, compactação) antes de mudar o motor.
 //
 // Só lê: identificadores, números e datas. Nenhum conteúdo de conversa, nome de bot ou argumento de ferramenta sai daqui, como no log do worker.
-// O ledger nasceu na migration 0036 e some em cascata com a conversa (sessão do Chat geral vencida, bot excluído), então o período coberto é o
+// O ledger nasceu na migration 0036 e some em cascata com a conversa (bot excluído; as sessões antigas do Chat geral seguem até a migration destrutiva), então o período coberto é o
 // que ainda existe no banco.
 import type { Queryable } from '../db/pool';
 import { SUMMARY_TARGET_MAX_CHARS, SUMMARY_TARGET_MIN_CHARS } from '../runs/compaction';
 import { SUMMARY_MAX_CHARS } from '../runs/context-checkpoint';
-import { ABRIR_GRUPO, DISCOVER_TOOLS } from '../runs/tool-discovery';
+import { ABRIR_GRUPO } from '../runs/tool-discovery';
 import type { ModelPrice } from '../models/prices';
+
+/** A porta de seleção do antigo Chat geral (removido no passo 8 do plano de agentes): só classifica as chamadas históricas que ainda estão no ledger. */
+const DISCOVER_TOOLS = 'discover_tools';
 
 // --- Preços ---------------------------------------------------------------------------------------------------------------------------------
 
@@ -59,6 +62,8 @@ export type CallOrigin = 'bot' | 'chat_geral' | 'rotina';
 export interface UsageCall {
   runId: string;
   conversationId: string;
+  /** Agente dono da conversa; nulo nas chamadas históricas do antigo Chat geral. */
+  botId: string | null;
   origin: CallOrigin;
   model: string;
   category: CallCategory;
@@ -78,7 +83,7 @@ export interface UsageCall {
  */
 export async function readUsageCalls(db: Queryable, { since, until, timeZone }: { since: Date; until: Date; timeZone: string }): Promise<UsageCall[]> {
   const { rows } = await db.query<{
-    run_id: string; conversation_id: string; origin: CallOrigin; model: string; category: CallCategory;
+    run_id: string; conversation_id: string; bot_id: string | null; origin: CallOrigin; model: string; category: CallCategory;
     input_tokens: string; cached_tokens: string | null; cache_write_tokens: string | null; output_tokens: string | null; reasoning_tokens: string | null; created_at: Date; day: string;
   }>(
     `WITH ordered AS (
@@ -87,7 +92,7 @@ export async function readUsageCalls(db: Queryable, { since, until, timeZone }: 
               lag(u.created_at) OVER (PARTITION BY u.conversation_id ORDER BY u.created_at, u.id) AS prev_conv_at
          FROM model_call_usage u
      )
-     SELECT o.run_id::text, o.conversation_id::text, o.model, o.input_tokens::text, o.cached_tokens::text, o.cache_write_tokens::text, o.output_tokens::text, o.reasoning_tokens::text, o.created_at,
+     SELECT o.run_id::text, o.conversation_id::text, c.bot_id::text, o.model, o.input_tokens::text, o.cached_tokens::text, o.cache_write_tokens::text, o.output_tokens::text, o.reasoning_tokens::text, o.created_at,
             to_char(o.created_at AT TIME ZONE $3, 'YYYY-MM-DD') AS day,
             CASE WHEN r.routine_id IS NOT NULL OR r.routine_name IS NOT NULL THEN 'rotina' WHEN c.bot_id IS NULL THEN 'chat_geral' ELSE 'bot' END AS origin,
             CASE
@@ -111,7 +116,7 @@ export async function readUsageCalls(db: Queryable, { since, until, timeZone }: 
     [since, until, timeZone, HOT_GAP_MINUTES, ABRIR_GRUPO, DISCOVER_TOOLS],
   );
   return rows.map((row) => ({
-    runId: row.run_id, conversationId: row.conversation_id, origin: row.origin, model: row.model, category: row.category,
+    runId: row.run_id, conversationId: row.conversation_id, botId: row.bot_id, origin: row.origin, model: row.model, category: row.category,
     inputTokens: Number(row.input_tokens), cachedTokens: row.cached_tokens === null ? null : Number(row.cached_tokens),
     cacheWriteTokens: row.cache_write_tokens === null ? null : Number(row.cache_write_tokens),
     outputTokens: row.output_tokens === null ? 0 : Number(row.output_tokens), reasoningTokens: row.reasoning_tokens === null ? null : Number(row.reasoning_tokens),
@@ -170,7 +175,7 @@ export interface CostTotals {
 }
 
 /** Totais vazios, ponto de partida de cada grupo. */
-const emptyTotals = (): CostTotals => ({ calls: 0, inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, callsWithoutCacheData: 0, reasoningTokens: 0, reportedOutputTokens: 0, callsWithoutReasoningData: 0, uncachedUsd: 0, cachedUsd: 0, cacheWriteUsd: 0, outputUsd: 0, totalUsd: 0, missedCacheUsd: 0 });
+export const emptyTotals = (): CostTotals => ({ calls: 0, inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, callsWithoutCacheData: 0, reasoningTokens: 0, reportedOutputTokens: 0, callsWithoutReasoningData: 0, uncachedUsd: 0, cachedUsd: 0, cacheWriteUsd: 0, outputUsd: 0, totalUsd: 0, missedCacheUsd: 0 });
 
 /** Soma um valor em US$ preservando a nulidade: um grupo com uma chamada sem preço não tem custo confiável. */
 const addUsd = (sum: number | null, value: number | null): number | null => (sum === null || value === null ? null : sum + value);

@@ -1,6 +1,6 @@
 'use client';
 
-// Indicador de contexto do composer para bot, Chat geral e abertura (Início) (phase 8; ação única "Compactar agora" desde a phase 9, F6).
+// Indicador de contexto do composer da conversa do agente e do Início (phase 8; ação única "Compactar agora" desde a phase 9, F6).
 //
 // Só a bola de ocupação fica visível, à esquerda do seletor de modelo; o clique abre um dropdown compacto com o essencial: percentual de uso da janela, avisos,
 // o estado de uma compactação em andamento e a única ação do painel, o botão textual "Compactar agora" (resume a conversa antiga com o modelo e consome tokens;

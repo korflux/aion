@@ -6,7 +6,7 @@
 // Quem chama (o `DocActor` é contexto interno confiável, nunca vem de argumento do modelo nem do corpo HTTP):
 // - `{ kind: 'owner' }`: a API do dono. Vê e altera todos os docs, compartilha e exclui sem aprovação (a tela confirma).
 // - `{ kind: 'bot', botId }`: a ferramenta, com o bot da EXECUÇÃO. Só enxerga os docs compartilhados com ele; o resto (id inexistente ou sem acesso) responde igual, `DOC_NOT_FOUND`,
-//   sem revelar se o doc existe (A13). Não compartilha, não renomeia e só exclui com a prova de aprovação (`DOC_ACTIONS.delete`). O Chat geral não tem ator: qualquer outro
+//   sem revelar se o doc existe (A13). Não compartilha, não renomeia e só exclui com a prova de aprovação (`DOC_ACTIONS.delete`). Qualquer outro
 //   `kind` é recusado (`DOC_ACCESS_DENIED`).
 //
 // Regras:
@@ -84,7 +84,7 @@ import { canonicalJSON } from '../tables/queries';
  */
 export const DOC_MUTATION_LOCK = 7_265_341_060;
 
-/** Quem age sobre o doc: o dono (API) ou o bot da execução (ferramenta). Qualquer outro `kind` (Chat geral) é recusado em toda operação. */
+/** Quem age sobre o doc: o dono (API) ou o bot da execução (ferramenta). Qualquer outro `kind` é recusado em toda operação. */
 export type DocActor = { kind: 'owner' } | { kind: 'bot'; botId: string };
 /** Origem da requisição, para a auditoria (só a API a conhece). */
 export interface DocOrigin {
@@ -442,7 +442,7 @@ export class DocService {
   // Internos
   // ---------------------------------------------------------------------------------------------
 
-  /** O ator tem de ser o dono ou um bot com id válido; o Chat geral (ou qualquer outra coisa) nunca ganha acesso por assinatura. */
+  /** O ator tem de ser o dono ou um bot com id válido; qualquer outra coisa nunca ganha acesso por assinatura. */
   private assertActor(actor: DocActor): void {
     if (actor.kind !== 'owner' && actor.kind !== 'bot') throw new DomainError('DOC_ACCESS_DENIED');
     if (actor.kind === 'bot' && !docIdSchema.safeParse(actor.botId).success) throw new DomainError('DOC_ACCESS_DENIED');

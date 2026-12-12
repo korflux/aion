@@ -1,36 +1,38 @@
-// E2E de Artefatos (phase 14, passo 8; ART-01, DOC-01 a DOC-04, UI-04; A1 a A8, A11, A15, A17 a A20, A29 a A31, A35) no navegador real, contra a pilha de produção (Postgres, API, worker, Next e proxy) com o
-// OpenCode Go e o Composio FALSOS. Os bots escrevem pelo worker real: o marcador `tableMarker(<ferramenta>, <argumentos>)` do provedor falso faz o modelo chamar exatamente aquela ferramenta
-// (`doc_create`, `doc_append`, `table_write`) uma vez, e a atividade, o `artifacts` do dado dela e o cartão da conversa nascem do código de produção. O dono escreve pela tela e pela API do dono.
+// E2E de docs e tabelas como artefatos (phase 14, passo 8; ART-01, DOC-01 a DOC-04, UI-04; A1 a A8, A11, A15, A17 a A20, A29 a A31, A35), já no desenho do plano "agentes com perfil": a área
+// global Artefatos saiu, cada agente tem a própria Biblioteca (`/bots/:id/biblioteca`), os itens sem agente ficam em Configurações → Atividade e armazenamento ("Itens sem agente") e as páginas
+// próprias são `/docs/:id` e `/tabelas/:id`, com o Início como pai fixo. Roda no navegador real, contra a pilha de produção (Postgres, API, worker, Next e proxy) com o OpenCode Go e o Composio
+// FALSOS. Os bots escrevem pelo worker real: o marcador `tableMarker(<ferramenta>, <argumentos>)` do provedor falso faz o modelo chamar exatamente aquela ferramenta (`doc_create`, `doc_append`,
+// `table_write`) uma vez, e a atividade, o `artifacts` do dado dela e o cartão da conversa nascem do código de produção. O dono escreve pela tela e pela API do dono.
 //
 // O QUE ESTE ARQUIVO PROVA, POR TESTE
-//   1. Lista (A1, A29): tipo, bots e título nos dois tipos; filtros por tipo, por bot (com "Sem bot") e a busca (sem caixa e sem acento); vazio de filtro; "Compartilhar" por item; "Novo doc" e "Nova tabela"
-//      (esta pede o bot) com os limites de título do A8.
-//   2. Vazio (A2): a frase que explica o que são artefatos. O banco da pilha é um só e guarda as tabelas de todos os specs, então o vazio global vem de uma resposta simulada das duas leituras de artefatos da
-//      lista, tabelas e docs (`page.route`; os bots ficam reais), no mesmo molde dos vazios de `home.spec.ts`; a tela é a de produção.
-//   3. Navegação (A3, A31): sem "Tabelas do bot", sem "Tabelas" no menu e em Configurações; "Artefatos" pelo cabeçalho, pelo menu e por Configurações (o Início não tem mais o atalho, phase 18); a barra do celular segue com quatro abas; o
-//      "Voltar" leva ao pai fixo; as duas listas antigas respondem 308 com a query string e as páginas próprias das tabelas continuam, com "Voltar" para Artefatos.
+//   1. Biblioteca (A1, A29): tipo e título dos docs e tabelas do agente, só os dele; filtro por tipo e busca sem caixa; vazio de filtro; os sem agente em "Itens sem agente"; "Compartilhar" na página
+//      própria do doc e da tabela (o doc compartilhado passa a aparecer na Biblioteca do outro agente); "Novo doc" e "Nova tabela" (o agente já marcado) com os limites de título do A8.
+//   2. Vazio (A2): a frase da Biblioteca vazia de um agente novo (a lista é por agente, então o vazio é real, sem resposta simulada).
+//   3. Navegação (A3, A31): sem "Tabelas do bot" nem "Artefatos"; "Biblioteca" pelo cabeçalho e pelo menu da conversa, com "Voltar" ao perfil; Configurações sem Artefatos e com "Itens sem agente"; os
+//      endereços antigos (listas e páginas de Artefatos e de tabelas) respondem 308 para os novos com a query string, e a página própria da tabela tem "Voltar" para o Início.
 //   4. Doc (A8, A17 a A20): leitura que não interpreta HTML nem imagem; o editor visual com cada elemento GFM; "Ver Markdown" sem digitar que não é alteração; Salvar sem alteração que não chama a API;
 //      edição pelo texto cru; limites de título e de texto com a mensagem e nada gravado; "Baixar .md" igual ao gravado; guarda "Descartar alterações?".
 //   5. Conflito e histórico (A11, A15): o bot grava a versão seguinte enquanto o dono edita; o texto do dono continua na tela e a versão do bot continua gravada; restaurar cria versão nova.
 //   6. Conversa e painel (A4 a A7, A30): um cartão por artefato por resposta (e dois cartões numa resposta que cria o doc e altera a tabela duas vezes), sem cartão de sistema nem aviso a mais; o painel ao
 //      lado no desktop (conversa utilizável, "Fechar painel", Voltar do navegador, link direto), a tela cheia em 375 px ("Voltar" à mesma conversa), a tabela embutida e "Abrir em tela inteira".
-//   A30: lista, vazio, cartão, painel com doc em leitura, painel com doc em edição, painel com tabela e aviso de conflito, cada um em 1280 e 375 px, com axe e sem rolagem horizontal (`proveScreen`).
+//   A30: Biblioteca, vazio, cartão, painel com doc em leitura, painel com doc em edição, painel com tabela e aviso de conflito, cada um em 1280 e 375 px, com axe e sem rolagem horizontal (`proveScreen`).
 //   7. Aprovação da exclusão de doc (A35, decisão 23): o bot pede `doc_delete` de um doc "Plano" com acesso, o worker real pausa na aprovação, e o título "Plano" aparece ao lado da ação no cartão da conversa
-//      (pendente e respondido) e na linha abaixo da ação em "Aguardando você", em Aprovações (decisão do dono, 29/10/2026); o cartão de exclusão de registros de tabela segue com o nome da tabela. A30 nessas telas, em 1280 e 375 px.
+//      (pendente e respondido) e na linha abaixo da ação em "Aguardando você", no Início (a tela Aprovações saiu); o cartão de exclusão de registros de tabela segue com o nome da tabela. A30 nessas
+//      telas, em 1280 e 375 px.
 //
 // UMA RESPOSTA COM TRÊS CHAMADAS (A4). O provedor falso faz uma chamada por mensagem, então a resposta "cria o doc e altera a tabela duas vezes" são três respostas reais (três execuções). O teste prova
 // as três reais (um cartão por artefato em cada) e, para o cartão ÚNICO por artefato por resposta, relê a conversa com as três atividades sob a MESMA execução (`page.route` reescreve só o `runId`
 // das atividades que já trazem `artifacts`, no snapshot): a tela agrupa o que o worker gravou, e o agrupamento em si é provado em `thread.test.tsx`.
 //
-// Estado global: a lista de Artefatos mostra TODAS as tabelas e docs do banco único, então cada teste cria bots e artefatos próprios (`uniqueBotName`) e conta pelo filtro de bot, nunca pelo total. O arquivo é
-// serial e roda no projeto `chromium-tables`, junto de `tables.spec.ts`, antes do Início e do TOTP.
+// Estado global: o banco é único para todos os specs, então cada teste cria bots e artefatos próprios (`uniqueBotName`) e confere pela Biblioteca do próprio agente; "Itens sem agente" reúne os sem
+// agente de todos os specs, e ali o teste só procura os próprios pelo título, nunca conta o total. O arquivo é serial e roda no projeto `chromium-tables`, junto de `tables.spec.ts`, antes do Início e do TOTP.
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { DataTable, Doc, DocSummary, DocVersionList, TableColumnInput } from '@aion/shared';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { tableMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import { E2E_PORTS } from '../../../tests/support/e2e-env';
-import { ORIGIN, apiHeaders, attachShot, backLink, contentOf, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, tabBarOf, test, uniqueBotName, watchPage } from './support/fixtures';
+import { ORIGIN, apiHeaders, attachShot, backLink, contentOf, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, openHomePending, openSettings, test, uniqueBotName, watchPage } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -60,7 +62,7 @@ const unique = (title: string): string => uniqueBotName(title);
 
 async function createBot(page: Page, headers: Headers, name: string): Promise<Bot> {
   const unified = unique(name);
-  const response = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unified, color: '#60A5FA', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
+  const response = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unified, color: '#60A5FA', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
   expect(response.status(), `criar o bot ${unified}`).toBe(201);
   return { id: ((await response.json()) as { id: string }).id, name: unified };
 }
@@ -170,10 +172,14 @@ async function proveBothWidths(page: Page, info: TestInfo, name: string): Promis
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-// 1. Lista (A1, A29)
+// 1. Biblioteca do agente e itens sem agente (A1, A29)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-test('A1: a lista junta tabelas e docs com tipo, título e bots, e os filtros por tipo, por bot (com "Sem bot") e a busca reduzem a lista; Compartilhar, Novo doc e Nova tabela (A29)', async ({ page }, info) => {
+/** Os itens da Biblioteca aberta e o item pelo título (o nome acessível do link junta título, tipo e data). */
+const libraryList = (page: Page) => page.getByRole('list', { name: 'Itens da Biblioteca' });
+const libraryItem = (page: Page, title: string) => libraryList(page).getByRole('link').filter({ hasText: title });
+
+test('A1: a Biblioteca do agente junta os docs e as tabelas dele com tipo e título, e o filtro por tipo e a busca reduzem a lista; os sem agente ficam em Itens sem agente; Compartilhar na página própria, Novo doc e Nova tabela (A29)', async ({ page }, info) => {
   test.setTimeout(180_000);
   const problems = watchPage(page);
   const headers = await start(page);
@@ -182,86 +188,83 @@ test('A1: a lista junta tabelas e docs com tipo, título e bots, e os filtros po
   const alphaTable = await createTable(page, headers, alpha.id, unique('Art Tabela de Alfa'));
   const betaTable = await createTable(page, headers, beta.id, unique('Art Tabela de Beta'));
   const alphaDoc = await createDoc(page, headers, unique('Art Doc de Alfa'), '# Alfa', [alpha.id]);
-  const looseDoc = await createDoc(page, headers, unique('Art Relatório sem bot'), '# Solto', []);
-  const row = (title: string) => page.getByRole('listitem').filter({ has: page.getByRole('link', { name: title, exact: true }) });
-  const link = (title: string) => page.getByRole('link', { name: title, exact: true });
-  const kindGroup = page.getByRole('group', { name: 'Tipo de artefato' });
-  const botFilter = page.getByRole('combobox', { name: 'Filtrar por bot', exact: true });
+  const looseDoc = await createDoc(page, headers, unique('Art Relatório sem agente'), '# Solto', []);
+  const item = (title: string) => libraryItem(page, title);
+  const kindGroup = page.getByRole('group', { name: 'Tipo', exact: true });
   const search = page.getByRole('searchbox', { name: 'Buscar pelo título' });
 
   await page.setViewportSize(DESKTOP);
-  await page.goto('/artefatos');
-  await expect(page.getByRole('heading', { level: 1, name: 'Artefatos' })).toBeVisible();
-  // Os quatro, com tipo e bots (A1): a tabela e o doc de cada bot, e o doc sem bot diz "Sem bot".
-  for (const title of [alphaTable.name, betaTable.name, alphaDoc.title, looseDoc.title]) await expect(link(title)).toBeVisible();
-  await expect(row(alphaTable.name)).toContainText('Tabela');
-  await expect(row(alphaTable.name)).toContainText(alpha.name);
-  await expect(row(alphaDoc.title)).toContainText('Doc');
-  await expect(row(alphaDoc.title)).toContainText(alpha.name);
-  await expect(row(looseDoc.title)).toContainText('Sem bot');
-  await expect(link(alphaTable.name)).toHaveAttribute('href', `/artefatos/tabelas/${alphaTable.id}`);
-  await expect(link(alphaDoc.title)).toHaveAttribute('href', `/artefatos/docs/${alphaDoc.id}`);
+  await page.goto(`/bots/${alpha.id}/biblioteca`);
+  await expect(page.getByRole('heading', { level: 1, name: `Biblioteca de ${alpha.name}` })).toBeVisible();
+  // A tabela e o doc do Alfa, com o tipo e o link da página própria; a tabela do Beta e o doc sem agente não estão na Biblioteca do Alfa.
+  for (const title of [alphaTable.name, alphaDoc.title]) await expect(item(title)).toBeVisible();
+  await expect(item(alphaTable.name)).toContainText('Tabela');
+  await expect(item(alphaDoc.title)).toContainText('Doc');
+  await expect(item(alphaTable.name)).toHaveAttribute('href', `/tabelas/${alphaTable.id}`);
+  await expect(item(alphaDoc.title)).toHaveAttribute('href', `/docs/${alphaDoc.id}`);
+  await expect(item(betaTable.name)).toHaveCount(0);
+  await expect(item(looseDoc.title)).toHaveCount(0);
+  // O filtro "por bot" e a coluna de bots de cada linha saíram com a área Artefatos: cada agente tem a própria Biblioteca, provada aqui pela do Alfa e, abaixo, pela do Beta.
 
-  // Filtro por tipo: "Docs" tira as tabelas, "Tabelas" tira os docs, "Todos" devolve tudo.
+  // Filtro por tipo: "Docs" tira as tabelas, "Tabelas" tira os docs, "Tudo" devolve tudo.
   await kindGroup.getByRole('button', { name: 'Docs', exact: true }).click();
   await expect(kindGroup.getByRole('button', { name: 'Docs', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await expect(link(alphaDoc.title)).toBeVisible();
-  await expect(link(looseDoc.title)).toBeVisible();
-  await expect(link(alphaTable.name)).toHaveCount(0);
-  await expect(link(betaTable.name)).toHaveCount(0);
+  await expect(item(alphaDoc.title)).toBeVisible();
+  await expect(item(alphaTable.name)).toHaveCount(0);
   await kindGroup.getByRole('button', { name: 'Tabelas', exact: true }).click();
-  await expect(link(alphaTable.name)).toBeVisible();
-  await expect(link(alphaDoc.title)).toHaveCount(0);
-  await kindGroup.getByRole('button', { name: 'Todos', exact: true }).click();
-  await expect(link(alphaDoc.title)).toBeVisible();
+  await expect(item(alphaTable.name)).toBeVisible();
+  await expect(item(alphaDoc.title)).toHaveCount(0);
+  await kindGroup.getByRole('button', { name: 'Tudo', exact: true }).click();
+  await expect(item(alphaDoc.title)).toBeVisible();
 
-  // Filtro por bot: só os do Alfa; "Sem bot" só o doc solto; os dois filtros juntos (bot e tipo) cruzam.
-  await botFilter.selectOption({ label: alpha.name });
-  await expect(link(alphaTable.name)).toBeVisible();
-  await expect(link(alphaDoc.title)).toBeVisible();
-  await expect(link(betaTable.name)).toHaveCount(0);
-  await expect(link(looseDoc.title)).toHaveCount(0);
-  await kindGroup.getByRole('button', { name: 'Docs', exact: true }).click();
-  await expect(link(alphaDoc.title)).toBeVisible();
-  await expect(link(alphaTable.name)).toHaveCount(0);
-  await kindGroup.getByRole('button', { name: 'Todos', exact: true }).click();
-  await botFilter.selectOption({ label: 'Sem bot' });
-  await expect(link(looseDoc.title)).toBeVisible();
-  await expect(link(alphaDoc.title)).toHaveCount(0);
-  await expect(link(alphaTable.name)).toHaveCount(0);
+  // Busca pelo título, sem caixa nem acento ("DOC DE ALFA" acha "Doc de Alfa"; "TÁBELA" acha "Tabela"), e o vazio do filtro.
+  await search.fill('DOC DE ALFA');
+  await expect(item(alphaDoc.title)).toBeVisible();
+  await expect(item(alphaTable.name)).toHaveCount(0);
+  await search.fill('TÁBELA DE ALFA');
+  await expect(item(alphaTable.name)).toBeVisible();
+  await expect(item(alphaDoc.title)).toHaveCount(0);
+  await search.fill('título que nenhum item tem');
+  await expect(page.getByText('Nada encontrado com esse filtro.')).toBeVisible();
+  // "Limpar filtros" saiu com a área Artefatos: o dono apaga a busca, e a lista volta.
+  await search.fill('');
+  await expect(item(alphaDoc.title)).toBeVisible();
+  await expect(item(alphaTable.name)).toBeVisible();
 
-  // Busca pelo título, sem caixa e sem acento ("relatorio" acha "Relatório"), e o vazio do filtro com "Limpar filtros".
-  await botFilter.selectOption('all');
-  await search.fill('RELATORIO sem');
-  await expect(link(looseDoc.title)).toBeVisible();
-  await expect(link(alphaDoc.title)).toHaveCount(0);
-  await search.fill('título que nenhum artefato tem');
-  await expect(page.getByText('Nenhum artefato com estes filtros.')).toBeVisible();
-  await page.getByRole('button', { name: 'Limpar filtros' }).click();
-  await expect(search).toHaveValue('');
-  await expect(link(alphaDoc.title)).toBeVisible();
+  // A30: a Biblioteca do Alfa, em 1280 e 375 px.
+  await proveBothWidths(page, info, 'biblioteca');
 
-  // A30: a lista (com o recorte do Alfa, para a captura mostrar linhas de verdade), em 1280 e 375 px.
-  await botFilter.selectOption({ label: alpha.name });
-  await expect(link(alphaTable.name)).toBeVisible();
-  await proveBothWidths(page, info, 'lista');
+  // O doc sem agente não está em Biblioteca nenhuma: aparece em Configurações → Atividade e armazenamento, "Itens sem agente", com o link da página própria (antes, o filtro "Sem bot").
+  const settings = await openSettings(page, 'dados');
+  const orphans = settings.getByRole('region', { name: 'Itens sem agente' });
+  const orphan = (title: string) => orphans.getByRole('link').filter({ hasText: title });
+  await expect(orphan(looseDoc.title)).toBeVisible();
+  await expect(orphan(looseDoc.title)).toContainText('Doc');
+  await expect(orphan(looseDoc.title)).toHaveAttribute('href', `/docs/${looseDoc.id}`);
+  await expect(orphan(alphaDoc.title)).toHaveCount(0);
+  await expect(orphan(alphaTable.name)).toHaveCount(0);
 
-  // "Compartilhar" por item (A29), agora também para docs: acrescentar o Beta ao doc do Alfa muda o doc e a linha.
-  await botFilter.selectOption('all');
-  await page.getByRole('button', { name: `Compartilhar ${alphaDoc.title}`, exact: true }).click();
+  // "Compartilhar" (A29), agora na página própria do doc: acrescentar o Beta ao doc do Alfa muda o doc, e ele passa a aparecer na Biblioteca do Beta.
+  await page.goto(`/docs/${alphaDoc.id}`);
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: `Compartilhar · ${alphaDoc.title}`, exact: true });
   await expect(drawer.getByRole('checkbox', { name: alpha.name, exact: true })).toBeChecked();
   await drawer.getByRole('checkbox', { name: beta.name, exact: true }).check();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
   expect((await readDoc(page, headers, alphaDoc.id)).botIds.sort()).toEqual([alpha.id, beta.id].sort());
-  await expect(row(alphaDoc.title)).toContainText(beta.name);
-  // E a tabela, pelo mesmo botão (A29: o compartilhamento de tabela não se perdeu na lista única).
-  await page.getByRole('button', { name: `Compartilhar ${alphaTable.name}`, exact: true }).click();
+  await page.goto(`/bots/${beta.id}/biblioteca`);
+  await expect(item(alphaDoc.title)).toBeVisible();
+  await expect(item(betaTable.name)).toBeVisible();
+  await expect(item(alphaTable.name)).toHaveCount(0);
+  // E a tabela, pelo mesmo botão na página própria dela (A29: o compartilhamento de tabela não se perdeu).
+  await page.goto(`/tabelas/${alphaTable.id}`);
+  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
   await expect(page.getByRole('dialog', { name: `Compartilhar · ${alphaTable.name}`, exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // "Novo doc": o título vazio e o de 121 caracteres são recusados com a mensagem e nada é criado; o de 120 cria e abre a página do doc (A8).
+  // "Novo doc" na Biblioteca do Alfa: o título vazio e o de 121 caracteres são recusados com a mensagem e nada é criado; o de 120 cria, com o Alfa já marcado, e abre a página do doc (A8).
+  await page.goto(`/bots/${alpha.id}/biblioteca`);
   const docsBefore = (await docsOfBot(page, headers, alpha.id)).length;
   await page.getByRole('button', { name: 'Novo doc', exact: true }).click();
   const newDoc = page.getByRole('dialog', { name: 'Novo doc', exact: true });
@@ -274,26 +277,29 @@ test('A1: a lista junta tabelas e docs com tipo, título e bots, e os filtros po
   const longTitle = unique('Art Doc com título no limite ').padEnd(120, 'x');
   expect(longTitle).toHaveLength(120);
   await newDoc.getByLabel('Título', { exact: true }).fill(longTitle);
-  await newDoc.getByRole('checkbox', { name: alpha.name, exact: true }).check();
+  await expect(newDoc.getByRole('checkbox', { name: alpha.name, exact: true }), 'a Biblioteca abre o diálogo com o agente marcado').toBeChecked();
   await newDoc.getByRole('button', { name: 'Criar doc' }).click();
-  await expect(page).toHaveURL(/\/artefatos\/docs\/[0-9a-f-]{36}$/);
+  await expect(page).toHaveURL(/\/docs\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { level: 1, name: longTitle })).toBeVisible();
   await expect(page.getByText('Este doc ainda está vazio.')).toBeVisible();
-  const created = (await docsOfBot(page, headers, alpha.id)).find((item) => item.title === longTitle);
+  const created = (await docsOfBot(page, headers, alpha.id)).find((doc) => doc.title === longTitle);
   expect(created?.version).toBe(1);
   expect(created?.botIds).toEqual([alpha.id]);
 
-  // "Nova tabela" pede o bot (a lista única não é por bot): sem escolher, "Criar tabela" não habilita; com o bot, cria e abre a página da tabela.
-  await page.goto('/artefatos');
+  // "Nova tabela" na Biblioteca do Beta: o nome vazio não habilita "Criar tabela", o bot já vem escolhido (o agente da Biblioteca), e criar abre a página da tabela.
+  // O "sem escolher o bot, Criar tabela não habilita" saiu com a área Artefatos: aberto pela Biblioteca, o diálogo sempre nasce com o agente dela.
+  await page.goto(`/bots/${beta.id}/biblioteca`);
   await page.getByRole('button', { name: 'Nova tabela', exact: true }).click();
   const newTable = page.getByRole('dialog', { name: 'Nova tabela', exact: true });
-  const tableName = unique('Art Tabela criada na área');
-  await newTable.getByLabel('Nome', { exact: true }).fill(tableName);
   await expect(newTable.getByRole('button', { name: 'Criar tabela' })).toBeDisabled();
-  await newTable.getByLabel('Bot', { exact: true }).selectOption(beta.id);
+  await expect(newTable.getByLabel('Agente', { exact: true })).toHaveValue(beta.id);
+  const tableName = unique('Art Tabela criada na Biblioteca');
+  await newTable.getByLabel('Nome', { exact: true }).fill(tableName);
   await newTable.getByRole('button', { name: 'Criar tabela' }).click();
-  await expect(page).toHaveURL(/\/artefatos\/tabelas\/[0-9a-f-]{36}$/);
+  await expect(page).toHaveURL(/\/tabelas\/[0-9a-f-]{36}$/);
   await expect(page.getByRole('heading', { level: 1, name: tableName })).toBeVisible();
+  await page.goto(`/bots/${beta.id}/biblioteca`);
+  await expect(item(tableName)).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -301,16 +307,15 @@ test('A1: a lista junta tabelas e docs com tipo, título e bots, e os filtros po
 // 2. Estado vazio (A2)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-test('A2: sem nenhum artefato a área mostra a frase que explica o que são artefatos, em 1280 e 375 px', async ({ page }, info) => {
-  await start(page);
-  // O banco da pilha tem as tabelas de todos os specs: o "sem nenhum artefato" é a resposta das duas leituras de artefatos da lista (o catálogo de tabelas e os docs; os bots e o shell ficam reais), e a tela é a de produção.
-  await page.route('**/api/tables?*', (route) => route.fulfill({ json: { tables: [], nextCursor: null } }));
-  await page.route('**/api/docs', (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { docs: [] } }) : route.fallback()));
+test('A2: a Biblioteca de um agente sem docs, tabelas nem arquivos mostra a frase que explica o que aparece ali, em 1280 e 375 px', async ({ page }, info) => {
+  const headers = await start(page);
+  // A Biblioteca é por agente: um agente novo tem a Biblioteca vazia de verdade, sem resposta simulada.
+  const bot = await createBot(page, headers, 'Art Biblioteca vazia');
   await page.setViewportSize(DESKTOP);
-  await page.goto('/artefatos');
-  await expect(page.getByText('Artefatos são as tabelas e os docs que os bots criam e mantêm para você.')).toBeVisible();
-  await expect(page.getByRole('list', { name: 'Artefatos' })).toHaveCount(0);
-  await expect(page.getByRole('group', { name: 'Tipo de artefato' }), 'sem artefato não há filtros').toHaveCount(0);
+  await page.goto(`/bots/${bot.id}/biblioteca`);
+  await expect(page.getByText(`A Biblioteca de ${bot.name} está vazia. Docs, tabelas e arquivos do agente aparecem aqui.`)).toBeVisible();
+  await expect(libraryList(page)).toHaveCount(0);
+  // O "sem artefato não há filtros" saiu com a área Artefatos: a Biblioteca mostra o filtro por tipo e a busca sempre.
   await proveBothWidths(page, info, 'vazio');
 });
 
@@ -318,82 +323,98 @@ test('A2: sem nenhum artefato a área mostra a frase que explica o que são arte
 // 3. Navegação e endereços antigos (A3, A31)
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-test('A3: "Tabelas" saiu do cabeçalho, do menu e de Configurações; Artefatos entra por eles e por Configurações (o Início não tem mais o atalho), a barra do celular segue com quatro abas e o Voltar leva ao pai fixo', async ({ page }) => {
+test('A3: "Tabelas" e "Artefatos" saíram do cabeçalho, do menu e de Configurações; a Biblioteca entra pelo cabeçalho e pelo menu da conversa, com Voltar ao perfil; o Início não tem atalho e Configurações tem Itens sem agente', async ({ page }) => {
   const problems = watchPage(page);
   const headers = await start(page);
   const bot = await createBot(page, headers, 'Art Navegação');
+  const library = `/bots/${bot.id}/biblioteca`;
 
-  // Desktop: o ícone "Tabelas do bot" não existe mais; "Artefatos" leva à lista.
+  // Desktop: o ícone "Tabelas do bot" e o "Artefatos" não existem mais; "Biblioteca" leva à Biblioteca do agente.
   await page.setViewportSize(DESKTOP);
   await page.goto(`/bots/${bot.id}`);
-  await expect(page.getByRole('link', { name: 'Arquivos do bot', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Arquivos do agente', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Tabelas do bot' })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Artefatos', exact: true })).toHaveAttribute('href', '/artefatos');
+  await expect(page.getByRole('link', { name: 'Artefatos', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Biblioteca', exact: true })).toHaveAttribute('href', library);
 
-  // Celular: o menu "Mais ações do bot" tem Artefatos e não tem Tabelas; a barra inferior não existe na conversa.
+  // Celular: o menu "Mais ações do agente" tem Biblioteca e não tem Tabelas nem Artefatos.
   await page.setViewportSize(MOBILE);
   await page.goto(`/bots/${bot.id}`);
-  await page.getByRole('button', { name: 'Mais ações do bot', exact: true }).click();
+  await page.getByRole('button', { name: 'Mais ações do agente', exact: true }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'Tabelas', exact: true })).toHaveCount(0);
-  await expect(menu.getByRole('menuitem', { name: 'Artefatos', exact: true })).toHaveAttribute('href', '/artefatos');
-  await menu.getByRole('menuitem', { name: 'Artefatos', exact: true }).click();
-  await expect(page).toHaveURL(/\/artefatos$/);
-  await expect(page.getByRole('heading', { level: 1, name: 'Artefatos' })).toBeVisible();
-  // Artefatos não é aba: no celular não há barra inferior ali, e o "Voltar" leva ao pai fixo, o Início, onde a barra segue com as quatro abas.
-  await expect(tabBarOf(page)).toHaveCount(0);
-  await expect(backLink(page)).toHaveAttribute('href', '/');
+  await expect(menu.getByRole('menuitem', { name: 'Artefatos', exact: true })).toHaveCount(0);
+  await expect(menu.getByRole('menuitem', { name: 'Biblioteca', exact: true })).toHaveAttribute('href', library);
+  await menu.getByRole('menuitem', { name: 'Biblioteca', exact: true }).click();
+  await expect(page).toHaveURL(`${ORIGIN}${library}`);
+  await expect(page.getByRole('heading', { level: 1, name: `Biblioteca de ${bot.name}` })).toBeVisible();
+  // No celular o "Voltar" da Biblioteca leva ao pai fixo, o perfil do agente (`mobile-nav.ts`).
+  await expect(backLink(page)).toHaveAttribute('href', `/bots/${bot.id}/perfil`);
   await backLink(page).click();
-  await expect(page).toHaveURL(/\/$/);
-  await expect(tabBarOf(page)).toBeVisible();
-  expect(await tabBarOf(page).getByRole('link').evaluateAll((links) => links.map((item) => item.getAttribute('href')))).toEqual(['/', '/chats', '/rotinas', '/aprovacoes']);
-  // Phase 18 (A19): o Início não tem mais o atalho de Artefatos; a lista segue pelo menu da conversa e por Configurações.
+  await expect(page).toHaveURL(`${ORIGIN}/bots/${bot.id}/perfil`);
+  // Phase 18 (A19): o Início não tem atalho de Artefatos.
+  await page.goto('/');
   await expect(contentOf(page).getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
 
-  // Configurações → Atividade e arquivos: a entrada Tabelas não existe, a de Artefatos sim, e leva à lista.
+  // Configurações → Atividade e armazenamento: sem entrada de Tabelas nem de Artefatos, e com os itens sem agente no lugar do antigo "Sem bot".
   await page.setViewportSize(DESKTOP);
-  await page.goto('/configuracoes/atividade-e-arquivos');
-  await expect(page.getByRole('link', { name: /^Artefatos Consultar, compartilhar/ })).toHaveAttribute('href', '/artefatos');
-  await expect(page.getByRole('link', { name: /^Tabelas/ })).toHaveCount(0);
-  await page.getByRole('link', { name: /^Artefatos Consultar, compartilhar/ }).click();
-  await expect(page).toHaveURL(/\/artefatos$/);
+  const settings = await openSettings(page, 'dados');
+  await expect(settings.getByRole('region', { name: 'Itens sem agente' })).toBeVisible();
+  await expect(settings.getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
+  await expect(settings.getByRole('link', { name: /^Tabelas/ })).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 
-test('A31: as listas antigas de tabelas respondem 308 para Artefatos com a query string, e o link de uma tabela abre a página própria, cujo Voltar leva a Artefatos', async ({ page }, info) => {
+test('A31: os endereços antigos de Artefatos e de tabelas respondem 308 para os novos com a query string, e a página própria da tabela abre e tem Voltar para o Início', async ({ page }, info) => {
   test.setTimeout(120_000);
   const problems = watchPage(page);
   const headers = await start(page);
   const bot = await createBot(page, headers, 'Art Endereços');
   const table = await createTable(page, headers, bot.id, unique('Art Tabela endereçada'));
   await seedRecords(page, headers, table, ['Linha única']);
+  const doc = await createDoc(page, headers, unique('Art Doc endereçado'), '# Endereço', [bot.id]);
 
-  // O redirecionamento é do servidor web (antes do proxy e sem sessão): 308 permanente, com `?x=1` preservado, para as duas listas antigas.
-  for (const path of [`/bots/${bot.id}/tabelas?x=1`, '/configuracoes/tabelas?x=1']) {
+  // O redirecionamento é do servidor web (antes do proxy e sem sessão): 308 permanente para cada endereço antigo, com `?x=1` preservado (`AGENT_AREA_REDIRECTS` em `next.config.ts`).
+  const redirects: readonly (readonly [string, string])[] = [
+    [`/bots/${bot.id}/tabelas?x=1`, `/bots/${bot.id}/biblioteca?x=1`],
+    ['/configuracoes/tabelas?x=1', '/?config=dados&x=1'],
+    ['/artefatos?x=1', '/?x=1'],
+    [`/artefatos/docs/${doc.id}?x=1`, `/docs/${doc.id}?x=1`],
+    [`/artefatos/tabelas/${table.id}?x=1`, `/tabelas/${table.id}?x=1`],
+    [`/bots/${bot.id}/tabelas/${table.id}?x=1`, `/tabelas/${table.id}?x=1`],
+    [`/configuracoes/tabelas/${table.id}?x=1`, `/tabelas/${table.id}?x=1`],
+  ];
+  for (const [path, target] of redirects) {
     const response = await page.request.get(`${ORIGIN}${path}`, { maxRedirects: 0 });
     expect(response.status(), path).toBe(308);
+    // O Next junta a query do destino (`config=dados`) à que chegou, numa ordem própria: compara o caminho e o conjunto de parâmetros.
     const location = new URL(response.headers().location!, ORIGIN);
-    expect(location.pathname + location.search, path).toBe('/artefatos?x=1');
+    const expected = new URL(target, ORIGIN);
+    expect(location.pathname, path).toBe(expected.pathname);
+    expect([...location.searchParams].sort(), path).toEqual([...expected.searchParams].sort());
   }
-  // No navegador, o mesmo link cai na lista de Artefatos.
+  // No navegador, a lista antiga de tabelas do bot cai na Biblioteca dele, e a de Configurações na seção Atividade e armazenamento do modal.
   await page.setViewportSize(DESKTOP);
   await page.goto(`/bots/${bot.id}/tabelas?x=1`);
-  await expect(page).toHaveURL(`${ORIGIN}/artefatos?x=1`);
-  await expect(page.getByRole('heading', { level: 1, name: 'Artefatos' })).toBeVisible();
+  await expect(page).toHaveURL(`${ORIGIN}/bots/${bot.id}/biblioteca?x=1`);
+  await expect(page.getByRole('heading', { level: 1, name: `Biblioteca de ${bot.name}` })).toBeVisible();
   await page.goto('/configuracoes/tabelas?x=1');
-  await expect(page).toHaveURL(`${ORIGIN}/artefatos?x=1`);
+  await expect(page.getByRole('dialog').getByRole('heading', { level: 2, name: 'Atividade e armazenamento', exact: true }).first()).toBeVisible();
+  expect(new URL(page.url()).pathname).toBe('/');
+  expect(new URL(page.url()).searchParams.get('config')).toBe('dados');
 
-  // O link salvo de UMA tabela continua valendo (as duas páginas próprias antigas e a canônica) e, no celular, o "Voltar" leva a Artefatos.
-  for (const path of [`/bots/${bot.id}/tabelas/${table.id}`, `/configuracoes/tabelas/${table.id}`, `/artefatos/tabelas/${table.id}`]) {
+  // O link salvo de UMA tabela continua valendo (as três páginas antigas levam à canônica) e, no celular, o "Voltar" leva ao Início.
+  for (const path of [`/bots/${bot.id}/tabelas/${table.id}`, `/configuracoes/tabelas/${table.id}`, `/artefatos/tabelas/${table.id}`, `/tabelas/${table.id}`]) {
     await page.setViewportSize(MOBILE);
     await page.goto(path);
+    await expect(page, path).toHaveURL(`${ORIGIN}/tabelas/${table.id}`);
     await expect(page.getByRole('heading', { level: 1, name: table.name })).toBeVisible();
     await expect(page.getByRole('button', { name: /Linha única/ })).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Voltar', exact: true }).last(), path).toHaveAttribute('href', '/artefatos');
+    await expect(page.getByRole('link', { name: 'Voltar', exact: true }).last(), path).toHaveAttribute('href', '/');
   }
   await page.getByRole('link', { name: 'Voltar', exact: true }).last().click();
-  await expect(page).toHaveURL(/\/artefatos$/);
-  await attachShot(page, info, 'A31-voltar-para-artefatos-375');
+  await expect(page).toHaveURL(`${ORIGIN}/`);
+  await attachShot(page, info, 'A31-voltar-para-inicio-375');
   expect(problems).toEqual([]);
 });
 
@@ -458,7 +479,7 @@ test('A19: o HTML e a imagem do texto do doc não são interpretados na leitura 
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   await page.setViewportSize(DESKTOP);
-  await page.goto(`/artefatos/docs/${doc.id}`);
+  await page.goto(`/docs/${doc.id}`);
   const reading = page.getByRole('region', { name: 'Texto do doc' });
   await expect(reading.getByRole('heading', { level: 1, name: 'Documento não confiável' })).toBeVisible();
   // Leitura: nenhum elemento `script` nem `img` no texto, o HTML cru some e a imagem some (a sintaxe não vira nada); o link tem `noopener`.
@@ -497,7 +518,7 @@ test('A17, A18, A20: o editor visual mostra cada elemento GFM, abrir e salvar se
     if (request.url().includes('/api/docs/') && request.method() !== 'GET') writes.push(`${request.method()} ${new URL(request.url()).pathname}`);
   });
   await page.setViewportSize(DESKTOP);
-  await page.goto(`/artefatos/docs/${doc.id}`);
+  await page.goto(`/docs/${doc.id}`);
   const reading = page.getByRole('region', { name: 'Texto do doc' });
   await expect(reading.getByRole('heading', { level: 1, name: 'Plano de lançamento' })).toBeVisible();
 
@@ -582,7 +603,7 @@ test('A8: o título de 120 caracteres grava e o de 121 e o vazio são recusados 
     if (request.url().includes('/api/docs/') && request.method() !== 'GET') writes.push(request.method());
   });
   await page.setViewportSize(DESKTOP);
-  await page.goto(`/artefatos/docs/${doc.id}`);
+  await page.goto(`/docs/${doc.id}`);
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   const title = page.getByRole('textbox', { name: 'Título do doc' });
   const save = page.getByRole('button', { name: 'Salvar', exact: true });
@@ -627,7 +648,7 @@ test('o texto não salvo pede confirmação antes de descartar (Cancelar e Volta
   const headers = await start(page);
   const doc = await createDoc(page, headers, unique('Art Doc descarte'), 'texto salvo', []);
   await page.setViewportSize(DESKTOP);
-  await page.goto(`/artefatos/docs/${doc.id}`);
+  await page.goto(`/docs/${doc.id}`);
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   await page.getByRole('button', { name: 'Ver Markdown', exact: true }).click();
   const raw = page.getByRole('textbox', { name: 'Texto do doc em Markdown' });
@@ -638,11 +659,11 @@ test('o texto não salvo pede confirmação antes de descartar (Cancelar e Volta
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Continuar editando' }).click();
   await expect(raw).toHaveValue('texto não salvo');
-  // "Voltar" da página também pergunta, e descartar sai para Artefatos sem gravar.
+  // "Voltar" da página também pergunta, e descartar sai para o Início (o pai fixo da página do doc) sem gravar.
   await page.getByRole('link', { name: 'Voltar', exact: true }).first().click();
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Descartar alterações' }).click();
-  await expect(page).toHaveURL(/\/artefatos$/);
+  await expect(page).toHaveURL(`${ORIGIN}/`);
   expect((await readDoc(page, headers, doc.id)).content).toBe('texto salvo');
 });
 
@@ -659,7 +680,7 @@ test('A11 e A15: o bot grava a versão seguinte enquanto o dono edita e o confli
   expect(doc.version).toBe(1);
   expect(doc.updatedBy).toBe('bot');
   await page.setViewportSize(DESKTOP);
-  await page.goto(`/artefatos/docs/${doc.id}`);
+  await page.goto(`/docs/${doc.id}`);
   await page.getByRole('button', { name: 'Editar', exact: true }).click();
   await page.getByRole('button', { name: 'Ver Markdown', exact: true }).click();
   const raw = page.getByRole('textbox', { name: 'Texto do doc em Markdown' });
@@ -693,7 +714,7 @@ test('A11 e A15: o bot grava a versão seguinte enquanto o dono edita e o confli
   await page.getByRole('button', { name: 'Histórico', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Histórico de versões' });
   await expect(history.getByRole('button', { name: /^Versão 3/ })).toBeVisible();
-  await expect(history.getByRole('button', { name: /^Versão 2/ })).toContainText('Bot');
+  await expect(history.getByRole('button', { name: /^Versão 2/ })).toContainText('Agente');
   await history.getByRole('button', { name: /^Versão 1/ }).click();
   await expect(history.getByText('Versão um do texto.')).toBeVisible();
   await history.getByRole('button', { name: 'Restaurar esta versão' }).click();
@@ -923,13 +944,13 @@ test('A7 e A30: a tabela abre embutida no painel com "Abrir em tela inteira", qu
 
   // "Abrir em tela inteira": a página própria da tabela, com a grade completa.
   await tablePanel(page).getByRole('link', { name: 'Abrir em tela inteira' }).click();
-  await expect(page).toHaveURL(`${ORIGIN}/artefatos/tabelas/${table.id}`);
+  await expect(page).toHaveURL(`${ORIGIN}/tabelas/${table.id}`);
   await expect(page.getByRole('heading', { level: 1, name: 'Tarefas' })).toBeVisible();
   await expect(page.getByRole('grid')).toBeVisible();
-  // O mesmo endereço aberto direto, numa página nova com a mesma sessão, mostra o artefato; o do doc também tem página própria (`artefatos/docs/[id]`).
+  // O mesmo endereço aberto direto, numa página nova com a mesma sessão, mostra o artefato; o do doc também tem página própria (`docs/[id]`).
   const direct = await context.newPage();
   await direct.setViewportSize(DESKTOP);
-  await direct.goto(`/artefatos/tabelas/${table.id}`);
+  await direct.goto(`/tabelas/${table.id}`);
   await expect(direct.getByRole('heading', { level: 1, name: 'Tarefas' })).toBeVisible();
   await expect(direct.getByRole('gridcell', { name: /Tarefa de partida/ })).toBeVisible();
   await direct.close();
@@ -1081,17 +1102,16 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     // A30: a conversa com o cartão pendente do doc.
     await proveBothWidths(page, info, 'aprovacao-doc-pendente');
 
-    // "Aguardando você", no topo de Aprovações: a linha do bot do doc traz "Doc: Plano" na linha abaixo da ação, como a conta da phase 13; a do bot da tabela traz só a ação, sem título de doc.
-    await page.goto('/aprovacoes');
-    const waiting = page.getByRole('region', { name: 'Aguardando você' });
+    // "Aguardando você", no Início (a tela Aprovações saiu; o Início reúne as pendências de todos os agentes): a linha do bot do doc traz "Doc: Plano" na linha abaixo da ação, como a conta da phase 13; a do bot da tabela traz só a ação, sem título de doc.
+    const waiting = await openHomePending(page);
     const docRow = waiting.getByRole('link').filter({ hasText: docBot.name });
     const tableRow = waiting.getByRole('link').filter({ hasText: tableBot.name });
     await expect(docRow).toContainText('Excluir doc');
     await expect(docRow).toContainText('Doc: Plano');
     await expect(tableRow).toContainText('Excluir registros');
     await expect(tableRow).not.toContainText('Doc:');
-    // A30: Aprovações com as duas pendências.
-    await proveBothWidths(page, info, 'aprovacoes-aguardando-doc');
+    // A30: o Início com as duas pendências.
+    await proveBothWidths(page, info, 'inicio-aguardando-doc');
 
     // A linha leva ao cartão do bot do doc, que continua pendente e com o título.
     await docRow.click();
@@ -1124,8 +1144,7 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     await expect.poll(async () => (await page.request.get(`${ORIGIN}/api/docs/${doc.id}`, { headers })).status()).toBe(404);
     // A30: a conversa com o cartão respondido do doc.
     await proveBothWidths(page, info, 'aprovacao-doc-respondida');
-    await page.goto('/aprovacoes');
-    await expect(waiting.getByRole('link').filter({ hasText: docBot.name })).toHaveCount(0);
+    await expect((await openHomePending(page)).getByRole('link').filter({ hasText: docBot.name })).toHaveCount(0);
     expect(problems).toEqual([]);
   } finally {
     await setRules('neutral');

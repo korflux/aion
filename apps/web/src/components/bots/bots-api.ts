@@ -5,12 +5,12 @@ import { apiFetch } from '@/lib/api-client';
 import { notifyApprovalsChanged } from '@/components/approvals/pending-approvals';
 import { refreshRoutines } from '@/components/routines/routines-store';
 import { refreshBots } from './bots-store';
+import { publishBot } from './use-bot';
 
 /** Campos que o editor envia. Modelo e effort vêm do seletor de modelo (T5); nulos = sem modelo padrão. */
 export interface BotDraft {
   name: string;
   color: string;
-  instructions: string;
   model: string | null;
   effort: EffortLevel | null;
   stepLimit: number;
@@ -19,16 +19,14 @@ export interface BotDraft {
 
 /**
  * Depois de qualquer alteração o painel precisa refletir o novo estado; a recarga não bloqueia a tela. Arquivar pausa as rotinas do
- * bot, então a lista de rotinas também é recarregada.
+ * bot, então a lista de rotinas também é recarregada. O bot devolvido vai direto às telas abertas dele (`publishBot`), como a conversa por baixo do modal.
  */
 function thenRefreshList(bot: Bot): Bot {
+  publishBot(bot);
   void refreshBots();
   void refreshRoutines();
   return bot;
 }
-
-export const createBot = (draft: BotDraft, csrfToken: string): Promise<Bot> =>
-  apiFetch<Bot>('/api/bots', { method: 'POST', body: draft, csrfToken }).then(thenRefreshList);
 
 export const updateBot = (id: string, draft: BotDraft, csrfToken: string): Promise<Bot> =>
   apiFetch<Bot>(`/api/bots/${id}`, { method: 'PATCH', body: draft, csrfToken }).then(thenRefreshList);

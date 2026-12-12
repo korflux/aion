@@ -6,7 +6,6 @@
 //   - A11: um termo que só existe num resultado de ferramenta é achado, com messageId, data e tipo no texto entregue ao modelo, e o trecho do resultado
 //     (conteúdo externo) chega neutralizado dentro de uma marca de dado não confiável; origem desconhecida ou revogada, a própria execução e as
 //     ferramentas de recuperação ficam de fora.
-//   - Chat geral: busca e leitura só alcançam o caminho ativo.
 import { bigintIdSchema } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { activityReadSchema, activityReadTool } from './activity-read';
@@ -59,7 +58,7 @@ async function botConversation(): Promise<{ conversationId: string; botId: strin
 }
 
 /** Contexto de ferramenta como o motor o monta; `runId` '0' não existe, então nada é excluído por vir da execução. */
-const context = (conversationId: string, botId: string | null, runId = '0'): ToolContext => ({ pool: world.pool, conversationId, botId, runId, signal: new AbortController().signal, now: () => new Date() });
+const context = (conversationId: string, botId: string, runId = '0'): ToolContext => ({ pool: world.pool, conversationId, botId, runId, signal: new AbortController().signal, now: () => new Date() });
 /** Executa `read_activity` como o motor: valida os argumentos em JSON (`prepare`, que recusa lixo) e roda no contexto da conversa. */
 const read = (ctx: ToolContext, args: Record<string, unknown>) => activityReadTool.prepare(JSON.stringify(args)).execute(ctx);
 /** Executa `search_history` como o motor, com a consulta já no formato do argumento da ferramenta. */
@@ -112,7 +111,7 @@ describe('A10: todo id exibido no índice do colapso é lido por read_activity',
       expect(exhibited.size, `degrau com ${lines} linhas`).toBeGreaterThan(0);
       for (const id of exhibited) {
         for (const form of [id, `#${id}`]) {
-          if (id === ids.external) { await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada neste caminho da conversa ou não concluída.'); continue; }
+          if (id === ids.external) { await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada nesta conversa ou não concluída.'); continue; }
           const page = envelope((await read(ctx, { messageId: form })).result);
           expect(page.messageId).toBe(id);
         }
@@ -176,7 +175,7 @@ describe('A10: todo id exibido no índice do colapso é lido por read_activity',
     expect(envelope((await read(ctx, { messageId: withSources, part: 'arguments' })).result).page).toBe('{"q":"x"}');
     // Efeito externo ainda em execução é incerto: a recusa de sempre.
     const external = await result(own.conversationId, 'GMAIL_SEND', '', { status: 'running', external: true, step: 2 });
-    for (const form of [external, `#${external}`]) await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada neste caminho da conversa ou não concluída.');
+    for (const form of [external, `#${external}`]) await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada nesta conversa ou não concluída.');
   });
 
   it('cartões só do dono continuam ilegíveis, com e sem "#" (e um cartão comum da mesma conversa é lido)', async () => {
@@ -215,7 +214,7 @@ describe('A10: todo id exibido no índice do colapso é lido por read_activity',
     }
     expect(collapseHistory(rows, count).notice!.text).toContain('table_read');
     // read_activity: a mesma recusa de atividade não encontrada, com e sem "#".
-    for (const form of [objective, `#${objective}`]) await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada neste caminho da conversa ou não concluída.');
+    for (const form of [objective, `#${objective}`]) await expect(read(ctx, { messageId: form })).rejects.toThrow('Atividade não encontrada nesta conversa ou não concluída.');
   });
 
   it('o "#" é só tolerado: a leitura aceita as duas formas, recusa lixo e o schema compartilhado de id não muda', () => {
@@ -327,30 +326,5 @@ describe('A11: search_history acha resultado de ferramenta e entrega o messageId
     const mine = await botConversation(), other = await botConversation();
     await result(other.conversationId, 'table_read', 'opala exclusiva do outro bot');
     expect((await search(context(mine.conversationId, mine.botId), 'opala')).result).toContain('Nenhum trecho encontrado');
-  });
-});
-
-describe('Chat geral: busca e leitura só alcançam o caminho ativo', () => {
-  it('o resultado de uma versão substituída da resposta não é achado nem lido; o da versão em vigor é', async () => {
-    const session = (await world.pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id::text AS id')).rows[0]!.id;
-    const newRun = async (input: string) => (await world.pool.query<{ id: string }>("INSERT INTO runs (conversation_id, status, input, created_at) VALUES ($1, 'completed', $2, now()) RETURNING id::text AS id", [session, input])).rows[0]!.id;
-    const first = await newRun('Busque o cliente.');
-    const opening = await insert(session, { role: 'user', content: 'Busque o cliente.', opensRound: true, runId: first });
-    await world.pool.query('UPDATE runs SET trigger_message_id = $2 WHERE id = $1', [first, opening]);
-    const replaced = await result(session, 'table_read', 'versao substituida cliente granada', { runId: first });
-    // Regenerar: outra execução sobre a MESMA mensagem; a de maior version_seq (a criada por último) vale.
-    const second = await newRun('Busque o cliente.');
-    await world.pool.query('UPDATE runs SET trigger_message_id = $2 WHERE id = $1', [second, opening]);
-    const current = await result(session, 'table_read', 'versao vigente cliente granada', { runId: second });
-
-    const ctx = context(session, null);
-    const outcome = await search(ctx, 'granada');
-    expect(outcome.detail).toMatchObject({ type: 'history_search', hits: [{ messageId: current }] });
-    expect(outcome.result).not.toContain('substituida');
-    expect(envelope((await read(ctx, { messageId: `#${current}` })).result).page).toContain('vigente');
-    await expect(read(ctx, { messageId: `#${replaced}` })).rejects.toThrow('não encontrada');
-    // A busca e a leitura de uma sessão não alcançam outra conversa, mesmo com o id certo.
-    const another = (await world.pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id::text AS id')).rows[0]!.id;
-    await expect(read(context(another, null), { messageId: current })).rejects.toThrow('não encontrada');
   });
 });

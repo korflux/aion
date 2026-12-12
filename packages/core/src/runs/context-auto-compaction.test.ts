@@ -1,10 +1,9 @@
 // Gatilho único da compactação automática (phase 9, CTX-07) e o aviso discreto do indicador: o pedido segue como foi gravado até a ocupação (a do indicador, entrada
-// estimada ÷ orçamento de entrada) chegar a 90%; aí UMA compactação troca o histórico antigo por um checkpoint antes da chamada, no bot e no Chat geral, sem mensagem,
+// estimada ÷ orçamento de entrada) chegar a 90%; aí UMA compactação troca o histórico antigo por um checkpoint antes da chamada, sem mensagem,
 // cartão nem push. Não há mais elisão por etapa nem resumo a 85%: nenhum resultado vira referência, e o aviso só diz "resumo" (e "índice", se o colapso entrar).
 // O motor, o PostgreSQL e o provedor falso são os reais; o histórico cresce em linhas gravadas e o modelo só responde texto.
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
-import { GeneralChatService } from '../general-chat/service';
 import { COLD_COMPACTION_SHARE, COLD_OPENING_TOKENS, COLD_TRIGGER_TOKENS } from './cold-maintenance';
 import { COMPACTION_SETTLE, COMPACTION_THRESHOLD, MAX_OUTPUT_TOKENS, TAIL_SHARE, contextEnvelope, estimateChatPayload } from './context-budget';
 import { SUMMARY_SECTIONS } from './compaction';
@@ -53,14 +52,13 @@ describe('limiar da compactação fria (phase 11, T8; phase 15, passo 8a)', () =
   });
 });
 
-describe.each(['bot', 'chat'] as const)('compactação automática (%s)', (kind) => {
+describe('compactação automática', () => {
   it('abaixo de 90% o pedido é o histórico inteiro, sem resumo nem referência; ao chegar a 90% a compactação roda UMA vez antes da chamada, sem mensagem, cartão nem push, e o indicador recebe o aviso', async () => {
     const world = await createRunsWorld({ contextWindow: WINDOW });
     try {
       await world.models.test('opencode/glm-5.1');
       const bot = await world.createBot();
-      const ref = kind === 'bot' ? bot.id : { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id };
-      if (kind === 'chat') await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
+      const ref = bot.id;
       const requests: ChatRequest[] = [], summaries: ChatRequest[] = [];
       vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, _protocol, request): AsyncGenerator<ChatEvent> {
         (isSummary(request) ? summaries : requests).push(request);

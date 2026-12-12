@@ -33,6 +33,7 @@ import {
   test,
   uniqueBotName,
   watchPage,
+  openSettings,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -121,7 +122,7 @@ async function startApi(page: Page) {
     },
     /** Cria o bot com o `name` dado; os testes passam um nome de `uniqueBotName` (E29), que também é o título do aviso e o rótulo na matriz. */
     async createBot(name: string): Promise<string> {
-      const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name, color: '#60A5FA', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
+      const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name, color: '#60A5FA', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
       expect(response.status(), `criar o bot ${name}`).toBe(201);
       return ((await response.json()) as { id: string }).id;
     },
@@ -300,15 +301,14 @@ test.describe('ativar, renovar e remover o dispositivo', () => {
 
     await page.goto('/bots');
     await expect(notice(page)).toBeVisible();
-    await expect(notice(page)).toContainText('Receba um aviso quando um bot terminar, falhar ou pedir a sua aprovação.');
+    await expect(notice(page)).toContainText('Receba um aviso quando um agente terminar, falhar ou pedir a sua aprovação.');
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'notificacoes-aviso-1440');
 
     await enableButton(notice(page)).click();
     await expect(notice(page)).toBeHidden();
 
-    await page.goto('/configuracoes/notificacoes');
-    await expect(page.getByRole('heading', { name: 'Notificações', level: 1 })).toBeVisible();
+    await openSettings(page, 'notificacoes');
     await expect(page.getByText('Ativadas', { exact: true })).toBeVisible();
     const row = page.getByRole('listitem').filter({ hasText: 'Chrome no Windows' });
     await expect(row).toHaveCount(1);
@@ -354,11 +354,12 @@ test.describe('ativar, renovar e remover o dispositivo', () => {
     await expect(notice(page)).toBeVisible();
     await notice(page).getByRole('button', { name: 'Agora não' }).click();
     await expect(notice(page)).toBeHidden();
-    await page.goto('/rotinas');
-    await expect(page.getByRole('heading', { name: 'Rotinas', level: 1 })).toBeVisible();
+    // Outra tela (o Início, cujo h1 é a saudação): o aviso dispensado continua fechado.
+    await page.goto('/');
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     await expect(notice(page)).toBeHidden();
     // Em Configurações o aviso é a própria tela, então o botão continua lá.
-    await page.goto('/configuracoes/notificacoes');
+    await openSettings(page, 'notificacoes');
     await expect(enableButton(page)).toBeVisible();
   });
 });
@@ -374,10 +375,10 @@ test.describe('permissão negada no navegador', () => {
       await (await startApi(page)).clearDevices();
 
       await page.goto('/bots');
-      await expect(page.getByRole('heading', { name: 'Bots', level: 1 })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Agentes', level: 1 })).toBeVisible();
       await expect(notice(page)).toBeHidden();
 
-      await page.goto('/configuracoes/notificacoes');
+      await openSettings(page, 'notificacoes');
       const banner = page.getByRole('status').filter({ hasText: 'bloqueadas neste navegador' });
       await expect(banner).toBeVisible();
       await expect(banner).toContainText('Libere nas configurações do site e tente de novo.');
@@ -405,7 +406,7 @@ test.describe('lista de dispositivos em 375 px', () => {
     await enableButton(notice(page)).click();
     await expect(notice(page)).toBeHidden();
 
-    await page.goto('/configuracoes/notificacoes');
+    await openSettings(page, 'notificacoes');
     await expect(page.getByText('Ativadas', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Remover Chrome no Windows' })).toBeVisible();
     await expectNoHorizontalScroll(page);
@@ -426,7 +427,7 @@ test.describe('o push de ponta a ponta', () => {
     await api.clearDevices();
 
     // Ativa pela tela e recarrega para o service worker (já ativo) passar a controlar a aba, como numa visita seguinte.
-    await page.goto('/configuracoes/notificacoes');
+    await openSettings(page, 'notificacoes');
     await enableButton(page).click();
     await expect(page.getByText('Ativadas', { exact: true })).toBeVisible();
     // A recarga é uma abertura do app (phase 3, T4): o evento do bot só vale se for posterior a ela, então espera a abertura gravada.
@@ -500,7 +501,7 @@ test.describe('o push de ponta a ponta', () => {
     await api.sendMessage(botId, 'olá');
     await expect.poll(async () => (await api.devices()).length, { timeout: 30_000 }).toBe(0);
 
-    await page.goto('/configuracoes/notificacoes');
+    await openSettings(page, 'notificacoes');
     await expect(page.getByText('Nenhum dispositivo registrado.')).toBeVisible();
   });
 });
@@ -551,7 +552,7 @@ test.describe('dois aparelhos: o servidor decide no envio, o service worker conf
       // A1: o dono olha a conversa no A (visível e em foco). A resposta do bot não gera push para nenhum aparelho e termina descartada
       // por presença no banco; o B, em outra tela, também não recebe nada.
       await openConversation(page, focusedId);
-      await openApp(pageB, '/rotinas');
+      await openApp(pageB, '/');
       const a = await deviceOf(page);
       const b = await deviceOf(pageB);
       await api.waitForCompleted(await api.sendMessage(focusedId, 'pergunta com a conversa em foco'));
@@ -634,7 +635,7 @@ test.describe('dois aparelhos: o servidor decide no envio, o service worker conf
       const approverId = await api.createBot(approver);
       // O bot novo nasce sem conta do conector (A15, A16): sem a liberação o `[gmail]` não tem ação a executar e nenhuma aprovação nasce (CONN-02). Cabeçalhos do login único do teste (E22).
       await releaseConnectorAccounts(page, approverId, undefined, api.headers);
-      await openApp(page, '/rotinas');
+      await openApp(page, '/');
       await openApp(pageB, '/bots');
       const a = await deviceOf(page);
       const b = await deviceOf(pageB);
@@ -679,7 +680,7 @@ test.describe('dois aparelhos: o servidor decide no envio, o service worker conf
 });
 
 /** A tabela da matriz de silenciar e um toggle dela. O nome acessível do toggle é "<tipo> de <origem>", igual nos dois tamanhos de tela. */
-const muteMatrix = (page: Page) => page.getByRole('table', { name: 'Avisos por bot e por tipo' });
+const muteMatrix = (page: Page) => page.getByRole('table', { name: 'Avisos por agente e por tipo' });
 const muteSwitch = (page: Page, kind: string, owner: string) => page.getByRole('switch', { name: `${kind} de ${owner}`, exact: true });
 
 test.describe('matriz de silenciar (T13, A13)', () => {
@@ -687,34 +688,38 @@ test.describe('matriz de silenciar (T13, A13)', () => {
     [1440, 900, '1440'],
     [375, 812, '375'],
   ] as const) {
-    test(`lista os bots e o Chat geral, o toggle silencia um tipo só, a escolha sobrevive a recarregar, e a tela cabe e passa no axe em ${name} px`, async ({ page }, testInfo) => {
+    test(`lista só os bots (o Chat geral saiu), o toggle silencia um tipo só de um bot, a escolha sobrevive a recarregar, e a tela cabe e passa no axe em ${name} px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height });
       const problems = watchPage(page);
       await ensureCredential(page, 'provider', PROVIDER_KEY); // criar um bot com modelo exige o provedor configurado
       const api = await startApi(page);
       const bot = uniqueBotName(`Bot da matriz ${name}`);
+      const neighbor = uniqueBotName(`Bot vizinho da matriz ${name}`);
       await api.createBot(bot);
+      await api.createBot(neighbor);
 
-      await page.goto('/configuracoes/notificacoes');
+      await openSettings(page, 'notificacoes');
       await expect(muteMatrix(page)).toBeVisible();
       await expect(page.getByRole('rowheader', { name: bot })).toBeVisible();
-      await expect(page.getByRole('rowheader', { name: 'Chat geral' })).toBeVisible();
-      // Um bot novo recebe tudo: os quatro tipos ligados, e o Chat geral também.
+      await expect(page.getByRole('rowheader', { name: neighbor })).toBeVisible();
+      await expect(page.getByRole('rowheader', { name: 'Chat geral' })).toHaveCount(0);
+      // Um bot novo recebe tudo: os quatro tipos ligados, nos dois bots.
       for (const kind of ['Concluída', 'Falha', 'Aprovação pendente', 'Aprovação expirada']) {
         await expect(muteSwitch(page, kind, bot)).toHaveAttribute('aria-checked', 'true');
-        await expect(muteSwitch(page, kind, 'Chat geral')).toHaveAttribute('aria-checked', 'true');
+        await expect(muteSwitch(page, kind, neighbor)).toHaveAttribute('aria-checked', 'true');
       }
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, `notificacoes-matriz-ligada-${name}`);
 
-      // Desligar "Falha" silencia só esse tipo, só desse bot (nem os outros tipos do bot, nem o Chat geral).
+      // Desligar "Falha" silencia só esse tipo, só desse bot (nem os outros tipos do bot, nem o outro bot).
       await muteSwitch(page, 'Falha', bot).click();
       await expect(muteSwitch(page, 'Falha', bot)).toHaveAttribute('aria-checked', 'false');
       await expect(muteSwitch(page, 'Concluída', bot)).toHaveAttribute('aria-checked', 'true');
-      await expect(muteSwitch(page, 'Falha', 'Chat geral')).toHaveAttribute('aria-checked', 'true');
-      await muteSwitch(page, 'Aprovação pendente', 'Chat geral').click();
-      await expect(muteSwitch(page, 'Aprovação pendente', 'Chat geral')).toHaveAttribute('aria-checked', 'false');
+      await expect(muteSwitch(page, 'Falha', neighbor)).toHaveAttribute('aria-checked', 'true');
+      await muteSwitch(page, 'Aprovação pendente', neighbor).click();
+      await expect(muteSwitch(page, 'Aprovação pendente', neighbor)).toHaveAttribute('aria-checked', 'false');
+      await expect(muteSwitch(page, 'Aprovação pendente', bot)).toHaveAttribute('aria-checked', 'true');
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, `notificacoes-matriz-silenciada-${name}`);
@@ -722,15 +727,15 @@ test.describe('matriz de silenciar (T13, A13)', () => {
       // A escolha é do servidor: recarregar mantém, e voltar a ligar também persiste.
       await page.reload();
       await expect(muteSwitch(page, 'Falha', bot)).toHaveAttribute('aria-checked', 'false');
-      await expect(muteSwitch(page, 'Aprovação pendente', 'Chat geral')).toHaveAttribute('aria-checked', 'false');
+      await expect(muteSwitch(page, 'Aprovação pendente', neighbor)).toHaveAttribute('aria-checked', 'false');
       await expect(muteSwitch(page, 'Concluída', bot)).toHaveAttribute('aria-checked', 'true');
       await muteSwitch(page, 'Falha', bot).click();
-      await muteSwitch(page, 'Aprovação pendente', 'Chat geral').click();
+      await muteSwitch(page, 'Aprovação pendente', neighbor).click();
       await expect(muteSwitch(page, 'Falha', bot)).toHaveAttribute('aria-checked', 'true');
-      await expect(muteSwitch(page, 'Aprovação pendente', 'Chat geral')).toHaveAttribute('aria-checked', 'true');
+      await expect(muteSwitch(page, 'Aprovação pendente', neighbor)).toHaveAttribute('aria-checked', 'true');
       await page.reload();
       await expect(muteSwitch(page, 'Falha', bot)).toHaveAttribute('aria-checked', 'true');
-      await expect(muteSwitch(page, 'Aprovação pendente', 'Chat geral')).toHaveAttribute('aria-checked', 'true');
+      await expect(muteSwitch(page, 'Aprovação pendente', neighbor)).toHaveAttribute('aria-checked', 'true');
 
       expect(problems).toEqual([]);
     });
@@ -751,7 +756,7 @@ test.describe('matriz de silenciar (T13, A13)', () => {
     const titles = async () =>
       (await fcmMessagesFor(token)).map((message) => message.data.title).filter((title) => title === silenced || title === heard);
 
-    await page.goto('/configuracoes/notificacoes');
+    await openSettings(page, 'notificacoes');
     await muteSwitch(page, 'Concluída', silenced).click();
     await expect(muteSwitch(page, 'Concluída', silenced)).toHaveAttribute('aria-checked', 'false');
 
@@ -772,32 +777,31 @@ test.describe('matriz de silenciar (T13, A13)', () => {
   });
 });
 
-/** As chaves "Mostrar conteúdo nos avisos" (phase 16) pelo nome acessível, que é o próprio rótulo. */
-const contentSwitch = (page: Page, owner: 'dos bots' | 'do Chat geral') => page.getByRole('switch', { name: `Mostrar conteúdo nos avisos ${owner}`, exact: true });
+/** A chave "Mostrar conteúdo nos avisos dos agentes" (phase 16; a do Chat geral saiu com ele) pelo nome acessível, que é o próprio rótulo. */
+const contentSwitch = (page: Page) => page.getByRole('switch', { name: 'Mostrar conteúdo nos avisos dos agentes', exact: true });
 
-test.describe('chaves "Mostrar conteúdo nos avisos" (phase 16, A13)', () => {
+test.describe('chave "Mostrar conteúdo nos avisos dos agentes" (phase 16, A13)', () => {
   for (const [width, height, name] of [
     [1440, 900, '1440'],
     [375, 812, '375'],
   ] as const) {
-    test(`ligadas por padrão e acima da matriz de silêncio, a escolha persiste ao recarregar, o foco chega pelo teclado, e a tela cabe e passa no axe e no contraste dos tokens em ${name} px`, async ({ page }, testInfo) => {
+    test(`ligada por padrão, única e acima da matriz de silêncio, a escolha persiste ao recarregar, o foco chega pelo teclado, e a tela cabe e passa no axe e no contraste dos tokens em ${name} px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height });
       const problems = watchPage(page);
       await ensureCredential(page, 'provider', PROVIDER_KEY);
       const api = await startApi(page);
       try {
-        await page.goto('/configuracoes/notificacoes');
-        const bots = contentSwitch(page, 'dos bots');
-        const chat = contentSwitch(page, 'do Chat geral');
-        await expect(bots).toBeVisible();
-        await expect(chat).toBeVisible();
+        await openSettings(page, 'notificacoes');
+        const agents = contentSwitch(page);
+        await expect(agents).toBeVisible();
+        // Uma chave só: a do Chat geral saiu.
+        await expect(page.getByRole('switch', { name: /^Mostrar conteúdo nos avisos/ })).toHaveCount(1);
         await expect(muteMatrix(page)).toBeVisible();
-        // Padrão ligado nas duas, e as chaves ficam ACIMA da matriz de silêncio.
-        await expect(bots).toHaveAttribute('aria-checked', 'true');
-        await expect(chat).toHaveAttribute('aria-checked', 'true');
-        const switchBox = await bots.boundingBox();
+        // Padrão ligado, e a chave fica ACIMA da matriz de silêncio.
+        await expect(agents).toHaveAttribute('aria-checked', 'true');
+        const switchBox = await agents.boundingBox();
         const matrixBox = await muteMatrix(page).boundingBox();
-        expect((switchBox?.y ?? Infinity) < (matrixBox?.y ?? 0), 'as chaves vêm antes da matriz').toBe(true);
+        expect((switchBox?.y ?? Infinity) < (matrixBox?.y ?? 0), 'a chave vem antes da matriz').toBe(true);
         // A ajuda diz o que o desligado faz e o que é do Android.
         await expect(page.getByText('Desligada, o aviso fica genérico: só o nome e o tipo, sem os botões Aprovar e Recusar.')).toBeVisible();
         await expect(page.getByText(/tela bloqueada é ajustado no Android/)).toBeVisible();
@@ -805,39 +809,32 @@ test.describe('chaves "Mostrar conteúdo nos avisos" (phase 16, A13)', () => {
         await expectNoA11yViolations(page); // axe, incluindo o contraste dos textos e do foco (TOK-01) com o CSS real
         await attachShot(page, testInfo, `notificacoes-conteudo-ligado-${name}`);
 
-        // Teclado: Tab chega à chave dos bots e o Espaço a desliga, só ela. O foco fica visível e na chave depois de gravar.
-        await bots.focus();
-        await expect(bots).toBeFocused();
+        // Teclado: o foco chega à chave e o Espaço a desliga. O foco fica na chave depois de gravar.
+        await agents.focus();
+        await expect(agents).toBeFocused();
         await page.keyboard.press('Space');
-        await expect(bots).toHaveAttribute('aria-checked', 'false');
-        await expect(chat).toHaveAttribute('aria-checked', 'true');
-        await expect(bots).toBeFocused();
-        await chat.click();
-        await expect(chat).toHaveAttribute('aria-checked', 'false');
+        await expect(agents).toHaveAttribute('aria-checked', 'false');
+        await expect(agents).toBeFocused();
         await expectNoHorizontalScroll(page);
         await expectNoA11yViolations(page);
         await attachShot(page, testInfo, `notificacoes-conteudo-desligado-${name}`);
 
-        // A escolha é do servidor: recarregar mantém as duas desligadas.
+        // A escolha é do servidor: recarregar a mantém desligada, e a API diz o mesmo.
         await page.reload();
-        await expect(bots).toHaveAttribute('aria-checked', 'false');
-        await expect(chat).toHaveAttribute('aria-checked', 'false');
-        expect((await page.context().request.get(`${ORIGIN}/api/push/content`, { headers: api.headers })).status()).toBe(200);
+        await expect(agents).toHaveAttribute('aria-checked', 'false');
+        const stored = await page.context().request.get(`${ORIGIN}/api/push/content`, { headers: api.headers });
+        expect(stored.status()).toBe(200);
+        expect(await stored.json()).toEqual({ enabled: false });
 
         // Volta ao padrão (estado global da pilha) e confere que também persiste.
-        await bots.click();
-        await chat.click();
-        await expect(bots).toHaveAttribute('aria-checked', 'true');
-        await expect(chat).toHaveAttribute('aria-checked', 'true');
+        await agents.click();
+        await expect(agents).toHaveAttribute('aria-checked', 'true');
         await page.reload();
-        await expect(bots).toHaveAttribute('aria-checked', 'true');
-        await expect(chat).toHaveAttribute('aria-checked', 'true');
+        await expect(agents).toHaveAttribute('aria-checked', 'true');
         expect(problems).toEqual([]);
       } finally {
-        // Nunca deixa a pilha com uma chave desligada (um teste que falhou no meio não pode afetar os seguintes).
-        for (const origin of ['bots', 'general_chat'] as const) {
-          await page.context().request.put(`${ORIGIN}/api/push/content`, { headers: api.headers, data: { origin, enabled: true } });
-        }
+        // Nunca deixa a pilha com a chave desligada (um teste que falhou no meio não pode afetar os seguintes).
+        await page.context().request.put(`${ORIGIN}/api/push/content`, { headers: api.headers, data: { enabled: true } });
       }
     });
   }
@@ -851,15 +848,15 @@ test.describe('PWA instalável', () => {
       const manifestResponse = await anonymous.request.get('/manifest.webmanifest');
       expect(manifestResponse.status()).toBe(200);
       const manifest = (await manifestResponse.json()) as { name: string; display: string; start_url: string; theme_color: string; background_color: string; icons: { src: string; sizes: string; purpose?: string }[] };
-      // Fundo e tema são o `--bg-app` da identidade (phase 5, T3), e os atalhos do ícone abrem o Chat geral e as Aprovações.
+      // Fundo e tema são o `--bg-app` da identidade (phase 5, T3). Sem atalhos no ícone: o único ("Novo chat") abria o Chat geral, que saiu.
       expect(manifest).toMatchObject({
         name: 'Aion',
         display: 'standalone',
         start_url: '/',
         theme_color: '#0E0E13',
         background_color: '#0E0E13',
-        shortcuts: [{ name: 'Novo chat', url: '/chat' }, { name: 'Aprovações', url: '/aprovacoes' }],
       });
+      expect(manifest).not.toHaveProperty('shortcuts');
       expect(manifest.icons.map((icon) => `${icon.sizes}:${icon.purpose}`).sort()).toEqual(['192x192:any', '512x512:any', '512x512:maskable']);
       for (const icon of manifest.icons) {
         const response = await anonymous.request.get(icon.src);
@@ -878,7 +875,7 @@ test.describe('PWA instalável', () => {
     await prepareBrowserPush(context, 'denied');
     await page.setViewportSize({ width: 375, height: 812 });
     await startApi(page); // entra na conta (o shell autenticado é quem registra o service worker)
-    await page.goto('/configuracoes/conta');
+    await openSettings(page, 'seguranca');
     await expect(page.locator('link[rel="manifest"]')).toHaveAttribute('href', '/manifest.webmanifest');
     await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state ?? null)).toBe('activated');
     const cdp = await context.newCDPSession(page);
@@ -889,7 +886,7 @@ test.describe('PWA instalável', () => {
 
     // O manifesto pede `display: standalone` (provado acima); abrir de fato como app instalado é a prova real no Android e no desktop. Aqui
     // fica o registro do shell em 375 px com o viewport-fit e o tema da PWA.
-    await expect(page.getByRole('heading', { name: 'Conta', level: 1 })).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('Esta sessão')).toBeVisible();
     expect(await page.locator('meta[name="theme-color"]').getAttribute('content')).toBe('#0E0E13');
     expect(await page.locator('meta[name="viewport"]').getAttribute('content')).toContain('viewport-fit=cover');
     await expectNoHorizontalScroll(page);

@@ -81,7 +81,7 @@ describe('resolução da regra (decisão 8)', () => {
     [null, 'ask', 'ask'],
     [null, 'neutral', 'ask'],
     [null, null, 'ask'],
-    [undefined, 'allow', 'allow'], // chat geral: não há regra de bot, vale só o global
+    [undefined, 'allow', 'allow'], // sem linha de regra do bot: vale só o global
     [undefined, 'neutral', 'ask'],
     [undefined, undefined, 'ask'],
   ] as const)('bot=%s global=%s -> %s', (bot, global, expected) => {

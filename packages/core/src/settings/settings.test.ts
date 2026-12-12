@@ -83,8 +83,8 @@ describe('preferências gerais (idioma e fuso)', () => {
     const second = await world.send(bot, 'segunda rodada');
     await world.waitForStatus(second, 'completed');
     const owner = (world.conversationRequests().at(-1)?.body?.messages as { role: string; content: string }[])
-      .filter((turn) => turn.role === 'user' && !turn.content.startsWith('# Objetivo do bot ('))
-      .map((turn) => turn.content.replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, ''));
+      .filter((turn) => turn.role === 'user')
+      .map((turn) => turn.content);
     expect(owner[0]).toBe(`${stored}primeira rodada`); // a rodada anterior mantém o bloco gravado, no idioma e no fuso de antes
     expect(owner[1]).toMatch(/^# Dados\n- Modelo desta resposta: .+\n- Agora: .+\n- Fuso: Asia\/Tokyo \(GMT\+09:00\)\n\n# Mensagem\nsegunda rodada$/);
     expect(await blockOf(first)).toBe(stored); // nem no banco
@@ -236,7 +236,7 @@ describe('modelo do resumo (compactação de contexto, phase 9, T4)', () => {
 
   it('quem nunca escolheu fica sem modelo do resumo (o da conversa), e a tela lê as janelas e o modelo juntos', async () => {
     expect(await readSummaryModel(world.pool)).toBeNull();
-    expect(await settings.readContextPreferences()).toEqual({ bots: expect.any(Number), generalChat: expect.any(Number), summaryModel: null });
+    expect(await settings.readContextPreferences()).toEqual({ bots: expect.any(Number), summaryModel: null });
   });
 
   it('grava um modelo validado (ok ou sem ferramentas, que o resumo não usa), relê e volta ao modelo da conversa com nulo, auditando quem, o quê e de onde', async () => {

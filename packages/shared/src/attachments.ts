@@ -45,11 +45,15 @@ export const attachmentViewSchema = z.object({
 });
 export type AttachmentView = z.infer<typeof attachmentViewSchema>;
 
-/** Contratos globais do dono: origem ausente inclui bots arquivados e todas as sessões. O filtro `document` inclui planilhas (sem filtro novo, design). */
-export const attachmentListQuerySchema = z.strictObject({ cursor: bigintIdSchema.optional(), origin: z.enum(['bot', 'chat']).optional(), botId: z.uuid().optional(), kind: z.enum(['image', 'document']).optional() });
+/** Contratos globais do dono: sem `botId`, inclui bots arquivados e os arquivos do antigo Chat geral. O filtro `document` inclui planilhas (sem filtro novo, design). */
+export const attachmentListQuerySchema = z.strictObject({ cursor: bigintIdSchema.optional(), botId: z.uuid().optional(), kind: z.enum(['image', 'document']).optional() });
 export const attachmentGlobalParamsSchema = z.strictObject({ attachmentId: bigintIdSchema });
 export const attachmentDeleteBatchSchema = z.strictObject({ ids: z.array(bigintIdSchema).min(1).max(100) });
-export const attachmentFileSchema = attachmentViewSchema.extend({ bot: activityBotSchema.nullable(), sessionId: z.uuid().nullable(), sessionTitle: z.string().nullable(), inUse: z.boolean() });
+/**
+ * Arquivo na lista global. `bot` nulo: arquivo de uma sessão do Chat geral removido no plano "agentes com perfil" (passo 8); as sessões ficam no banco até a
+ * limpeza destrutiva (C4), então o arquivo continua contando na cota e aparece aqui para o dono poder excluí-lo.
+ */
+export const attachmentFileSchema = attachmentViewSchema.extend({ bot: activityBotSchema.nullable(), inUse: z.boolean() });
 export const attachmentPageSchema = z.object({ items: z.array(attachmentFileSchema), nextCursor: bigintIdSchema.nullable(), usedBytes: z.number().int().nonnegative(), count: z.number().int().nonnegative(), maxBytes: z.number().int().nonnegative() });
 export const attachmentDeleteResultSchema = z.object({ deleted: z.array(bigintIdSchema), inUse: z.array(bigintIdSchema), alreadyRemoved: z.array(bigintIdSchema), freedBytes: z.number().int().nonnegative() });
 export type AttachmentListQuery = z.infer<typeof attachmentListQuerySchema>;

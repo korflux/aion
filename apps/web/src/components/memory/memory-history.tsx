@@ -1,13 +1,13 @@
 'use client';
 
-// Drawer "Histórico de versões" da memória (F11 passo 4; design: Memória → Drawer). Entra pela direita com 420 px e ocupa a tela
+// Drawer "Histórico de versões" da memória e da Alma (F11 passo 4; design: Memória → Drawer; limites e conflito de cada uma em `documentRules`). Entra pela direita com 420 px e ocupa a tela
 // inteira no celular, com o botão voltar. Dois momentos no mesmo painel: a LISTA das versões (data, autor e "+3 −1 linhas") e, ao
 // escolher uma, o DETALHE com o diff rico (fundo por estado e prefixos) e o botão "Restaurar esta versão".
 //
 // Restaurar cria uma versão nova (nunca reescreve a antiga) e usa a versão atual da tela como "versão esperada": se a memória mudou
 // enquanto o drawer estava aberto, o conflito é entregue à tela (`onConflict`), que mostra o mesmo modal do salvamento. Com texto
 // não salvo no editor, restaurar fica desabilitado (a restauração trocaria o texto digitado).
-import { MEMORY_MAX_CHARS, type MemoryAuthor, type MemoryVersionDetail, type MemoryVersionSummary, type MemoryView } from '@aion/shared';
+import { type MemoryAuthor, type MemoryVersionDetail, type MemoryVersionSummary, type MemoryView } from '@aion/shared';
 import { ArrowLeft, LoaderCircle, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -16,7 +16,7 @@ import { Drawer, DrawerContent } from '@/components/ui/drawer';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
-import { fetchMemoryVersion, fetchMemoryVersions, restoreMemoryVersion, type MemoryScope } from './memory-api';
+import { documentRules, fetchMemoryVersion, fetchMemoryVersions, restoreMemoryVersion, type MemoryScope } from './memory-api';
 import { MemoryDiff } from './memory-diff';
 
 export interface MemoryHistoryProps {
@@ -118,7 +118,7 @@ export function MemoryHistory({ open, onOpenChange, scope, currentVersion, dirty
       onRestored(view);
       handleOpenChange(false);
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'MEMORY_CONFLICT') {
+      if (error instanceof ApiError && error.code === documentRules(scope).conflictCode) {
         handleOpenChange(false);
         onConflict();
       } else {
@@ -206,7 +206,7 @@ export function MemoryHistory({ open, onOpenChange, scope, currentVersion, dirty
                   </p>
                 </div>
                 {shown.diff.length === 0 ? (
-                  <p className="text-sm text-muted">Memória vazia nesta versão.</p>
+                  <p className="text-sm text-muted">{documentRules(scope).noun} estava vazia nesta versão.</p>
                 ) : (
                   <div className="rounded-md border border-line bg-surface grad-sheen p-3">
                     <MemoryDiff lines={shown.diff} label={`Mudanças da versão ${shown.version}`} />
@@ -221,7 +221,7 @@ export function MemoryHistory({ open, onOpenChange, scope, currentVersion, dirty
                       Restaurar esta versão
                     </Button>
                     {dirty ? <p className="text-xs text-subtle">Salve ou descarte o texto digitado no editor para restaurar uma versão.</p> : null}
-                    <p className="text-xs text-subtle">Restaurar cria uma versão nova e mantém o histórico. Limite de {MEMORY_MAX_CHARS.toLocaleString('pt-BR')} caracteres.</p>
+                    <p className="text-xs text-subtle">Restaurar cria uma versão nova e mantém o histórico. Limite de {documentRules(scope).max.toLocaleString('pt-BR')} caracteres.</p>
                   </>
                 )}
               </div>

@@ -2,7 +2,7 @@
 
 // Seção "Aprovações do bot" do editor (F10; design "Tela: Editor do bot"): as ações com regra PRÓPRIA do bot (nome e slug `mono`, app e
 // controle segmentado Permitir, Perguntar, Negar) e o botão "Remover regra", que devolve a decisão à regra global. Sem regras:
-// "Este bot segue as regras globais." As regras nascem no cartão da conversa ("Sempre permitir" e "Negar sempre") ou aqui já
+// "Este agente segue as regras globais." As regras nascem no cartão da conversa ("Sempre permitir" e "Negar sempre") ou aqui já
 // existem; mudar ou remover vale na próxima chamada do bot e é salvo na hora (não depende do botão Salvar do editor).
 // Acima da lista, "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Neutro tudo" (F12) valem para TODAS as ações conhecidas pelo servidor, mesmo as que a
 // lista não mostra (ela só traz as regras próprias): os três primeiros gravam a regra do bot em cada ação e "Neutro tudo" remove todas as regras próprias.
@@ -61,7 +61,7 @@ export function BotApprovalRules({ botId }: { botId: string }) {
     }
   }, []);
 
-  if (load.status === 'loading') return <div role="status" aria-busy="true" aria-label="Carregando regras do bot" className="h-11 animate-pulse rounded-md bg-surface" />;
+  if (load.status === 'loading') return <div role="status" aria-busy="true" aria-label="Carregando regras do agente" className="h-11 animate-pulse rounded-md bg-surface" />;
   if (load.status === 'error') {
     return (
       <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
@@ -76,7 +76,7 @@ export function BotApprovalRules({ botId }: { botId: string }) {
   /** "Permitir/Perguntar/Negar tudo" grava a regra do bot em todas as ações conhecidas; "Neutro tudo" remove as regras próprias (o bot não tem regra "neutra"). */
   const applyAll = (value: GlobalRule) => {
     if (value === 'neutral') {
-      void run(BULK, () => removeAllBotRules(botId, csrfToken), 'Regras do bot removidas: vale a global');
+      void run(BULK, () => removeAllBotRules(botId, csrfToken), 'Regras do agente removidas: vale a global');
       return;
     }
     void run(BULK, () => setAllBotRules(botId, value, csrfToken), (result) =>
@@ -88,12 +88,12 @@ export function BotApprovalRules({ botId }: { botId: string }) {
     <div>
       <BulkRuleButtons
         label="Todas as ações"
-        allowWarning="Este bot passa a executar todas as ações conhecidas sem pedir aprovação, não só as que aparecem na lista abaixo, e as regras próprias que ele já tem são substituídas."
+        allowWarning="Este agente passa a executar todas as ações conhecidas sem pedir aprovação, não só as que aparecem na lista abaixo, e as regras próprias que ele já tem são substituídas."
         disabled={busy !== null}
         onApply={applyAll}
       />
       {load.rules.length === 0 ? (
-        <p className="mt-4 text-sm text-muted">Este bot segue as regras globais.</p>
+        <p className="mt-4 text-sm text-muted">Este agente segue as regras globais.</p>
       ) : (
         <ul className="mt-4 flex flex-col">
           {load.rules.map((rule) => (
@@ -104,7 +104,7 @@ export function BotApprovalRules({ botId }: { botId: string }) {
               </div>
               <div className="flex items-center gap-2">
                 <SegmentedControl
-                  label={`Regra do bot para ${rule.label}`}
+                  label={`Regra do agente para ${rule.label}`}
                   options={BOT_OPTIONS}
                   value={rule.value}
                   onChange={(value) => void run(rule.action, () => setBotRule(botId, rule.action, value, csrfToken), `Regra de ${rule.label}: ${RULE_LABELS[value]}`)}

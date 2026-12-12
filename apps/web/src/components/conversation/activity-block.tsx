@@ -100,7 +100,7 @@ function WebList({ label, children }: { label: string; children: ReactNode }) {
 
 /** Aviso fixo de que o texto da web não é instrução (o bot o trata como dado). */
 function UntrustedNote() {
-  return <p className="text-xs text-subtle">Conteúdo da web: o bot o trata como dado, não como instrução.</p>;
+  return <p className="text-xs text-subtle">Conteúdo da web: o agente o trata como dado, não como instrução.</p>;
 }
 
 /** Detalhe de `web_search`: as consultas enviadas e um item por resultado, com o título (link se a URL for http ou https) e a URL completa abaixo. */
@@ -331,9 +331,9 @@ function ActivityRow({ activity, onJump }: { activity: ActivityView; onJump: (me
 /**
  * A linha de trabalho de uma execução (phase 18, decisão 5 da spec): a Faísca pequena e parada (concluído, ou trabalhando/aguardando enquanto a execução está aberta), o resumo de
  * `describeWork` e o chevron. É um botão: abre e fecha a lista das ferramentas no clique, no Enter e no Espaço. Fechada, a lista não está no DOM (nem os resultados, que
- * podem ser grandes). `live` diz que a execução ainda está aberta; `bot` escolhe a cor da Faísca (nulo, o Aion do Chat geral).
+ * podem ser grandes). `live` diz que a execução ainda está aberta; `bot` escolhe a cor da Faísca.
  */
-export function ActivityGroup({ line, bot, live, onJump }: { line: WorkLine; bot: Bot | null; live: boolean; onJump: (messageId: string) => void }) {
+export function ActivityGroup({ line, bot, live, onJump }: { line: WorkLine; bot: Bot; live: boolean; onJump: (messageId: string) => void }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const waiting = line.activities.some((activity) => activity.awaitingApproval);

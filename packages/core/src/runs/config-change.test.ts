@@ -29,7 +29,7 @@ const NEXT_WINDOW = 131072;
 /** Primeira leitura do perfil do modelo (`RunExecutor.modelProfile`): acontece uma vez por preparação, logo DEPOIS de a etapa resolver o modelo da conversa. */
 const PROFILE_READ = 'SELECT test_status, test_protocol, effort_levels, accepts_images FROM model_profiles';
 /** Leitura da janela vigente: `loadContext` a lê para a configuração da preparação e `modelStep` de novo ao dimensionar o pedido. */
-const WINDOW_READ = 'SELECT c.bot_id, b.context_window_tokens FROM conversations c';
+const WINDOW_READ = 'SELECT b.context_window_tokens FROM conversations c';
 
 /** Mundo com dois modelos testados (`opencode/glm-5.1` por chat/completions e `opencode/kimi-k2.7-code` por messages), antes de o provedor ser roteirizado. */
 async function newWorld(contextWindow?: typeof WINDOW): Promise<RunsWorld> {

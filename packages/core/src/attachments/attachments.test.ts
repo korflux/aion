@@ -3,7 +3,6 @@ import { randomBytes } from 'node:crypto';
 import { strToU8, zipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createRunsWorld, ORIGIN, type RunsWorld } from '../runs/test-support';
-import { GeneralChatService } from '../general-chat/service';
 import { JPEG_FIXTURE, docxFixture, pdfFixture, xlsxFixture } from '../testing/attachment-fixtures';
 import { SPREADSHEET_GUIDANCE } from '../runs/read-attachment';
 import { AttachmentService, sanitizeAttachmentName } from './service';
@@ -78,19 +77,13 @@ describe('armazenamento', () => {
     expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(1);
     expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { code: 'ATTACHMENT_QUOTA_EXCEEDED' } });
   });
-  it('outro bot ou sessão não lê nem descarta; arquivado recusa e exclusão/retencão apagam arquivos', async () => {
+  it('outro bot não lê nem descarta; arquivado recusa e a exclusão apaga os arquivos', async () => {
     const bot = await world.createBot({ name: 'Ciclo anexo' });
     const other = await world.createBot({ name: 'Outro anexo' });
     const attachments = service();
     const image = await attachments.upload(bot.id, 'foto.jpg', JPEG_FIXTURE);
     await expect(attachments.content(other.id, image.id)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
     await expect(attachments.discard(other.id, image.id)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
-    const chat = new GeneralChatService({ pool: world.pool, now: () => new Date(Date.now() + 8 * 86400_000) });
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await expect(attachments.content({ sessionId: session.id }, image.id)).rejects.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' });
-    await attachments.upload({ sessionId: session.id }, 'foto.jpg', JPEG_FIXTURE);
-    expect(await chat.purgeExpired()).toBeGreaterThan(0);
-    expect((await world.pool.query('SELECT id FROM attachments WHERE conversation_id = $1', [session.id])).rows).toEqual([]);
     await world.bots.archive(bot.id, ORIGIN);
     await expect(attachments.upload(bot.id, 'foto.jpg', JPEG_FIXTURE)).rejects.toMatchObject({ code: 'BOT_ARCHIVED' });
     await world.bots.deleteArchived(bot.id, bot.name, ORIGIN);

@@ -189,7 +189,7 @@ export async function faiscaLook(svg: Locator) {
   });
 }
 
-/** O azul de marca (`--faisca`) com que a Faísca do Aion (Chat geral, login, erros) aparece em `faiscaLook().body`. */
+/** O azul de marca (`--faisca`) com que a Faísca do Aion (Início, login, erros, listas vazias) aparece em `faiscaLook().body`. */
 export const AION_BODY = '#3B82F6';
 
 /** Quantas animações de movimento estão rodando dentro do elemento (laços da Faísca; a entrada, que roda uma vez, conta enquanto durar). */
@@ -207,42 +207,29 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
  * Navegação do celular (phase 5, T6): a barra inferior e o "Voltar" no lugar do menu sanduíche e da gaveta, em UM lugar para os specs não repetirem seletores. A barra só existe abaixo
  * de 768 px, nas quatro telas de aba e sem o teclado virtual aberto; no desktop vale a barra de ícones e o painel (`navigation` "Seções" e `complementary`).
  */
-export type TabName = 'Início' | 'Chats' | 'Rotinas' | 'Aprovações';
-/** A barra inferior do celular (`nav` "Navegação principal"). */
-export const tabBarOf = (page: Page): Locator => page.getByRole('navigation', { name: 'Navegação principal' });
-/** Uma aba da barra: o nome acessível leva o sinal ("Aprovações, 3 pendentes", "Chats, há novidades não lidas"), então casa pelo começo. */
-export const tabOf = (page: Page, name: TabName): Locator => tabBarOf(page).getByRole('link', { name: new RegExp(`^${name}`) });
-/** Toca numa aba da barra inferior. */
-export async function openTab(page: Page, name: TabName): Promise<void> {
-  await tabOf(page, name).click();
-}
 /** O botão "Voltar" do cabeçalho do celular, que leva ao pai fixo da tela (nunca ao histórico do navegador). */
 export const backLink = (page: Page): Locator => page.getByRole('link', { name: 'Voltar', exact: true });
 /**
- * O conteúdo da página (`main`). No celular as listas de bots, sessões e rotinas vivem aqui, mas o painel do desktop segue montado por baixo (escondido por CSS) com a mesma lista:
+ * O conteúdo da página (`main`). No celular as listas de bots e rotinas vivem aqui, mas o painel do desktop segue montado por baixo (escondido por CSS) com a mesma lista:
  * um seletor solto casaria os dois, então a lista do celular se procura sempre dentro do conteúdo.
  */
 export const contentOf = (page: Page): Locator => page.locator('#conteudo');
-/** Simula o teclado virtual do celular: com a viewport encolhida em 400 px (a visual encolhe junto, como com `interactive-widget=resizes-content`) a barra inferior deve sumir se um campo tem foco. */
-export async function setKeyboard(page: Page, open: boolean, size: { width: number; height: number } = { width: 375, height: 812 }): Promise<void> {
-  await page.setViewportSize({ width: size.width, height: open ? size.height - 400 : size.height });
-}
 
 /**
- * Ações do cabeçalho de uma conversa de bot (phase 5, T6): a partir de 768 px são três ícones com nome acessível ("Arquivos do bot", "Memória do bot", "Configurações do bot");
- * abaixo disso o cabeçalho tem só o menu "Mais ações do bot" com os itens "Arquivos", "Memória" e "Editar bot". Os specs que clicam nessas ações num teste que passa pelas duas larguras
+ * Ações do cabeçalho de uma conversa de bot (phase 5, T6): a partir de 768 px são três ícones com nome acessível ("Arquivos do agente", "Memória do agente", "Configurações do agente");
+ * abaixo disso o cabeçalho tem só o menu "Mais ações do agente" com os itens "Arquivos", "Memória" e "Editar agente". Os specs que clicam nessas ações num teste que passa pelas duas larguras
  * (as capturas em 375 px deixam a viewport estreita para o resto do teste) usam estes dois ajudantes, que escolhem a porta pela largura atual da viewport.
  */
 export type BotAction = 'arquivos' | 'memoria' | 'editar';
 const BOT_ACTIONS: Record<BotAction, { icon: string; item: string }> = {
-  arquivos: { icon: 'Arquivos do bot', item: 'Arquivos' },
-  memoria: { icon: 'Memória do bot', item: 'Memória' },
-  editar: { icon: 'Configurações do bot', item: 'Editar bot' },
+  arquivos: { icon: 'Arquivos do agente', item: 'Arquivos' },
+  memoria: { icon: 'Memória do agente', item: 'Memória' },
+  editar: { icon: 'Configurações do agente', item: 'Editar agente' },
 };
 const isNarrow = (page: Page): boolean => (page.viewportSize()?.width ?? 1280) < 768;
-/** A entrada visível da ação: o ícone no desktop, o botão "Mais ações do bot" no celular. */
+/** A entrada visível da ação: o ícone no desktop, o botão "Mais ações do agente" no celular. */
 export const botActionEntry = (page: Page, action: BotAction): Locator =>
-  isNarrow(page) ? page.getByRole('button', { name: 'Mais ações do bot' }) : page.getByRole('link', { name: BOT_ACTIONS[action].icon, exact: true });
+  isNarrow(page) ? page.getByRole('button', { name: 'Mais ações do agente' }) : page.getByRole('link', { name: BOT_ACTIONS[action].icon, exact: true });
 /** Abre a ação do cabeçalho do bot: clica no ícone (desktop) ou abre o menu e escolhe o item (celular). */
 export async function openBotAction(page: Page, action: BotAction): Promise<void> {
   const narrow = isNarrow(page);
@@ -259,6 +246,50 @@ export async function openBotAction(page: Page, action: BotAction): Promise<void
  * está aberta. Num teste que mistura API e tela, obtenha os cabeçalhos ANTES de abrir a tela e reutilize-os nas chamadas seguintes
  * (como `putMemory` em memory.spec.ts faz com `sessionHeaders`), em vez de chamar `apiHeaders` de novo depois de abrir a tela.
  */
+/**
+ * Endereço do editor de um agente: a seção Agentes do modal de Configurações sobre a conversa dele (`settingsHref` com `agentId`; também o destino do 308 de
+ * `/bots/:id/editar`).
+ */
+export const editorUrl = (id: string): string => `/bots/${id}?config=agentes&agente=${id}`;
+
+/** Títulos das seções do modal de Configurações por id da URL (`SETTINGS_SECTIONS` em `components/settings/settings-sections.ts`). */
+export const SETTINGS_LABELS = {
+  geral: 'Geral',
+  agentes: 'Agentes',
+  conexoes: 'Conexões',
+  permissoes: 'Permissões',
+  regras: 'Regras globais',
+  notificacoes: 'Notificações',
+  dados: 'Atividade e armazenamento',
+  seguranca: 'Conta e segurança',
+} as const;
+
+/**
+ * Abre uma seção do modal de Configurações pela URL (`<path>?config=<seção>`, sobre o Início por padrão) e espera o título dela. Devolve o diálogo, onde o conteúdo
+ * da seção fica: o modal está fora do `main`. No desktop o título da seção é o h2 do conteúdo; no celular é o título do próprio diálogo (o h2 do conteúdo fica só para
+ * leitores de tela), por isso o primeiro h2 com o nome.
+ */
+export async function openSettings(page: Page, section: keyof typeof SETTINGS_LABELS, path = '/'): Promise<Locator> {
+  await page.goto(`${path}?config=${section}`);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { level: 2, name: SETTINGS_LABELS[section], exact: true }).first()).toBeVisible();
+  return dialog;
+}
+
+/**
+ * Abre o Início com as pendências já lidas e, havendo mais de uma, todas à mostra ("Ver todas"). Devolve a seção "Aguardando você", que só existe com pendência
+ * (e com algum bot). A espera é pelo resumo abaixo de "Como posso ajudar?", que o Início só desenha depois de ler a lista de bots e as pendências: assim a contagem
+ * de linhas não é feita sobre a seção ainda recolhida nem antes da leitura.
+ */
+export async function openHomePending(page: Page): Promise<Locator> {
+  await page.goto('/');
+  await expect(page.getByText('Como posso ajudar?').locator('xpath=following-sibling::p[1]')).toBeVisible();
+  const section = page.getByRole('region', { name: 'Aguardando você' });
+  const seeAll = section.getByRole('button', { name: /^Ver todas/ });
+  if ((await seeAll.count()) > 0) await seeAll.click();
+  return section;
+}
+
 export async function apiHeaders(page: Page): Promise<Record<string, string>> {
   await apiLogin(page.context());
   const cookie = (await page.context().cookies()).map((item) => `${item.name}=${item.value}`).join('; ');

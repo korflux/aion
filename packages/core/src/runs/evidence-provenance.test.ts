@@ -50,7 +50,6 @@ it('conserva closure generated→generated, recusa legado/IDOR e invalida toda c
   expect(closure).toEqual(mergeEvidence({ attachments: [source, first, second], tables: [], docs: [] }));
   expect(await attachmentEvidence(world.pool, conversationId, world.bot.id, [legacy])).toBeNull();
   expect(await validateEvidence(world.pool, randomUUID(), world.bot.id, closure!)).toBe(false);
-  expect(await validateEvidence(world.pool, conversationId, null, closure!)).toBe(false);
   expect(await validateEvidence(world.pool, conversationId, world.bot.id, { attachments: [second], tables: [], docs: [] })).toBe(false);
   await world.pool.query('UPDATE attachments SET removed_at=now(),extracted_text=NULL,stored_bytes=0 WHERE id=$1', [source]);
   expect(await validateEvidence(world.pool, conversationId, world.bot.id, closure!)).toBe(false);
@@ -77,7 +76,7 @@ it('não mascara versões conflitantes e invalida saída Python derivada de tabe
 
 it('não transfere proveniência entre atores mesmo quando ambos têm concessão para a tabela', async () => {
   world = await createTablesWorld();
-  const other = await world.bots.create({ name: 'Outro', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.20', userAgent: 'evidence-test' });
+  const other = await world.bots.create({ name: 'Outro', color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.20', userAgent: 'evidence-test' });
   const table = await world.create();
   await world.tables.share(table.id, { operationId: randomUUID(), expectedVersion: table.version, botIds: [world.bot.id, other.id] }, owner);
   const conversationId = (await world.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id=$1', [world.bot.id])).rows[0]!.id;
@@ -110,9 +109,8 @@ it('docs: a leitura do bot captura a revisão de acesso; compartilhar a mesma li
   await reader.read(doc.id, botActor(bot.id));
   expect(captured.docs).toEqual([{ docId: doc.id, botId: bot.id, accessVersion: 1 }]);
   expect(await validateEvidence(docsWorld.pool, conversationId, bot.id, captured)).toBe(true);
-  // A fonte é do bot que leu: a mesma evidência não vale para outro ator (nem para a conversa sem bot).
+  // A fonte é do bot que leu: a mesma evidência não vale para outro ator.
   expect(await validateEvidence(docsWorld.pool, conversationId, other.id, captured)).toBe(false);
-  expect(await validateEvidence(docsWorld.pool, conversationId, null, captured)).toBe(false);
   // Editar o texto não toca o acesso; compartilhar a mesma lista não sobe a revisão.
   await docsWorld.docs.update(doc.id, { expectedVersion: 1, operationId: operation(), edit: { operation: 'append', text: 'mais' } }, botActor(bot.id));
   await docsWorld.docs.share(doc.id, { botIds: [bot.id, other.id], expectedAccessVersion: 1, operationId: operation() }, { kind: 'owner' });

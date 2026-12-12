@@ -87,7 +87,6 @@ async function createBot(overrides: Record<string, unknown> = {}): Promise<strin
   const created = await call('POST', '/api/bots', {
     name: `Bot ${Math.random().toString(36).slice(2, 8)}`,
     color: '#60A5FA',
-    instructions: '',
     model: 'opencode/glm-5.1',
     effort: null,
     stepLimit: 25,
@@ -545,7 +544,7 @@ describe('encerramento da API', () => {
       const created = await own.app.inject({
         method: 'POST',
         url: '/api/bots',
-        payload: { name: 'Fechamento', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 },
+        payload: { name: 'Fechamento', color: '#60A5FA', model: null, effort: null, stepLimit: 25 },
         headers: { origin: ORIGIN, cookie: login.cookie, 'x-csrf-token': login.csrfToken },
         remoteAddress: '203.0.113.92',
       });

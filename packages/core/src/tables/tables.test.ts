@@ -29,7 +29,7 @@ beforeAll(async () => {
 afterAll(async () => { await pool?.end(); await database?.drop(); });
 
 /** Fixture de bot pelos serviços reais, sem depender do catálogo externo. */
-const bot = (name: string) => bots.create({ name, color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 50 }, origin);
+const bot = (name: string) => bots.create({ name, color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, origin);
 
 describe('tables persistência e autorização', () => {
   it('leitura individual completa é exclusiva do dono; bot continua limitado à consulta projetada', async () => {

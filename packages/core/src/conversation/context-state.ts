@@ -5,7 +5,6 @@ import { cutHistory } from '../runs/compaction';
 import { contextEnvelope, MAX_OUTPUT_TOKENS } from '../runs/context-budget';
 import type { ContextRow } from '../runs/context';
 import { contextFingerprint } from '../runs/context-checkpoint';
-import { onPathSql, pathIds, readActivePath } from './path';
 import { resolveConversationContextWindow } from './context-window';
 import { resolveModelChoice } from './model-choice';
 import { isPlausibleUsage } from '../runs/token-calibration';
@@ -40,9 +39,9 @@ async function readRevisionInputs(db: Queryable, conversationId: string) {
   // `bot` é o hash da linha do bot SEM `context_window_tokens` e `updated_at`. Com `updated_at`, editar só a janela do bot (que o serviço grava junto com o carimbo) mudava
   // a revisão por dois motivos e `changedOnlyByWindow` não conseguiria dizer que a janela foi a única mudança; a janela já entra pelo `window` resolvido, e qualquer outra
   // coluna do bot (nome, instruções, modelo, effort, limite de etapas, arquivamento) continua mudando a revisão, como antes.
-  const metadata=await db.query(`SELECT coalesce((SELECT max(id) FROM conversation_events WHERE conversation_id=$1 AND kind IN ('message','path','objective')),0)::text AS content,
+  const metadata=await db.query(`SELECT coalesce((SELECT max(id) FROM conversation_events WHERE conversation_id=$1 AND kind = 'message'),0)::text AS content,
       coalesce((SELECT revision FROM conversation_context WHERE conversation_id=$1),0) AS checkpoint,
-      (SELECT version FROM bot_objectives WHERE bot_id=(SELECT bot_id FROM conversations WHERE id=$1)) AS objective,
+      (SELECT version FROM bot_souls WHERE bot_id=(SELECT bot_id FROM conversations WHERE id=$1)) AS soul,
       (SELECT md5((to_jsonb(b) - 'context_window_tokens' - 'updated_at')::text) FROM bots b WHERE b.id=(SELECT bot_id FROM conversations WHERE id=$1)) AS bot,
       (SELECT updated_at FROM global_memory) AS global_memory,
       (SELECT version FROM bot_memories WHERE bot_id=(SELECT bot_id FROM conversations WHERE id=$1)) AS bot_memory,
@@ -134,10 +133,10 @@ export const NO_HISTORY_TO_COVER_REASON = 'Ainda não há histórico antigo para
 
 /**
  * Há histórico que o "Compactar agora" possa cobrir? (phase 9, F6 passo 2.) Usa a MESMA regra de corte da compactação (`cutHistory`, `compaction.ts`, fonte única do que é
- * lote e do que fica íntegro) sobre as mesmas linhas que o executor veria: as do histórico ainda não coberto por um checkpoint VÁLIDO, no caminho ativo do Chat geral.
+ * lote e do que fica íntegro) sobre as mesmas linhas que o executor veria: as do histórico ainda não coberto por um checkpoint VÁLIDO.
  * Só metadados saem do banco (nunca o texto da conversa): a regra de corte não lê conteúdo, e o custo das linhas só entra na conta pelo trecho final.
  * Validade do checkpoint: o executor confere a impressão linha a linha (`validCheckpoint`, que exige o texto de toda linha coberta); aqui basta o que muda na prática,
- * linha coberta fora do caminho ativo (Chat geral) ou fonte de proveniência revogada (anexo excluído). Sem checkpoint válido o histórico inteiro conta.
+ * linha coberta que sumiu ou fonte de proveniência revogada (anexo excluído). Sem checkpoint válido o histórico inteiro conta.
  * ponytail: o corte real guarda um trecho final de até 25% do orçamento de entrada e esse tamanho depende do turno de sistema, da memória e do catálogo de
  * ferramentas, que só o executor monta. Aqui o trecho final é zero, ou seja, só se descarta o que NUNCA pode ser coberto (a etapa mais recente, atividade em andamento
  * e cartões só do dono): o botão nunca fica desabilitado quando há o que cobrir, e um histórico curto que cabe todo no trecho final habilita o botão e a ação responde
@@ -146,16 +145,15 @@ export const NO_HISTORY_TO_COVER_REASON = 'Ainda não há histórico antigo para
  * proveniência do checkpoint; é barato para um dono e conversas de centenas de linhas. Medir e trocar por um campo materializado em `conversation_context` (atualizado
  * na compactação e a cada mensagem) ou por um cache por revisão se a leitura do estado passar de dezenas de milissegundos ou o SSE de `context` ficar frequente.
  */
-export async function hasHistoryToCover(db: Queryable, conversationId: string, botId: string | null): Promise<boolean> {
+export async function hasHistoryToCover(db: Queryable, conversationId: string, botId: string): Promise<boolean> {
   const checkpoint = (await db.query<{ coverage_start: string; covered_message_ids: string[]; summary: string; evidence_provenance: unknown }>(
     'SELECT coverage_start::text, covered_message_ids::text[], summary, evidence_provenance FROM conversation_context WHERE conversation_id=$1', [conversationId])).rows[0];
   // Sem linha de contexto o motor nunca preparou esta conversa: não há histórico a cobrir.
   if (!checkpoint) return false;
-  const path = botId === null ? pathIds((await readActivePath(db, conversationId)).rounds) : null;
   const rows = (await db.query<ContextRow>(`SELECT m.id::text AS id, m.run_id::text AS run_id, m.role, m.kind, m.status, m.opens_round, m.step, '' AS content,
       CASE WHEN m.kind = 'card' THEN jsonb_build_object('type', m.data->>'type') ELSE '{}'::jsonb END AS data
-    FROM messages m WHERE m.conversation_id=$1 AND m.id >= $2 AND m.status NOT IN ('streaming','discarded') ${path ? `AND ${onPathSql('m', 3, 4)}` : ''} ORDER BY m.id`,
-  [conversationId, checkpoint.coverage_start, ...(path ? [path.messageIds, path.runIds] : [])])).rows;
+    FROM messages m WHERE m.conversation_id=$1 AND m.id >= $2 AND m.status NOT IN ('streaming','discarded') ORDER BY m.id`,
+  [conversationId, checkpoint.coverage_start])).rows;
   const covered = new Set(checkpoint.covered_message_ids);
   const evidence = parseEvidence(checkpoint.evidence_provenance);
   const valid = checkpoint.summary !== '' && rows.filter((row) => covered.has(row.id!)).length === covered.size && evidence !== null && await validateEvidence(db, conversationId, botId, evidence);
@@ -182,7 +180,7 @@ export async function readContextState(db: Queryable, conversationId: string): P
   const { window } = inputs, revision = revisionOf(inputs), envelope = envelopeOf(window);
   const parsed = contextMeasurementSchema.safeParse(stored.rows[0]?.measurement);
   const source=parseEvidence(stored.rows[0]?.measurement_provenance);
-  const owner=(await db.query<{bot_id:string|null;archived_at:Date|null}>('SELECT c.bot_id,b.archived_at FROM conversations c LEFT JOIN bots b ON b.id=c.bot_id WHERE c.id=$1',[conversationId])).rows[0]!;
+  const owner=(await db.query<{bot_id:string;archived_at:Date|null}>('SELECT c.bot_id,b.archived_at FROM conversations c JOIN bots b ON b.id=c.bot_id WHERE c.id=$1',[conversationId])).rows[0]!;
   const botId=owner.bot_id;
   const valid=source!==null && await validateEvidence(db,conversationId,botId,source);
   // Só a janela mudou (T11): os tokens medidos seguem válidos e a ocupação passa a ser sobre o orçamento da janela vigente, sem "Desatualizado" por causa dela.

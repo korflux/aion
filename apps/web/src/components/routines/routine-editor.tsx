@@ -1,19 +1,20 @@
 'use client';
 
-// Editor de rotina (F12) em /rotinas/nova e /rotinas/[id]: nome, bot e instrução (Básico), o construtor de agenda (Agenda), início, fim e
-// limite de execuções (Limites) e a prévia das próximas 5 execuções. Uma só tela para criar e editar, porque os campos e as regras são
-// os mesmos; só mudam o título, a chamada à API e as ações do cabeçalho.
+// Editor da tarefa programada (rotina, F12) dentro do agente, em `/bots/:id/tarefas/nova` e `/bots/:id/tarefas/:routineId` (plano "agentes com perfil"): nome e
+// instrução (Básico), o construtor de agenda (Agenda), início, fim e limite de execuções (Limites), a prévia das próximas 5 execuções e, ao editar, as últimas
+// execuções. O agente é o da página (`agentId`), sem campo para trocá-lo; uma rotina de outro agente responde "não encontrada". Uma só tela para criar e editar,
+// porque os campos e as regras são os mesmos; só mudam o título, a chamada à API e as ações do cabeçalho. As rotas antigas `/rotinas/*` levam para cá.
 //
-// Fluxo de salvar: valida no cliente com o mesmo schema da API (`schedule-form.ts`), envia e, em caso de sucesso, mostra o toast e volta
-// à lista. As regras com motivo legível (intervalo mínimo, cron, data no passado) voltam do servidor como SCHEDULE_INVALID e aparecem na
-// seção Agenda, e o foco vai para o primeiro campo com erro.
+// Fluxo de salvar: valida no cliente com o mesmo schema da API (`schedule-form.ts`), envia e, em caso de sucesso, mostra o toast e volta ao perfil do agente.
+// As regras com motivo legível (intervalo mínimo, cron, data no passado) voltam do servidor como SCHEDULE_INVALID e aparecem na seção Agenda, e o foco vai para
+// o primeiro campo com erro.
 //
-// Vindo do botão "Editar" do cartão de proposta (antiga) de um bot, a tela abre preenchida com a proposta (guardada no `sessionStorage` só para
-// esta passagem: se o navegador a perdeu, o formulário abre vazio no bot certo) e, ao salvar, confirma o cartão (`proposalMessageId`).
+// Vindo do botão "Editar" do cartão de proposta (antiga) do agente (`/bots/:id/tarefas/nova?proposta=<cardId>`), a tela abre preenchida com a proposta (guardada
+// no `sessionStorage` só para esta passagem: se o navegador a perdeu, o formulário abre vazio) e, ao salvar, confirma o cartão (`proposalMessageId`).
 //
-// Vindo do "Editar" do cartão de uma rotina que o bot JÁ criou ou alterou (phase 10, `/rotinas/<id>?cartao=<cardId>`), a rotina existe: a tela é a
-// edição de sempre, só que a gravação leva o `cardId` (o servidor liga a edição ao cartão, que vira "Editada pelo dono", e avisa o bot) e, ao salvar, volta
-// à conversa do bot com o toast "Rotina editada". Se a rotina mudou depois do cartão, o servidor responde ROUTINE_CHANGED e a mensagem dele aparece num toast.
+// Vindo do "Editar" do cartão de uma rotina que o agente JÁ criou ou alterou (phase 10, `/bots/:id/tarefas/:routineId?cartao=<cardId>`), a tela é a edição de
+// sempre, só que a gravação leva o `cardId` (o servidor liga a edição ao cartão, que vira "Editada pelo dono", e avisa o agente) e, ao salvar, volta à conversa
+// com o toast "Tarefa editada". Se a rotina mudou depois do cartão, o servidor responde ROUTINE_CHANGED e a mensagem dele aparece num toast.
 import { useRouter } from 'next/navigation';
 import { LoaderCircle } from 'lucide-react';
 import Link from 'next/link';
@@ -21,18 +22,16 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import type { RoutineProposal, RoutineView } from '@aion/shared';
 import { DEFAULT_ROUTINE_TIMEZONE, ROUTINE_INSTRUCTION_MAX, countChars } from '@aion/shared';
-import { activeBots, useBots } from '@/components/bots/bots-store';
 import { BotLoadError, BotLoading } from '@/components/bots/bot-states';
-import { BotAvatar } from '@/components/bots/bot-avatar';
 import { BackLink } from '@/components/shell/back-link';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
-import { Select } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session-context';
 import { fetchAppSettings } from '@/components/settings/settings-api';
+import { RoutineRecentRuns } from './routine-history';
 import { RoutineMenu } from './routine-menu';
 import { RoutineNotFound } from './routine-states';
 import { RoutinePreview, usePreview } from './routine-preview';
@@ -73,22 +72,24 @@ interface RoutineFormProps {
   routine?: RoutineView;
   /** Pausar ou retomar pelo menu do cabeçalho devolve a rotina atualizada (o formulário digitado não é refeito). */
   onRoutineChange?: (routine: RoutineView) => void;
-  /** Cartão de proposta de origem (botão Editar do cartão), com o bot que a propôs. */
-  proposal?: { messageId: string; botId: string };
-  /** Cartão de rotina aplicada pelo bot de onde a edição partiu (só com `routine`): a gravação o liga a ele e a tela volta à conversa. */
+  /** Cartão de proposta de origem (botão Editar do cartão), na conversa do agente da página. */
+  proposal?: { messageId: string };
+  /** Cartão de rotina aplicada pelo agente de onde a edição partiu (só com `routine`): a gravação o liga a ele e a tela volta à conversa. */
   cardId?: string;
+  /** O agente da página: o bot da rotina e o destino da saída (o perfil dele). */
+  agentId: string;
 }
 
-function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineFormProps) {
+function RoutineForm({ routine, onRoutineChange, proposal, cardId, agentId }: RoutineFormProps) {
+  const exitHref = `/bots/${agentId}/perfil`;
   const router = useRouter();
   const { csrfToken } = useSession();
-  const { bots } = useBots();
   const formRef = useRef<HTMLFormElement>(null);
 
   const [values, setValues] = useState<RoutineFormValues>(() => {
     if (routine) return formFromRoutine(routine);
     const stored = proposal ? readStoredProposal(proposal.messageId) : null;
-    return stored && proposal ? formFromProposal(stored, proposal.botId) : emptyRoutineForm(proposal?.botId ?? '');
+    return stored ? formFromProposal(stored, agentId) : emptyRoutineForm(agentId);
   });
   // Rotina NOVA e sem proposta de origem: o fuso padrão é o do dono (Configurações → Idioma e fuso), e não uma constante. Só vale se o dono ainda
   // não mexeu no campo quando a resposta chega; sem resposta, o formulário segue com o fuso de sempre.
@@ -131,17 +132,6 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
   const settings = useMemo(() => settingsOf(values), [values]);
   const preview = usePreview(settings);
 
-  // Bots para escolher: os ativos e, ao editar, o da própria rotina (mesmo arquivado), para o campo mostrar o valor salvo. Cada opção leva a cor
-  // do bot: o avatar ao lado do campo é a Faísca parada e ociosa do bot escolhido.
-  const botOptions = useMemo(() => {
-    const options = activeBots(bots).map((bot) => ({ id: bot.id, name: bot.name, color: bot.color }));
-    if (routine && !options.some((bot) => bot.id === routine.bot.id)) {
-      options.push({ id: routine.bot.id, name: `${routine.bot.name} (arquivado)`, color: routine.bot.color });
-    }
-    return options;
-  }, [bots, routine]);
-  const selectedBot = botOptions.find((bot) => bot.id === values.botId);
-
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
@@ -156,10 +146,10 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
     try {
       if (routine) await replaceRoutine(routine.id, result.draft, csrfToken, cardId);
       else await createRoutine(proposal ? { ...result.draft, proposalMessageId: proposal.messageId } : result.draft, csrfToken);
-      // Aberto pelo cartão, a edição volta à conversa onde ele está (a do bot ORIGINAL da rotina: o seletor de bot do formulário pode ter mudado).
-      toast(routine && cardId ? 'Rotina editada' : 'Rotina salva');
+      // Aberto pelo cartão, a edição volta à conversa onde ele está.
+      toast(routine && cardId ? 'Tarefa editada' : 'Tarefa salva');
       // Mantém "salvando" até a navegação concluir, para um segundo clique não reenviar.
-      router.push(routine && cardId ? `/bots/${routine.bot.id}` : '/rotinas');
+      router.push(routine && cardId ? `/bots/${agentId}` : exitHref);
     } catch (error) {
       setSaving(false);
       if (error instanceof ApiError && (error.code === 'SCHEDULE_INVALID' || error.code === 'SCHEDULE_IN_PAST')) {
@@ -167,9 +157,9 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
       } else if (error instanceof ApiError && error.code === 'VALIDATION_FAILED') {
         showErrors(errorsFromApi(error.fields));
       } else if (error instanceof ApiError && (error.code === 'BOT_ARCHIVED' || error.code === 'BOT_NOT_FOUND')) {
-        showErrors({ botId: error.code === 'BOT_ARCHIVED' ? 'Este bot está arquivado. Escolha outro.' : 'Este bot não existe mais.' });
+        setFormError(error.code === 'BOT_ARCHIVED' ? 'Este agente está arquivado. Desarquive-o para salvar a tarefa.' : 'Este agente não existe mais.');
       } else if (error instanceof ApiError && error.code === 'ROUTINE_NOT_FOUND') {
-        setFormError('Esta rotina não existe mais.');
+        setFormError('Esta tarefa não existe mais.');
       } else {
         toast.error(apiErrorMessage(error), { duration: Infinity });
       }
@@ -184,10 +174,10 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
       <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <BackLink />
-          <h1 className="min-w-0 truncate text-[18px]/[26px] font-semibold text-fg">{routine ? routine.name : 'Nova rotina'}</h1>
+          <h1 className="min-w-0 truncate text-[18px]/[26px] font-semibold text-fg">{routine ? routine.name : 'Nova tarefa'}</h1>
         </div>
         {routine ? (
-          <RoutineMenu routine={routine} onChanged={onRoutineChange} onDeleted={() => router.push('/rotinas')} />
+          <RoutineMenu routine={routine} onChanged={onRoutineChange} onDeleted={() => router.push(exitHref)} />
         ) : null}
       </header>
 
@@ -220,38 +210,12 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
             ) : null}
           </div>
           <div>
-            <Label htmlFor="rotina-bot">Bot</Label>
-            <div className="flex items-center gap-2">
-              {selectedBot ? <BotAvatar owner={selectedBot} size={24} still /> : null}
-              <Select
-                id="rotina-bot"
-                value={values.botId}
-                onChange={(event) => change({ botId: event.target.value })}
-                aria-invalid={errors.botId ? true : undefined}
-                aria-describedby={describedBy(errors.botId && 'rotina-bot-erro')}
-                className="max-w-80"
-              >
-                <option value="">Escolha um bot</option>
-                {botOptions.map((bot) => (
-                  <option key={bot.id} value={bot.id}>
-                    {bot.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            {errors.botId ? (
-              <p id="rotina-bot-erro" className={fieldError}>
-                {errors.botId}
-              </p>
-            ) : null}
-          </div>
-          <div>
             <Label htmlFor="rotina-instrucao">Instrução</Label>
             <Textarea
               id="rotina-instrucao"
               value={values.instruction}
               onChange={(event) => change({ instruction: event.target.value })}
-              placeholder="O que o bot deve fazer a cada execução. Ele a executa sozinho, então escreva o suficiente."
+              placeholder="O que o agente deve fazer a cada execução. Ele a executa sozinho, então escreva o suficiente."
               className="min-h-28"
               aria-invalid={errors.instruction ? true : undefined}
               aria-describedby={describedBy('rotina-instrucao-contador', errors.instruction && 'rotina-instrucao-erro')}
@@ -281,6 +245,11 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
         {/* A prévia fica logo depois da Agenda no celular e vira a coluna fixa à direita no desktop. */}
         <div className="lg:col-start-2 lg:row-span-3 lg:row-start-1 lg:self-start lg:sticky lg:top-4">
           <RoutinePreview state={preview} timezone={values.timezone.trim()} />
+          {routine ? (
+            <div className="mt-6">
+              <RoutineRecentRuns routine={routine} />
+            </div>
+          ) : null}
         </div>
 
         <section aria-labelledby="sec-limites" className="flex flex-col gap-5 lg:col-start-1">
@@ -340,11 +309,11 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
 
       <footer className="sticky bottom-0 z-10 mt-auto flex items-center justify-end gap-2 border-t border-line bg-app px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6">
         <Button asChild variant="ghost">
-          <Link href="/rotinas">Cancelar</Link>
+          <Link href={exitHref}>Cancelar</Link>
         </Button>
         <Button type="submit" variant="primary" disabled={saving}>
           {saving ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" strokeWidth={1.5} aria-hidden /> : null}
-          Salvar rotina
+          Salvar tarefa
         </Button>
       </footer>
     </form>
@@ -354,7 +323,7 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId }: RoutineForm
 type RoutineLoad = { status: 'loading' } | { status: 'ready'; routine: RoutineView } | { status: 'not-found' } | { status: 'error'; message: string };
 
 /** Carrega a rotina a editar e entrega o formulário preenchido (`key={id}` reinicia o carregamento ao trocar de rotina). */
-function EditLoader({ id, cardId }: { id: string; cardId?: string }) {
+function EditLoader({ id, cardId, agentId }: { id: string; cardId?: string; agentId: string }) {
   const [load, setLoad] = useState<RoutineLoad>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
 
@@ -367,7 +336,7 @@ function EditLoader({ id, cardId }: { id: string; cardId?: string }) {
       (error: unknown) => {
         if (cancelled) return;
         if (error instanceof ApiError && error.code === 'ROUTINE_NOT_FOUND') setLoad({ status: 'not-found' });
-        else setLoad({ status: 'error', message: error instanceof ApiError ? error.message : 'Não foi possível carregar a rotina.' });
+        else setLoad({ status: 'error', message: error instanceof ApiError ? error.message : 'Não foi possível carregar a tarefa.' });
       },
     );
     return () => {
@@ -375,8 +344,9 @@ function EditLoader({ id, cardId }: { id: string; cardId?: string }) {
     };
   }, [id, attempt]);
 
-  if (load.status === 'loading') return <BotLoading label="Carregando rotina" />;
-  if (load.status === 'not-found') return <RoutineNotFound />;
+  if (load.status === 'loading') return <BotLoading label="Carregando tarefa" />;
+  // Pela página de um agente, a rotina de outro agente não existe ali.
+  if (load.status === 'not-found' || (load.status === 'ready' && load.routine.bot.id !== agentId)) return <RoutineNotFound agentId={agentId} />;
   if (load.status === 'error') {
     return (
       <BotLoadError
@@ -388,13 +358,17 @@ function EditLoader({ id, cardId }: { id: string; cardId?: string }) {
       />
     );
   }
-  return <RoutineForm routine={load.routine} cardId={cardId} onRoutineChange={(routine) => setLoad({ status: 'ready', routine })} />;
+  return <RoutineForm routine={load.routine} cardId={cardId} agentId={agentId} onRoutineChange={(routine) => setLoad({ status: 'ready', routine })} />;
 }
 
 /**
- * Ponto de entrada: com `routineId` edita a rotina (com `cardId`, a partir do cartão do bot que a criou ou alterou); sem ele cria uma nova (opcionalmente a
- * partir da proposta de um bot).
+ * Ponto de entrada: com `routineId` edita a tarefa do agente `agentId` (com `cardId`, a partir do cartão que a criou ou alterou); sem ele cria uma nova
+ * (opcionalmente a partir da proposta de um cartão).
  */
-export function RoutineEditor({ routineId, cardId, proposal }: { routineId?: string; cardId?: string; proposal?: { messageId: string; botId: string } }) {
-  return routineId ? <EditLoader key={`${routineId}:${cardId ?? ''}`} id={routineId} cardId={cardId} /> : <RoutineForm proposal={proposal} />;
+export function RoutineEditor({ routineId, cardId, proposal, agentId }: { routineId?: string; cardId?: string; proposal?: { messageId: string }; agentId: string }) {
+  return routineId ? (
+    <EditLoader key={`${routineId}:${cardId ?? ''}:${agentId}`} id={routineId} cardId={cardId} agentId={agentId} />
+  ) : (
+    <RoutineForm key={`${agentId}:${proposal?.messageId ?? 'nova'}`} proposal={proposal} agentId={agentId} />
+  );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-// As aprovações pendentes de todos os bots e do chat geral ("Aguardando você"), lidas de `GET /api/activities` (phase 5, T4; spec F8, Suposição 25). Era parte da tela
+// As aprovações pendentes de todos os agentes ("Aguardando você"), lidas de `GET /api/activities` (phase 5, T4; spec F8, Suposição 25). Era parte da tela
 // Atividades e passou para o topo de Aprovações; este hook guarda o que era dela: a leitura e a atualização sozinha da lista (não há canal de eventos global como o SSE
 // da conversa).
 //

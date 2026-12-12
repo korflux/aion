@@ -1,11 +1,10 @@
 'use client';
 
 // Aviso "Ativar notificações" (F14 passo 1): uma faixa fina no topo do conteúdo do shell, oferecida enquanto o push não está ativo neste
-// navegador e o servidor tem o Firebase configurado. O dono pode dispensá-la ("Agora não"); a escolha fica só neste navegador. Em Configurações
-// → Notificações o aviso é a própria tela, então a faixa some ali. A permissão negada NÃO aparece aqui (insistir não adianta: só o dono libera
+// navegador e o servidor tem o Firebase configurado. O dono pode dispensá-la ("Agora não"); a escolha fica só neste navegador. Com o modal de
+// Configurações aberto a faixa fica atrás do fundo escurecido. A permissão negada NÃO aparece aqui (insistir não adianta: só o dono libera
 // nas configurações do navegador), só em Configurações.
 import { Bell, LoaderCircle } from 'lucide-react';
-import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { dismissNotice, isNoticeDismissed } from './push-state';
@@ -13,12 +12,11 @@ import { usePush } from './push-provider';
 
 export function NotificationNotice() {
   const { status, enable } = usePush();
-  const pathname = usePathname();
   // Lido uma vez na montagem: até o servidor responder o estado é `loading` e nada é desenhado, então não há divergência de hidratação.
   const [dismissed, setDismissed] = useState(isNoticeDismissed);
 
   const offered = status === 'off' || status === 'error' || status === 'enabling';
-  if (!offered || dismissed || pathname.startsWith('/configuracoes/notificacoes')) return null;
+  if (!offered || dismissed) return null;
 
   const busy = status === 'enabling';
   return (
@@ -28,7 +26,7 @@ export function NotificationNotice() {
       <p className="min-w-0 grow basis-56 text-sm text-fg">
         {status === 'error'
           ? 'Não foi possível ativar as notificações. Tente de novo.'
-          : 'Receba um aviso quando um bot terminar, falhar ou pedir a sua aprovação.'}
+          : 'Receba um aviso quando um agente terminar, falhar ou pedir a sua aprovação.'}
       </p>
       <div className="flex gap-2">
         <Button size="sm" disabled={busy} onClick={() => void enable()}>

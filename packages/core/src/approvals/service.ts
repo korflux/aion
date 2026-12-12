@@ -9,9 +9,8 @@
 // estado, só registra a decisão. O motor, ao ver uma execução `waiting_approval` com decisão não consumida (ou parada pedida),
 // a reivindica e o executor retoma do ponto exato (ver `RunEngine.claimNext` e `RunExecutor.resumeApproval`).
 //
-// Chat geral (T12): o pedido de uma sessão tem `bot_id` nulo. A regra resolvida é só a global (sem regra de bot), e o dono responde
-// apenas "permitir uma vez" ou "negar": uma resposta permanente ("sempre") não tem bot onde gravar a regra e é recusada no servidor
-// (a regra permanente do chat geral é a global, definida na tela Aprovações).
+// Pedidos antigos do Chat geral (removido no passo 8 do plano de agentes) têm `bot_id` nulo e ficam no banco até a migration destrutiva: a execução deles nunca mais é
+// reivindicada, então responder a eles é recusado (`NOT_FOUND`) e o vencimento só os encerra, sem promover complementos.
 //
 // Atomicidade: cada mudança de estado de um pedido atualiza, NA MESMA TRANSAÇÃO, o pedido, o cartão da conversa (cópia do estado
 // para a tela), a atividade que o representa, a execução e o evento do SSE. Assim a tela nunca vê um cartão pendente de um pedido
@@ -20,10 +19,12 @@
 // Ordem de travas (evita impasse): pedido (`approvals`) e depois execução (`runs`). O executor trava a execução (posse) e só
 // então INSERE o pedido novo, que ninguém mais conhece; a varredura e a resposta travam o pedido primeiro.
 import {
+  APPROVAL_HISTORY_PAGE_SIZE,
   APPROVAL_TTL_MS,
   decisionAllows,
   type ApprovalCard,
   type ApprovalDecision,
+  type ApprovalHistoryPage,
   type ApprovalResponseSource,
   type ApprovalImpact,
   type ApprovalOutcome,
@@ -64,7 +65,7 @@ export interface ApprovalServiceOptions {
 interface ApprovalRow {
   id: string;
   run_id: string;
-  /** Nulo no pedido de uma sessão do chat geral. */
+  /** Nulo só no pedido antigo do Chat geral (ver o cabeçalho). */
   bot_id: string | null;
   conversation_id: string;
   action_slug: string;
@@ -105,8 +106,7 @@ export interface CreateApprovalInput {
    */
   impact?: ApprovalImpact;
   runId: string;
-  /** Nulo na execução de uma sessão do chat geral. */
-  botId: string | null;
+  botId: string;
   conversationId: string;
   action: ActionInfo;
   /**
@@ -142,16 +142,45 @@ export class ApprovalService {
     this.now = now;
   }
 
+  /**
+   * Histórico das aprovações resolvidas de um agente (A7): mais recentes primeiro, por `decided_at` e `id` (toda saída de `pending` grava `decided_at`). O
+   * cursor é o id da última da página anterior, e a próxima página começa logo depois dela na mesma ordem. Agente inexistente devolve a lista vazia.
+   */
+  async history(botId: string, cursor: string | undefined): Promise<ApprovalHistoryPage> {
+    const found = await this.pool.query<{ id: string; status: Exclude<ApprovalStatus, 'pending'>; decision: ApprovalDecision | null; label: string; account_label: string | null; decided_at: Date; card_id: string | null }>(
+      `SELECT a.id::text AS id, a.status, a.decision, x.label, a.call->'account'->>'label' AS account_label, a.decided_at, a.card_id::text AS card_id
+       FROM approvals a JOIN approval_actions x ON x.slug = a.action_slug
+       WHERE a.bot_id = $1 AND a.status <> 'pending' AND a.decided_at IS NOT NULL
+         AND ($2::bigint IS NULL OR (a.decided_at, a.id) < (SELECT c.decided_at, c.id FROM approvals c WHERE c.id = $2::bigint AND c.bot_id = $1))
+       ORDER BY a.decided_at DESC, a.id DESC
+       LIMIT $3`,
+      [botId, cursor ?? null, APPROVAL_HISTORY_PAGE_SIZE + 1],
+    );
+    const page = found.rows.slice(0, APPROVAL_HISTORY_PAGE_SIZE);
+    return {
+      items: page.map((row) => ({
+        id: row.id,
+        status: row.status,
+        decision: row.decision,
+        actionLabel: row.label,
+        ...(row.account_label === null ? {} : { accountLabel: row.account_label }),
+        decidedAt: row.decided_at.toISOString(),
+        messageId: row.card_id,
+      })),
+      nextCursor: found.rows.length > APPROVAL_HISTORY_PAGE_SIZE ? (page.at(-1)?.id ?? null) : null,
+    };
+  }
+
   // ---------------------------------------------------------------------------------------------
   // Resolução da regra (decisão 8)
   // ---------------------------------------------------------------------------------------------
 
   /**
    * Registra a ação como VISTA (se o catálogo ainda não a pré-registrou, ver `registerCatalog`) e devolve a regra resolvida para o bot:
-   * regra do bot, senão a global, senão perguntar. Sem bot (chat geral) vale só a global (neutra ou ausente pergunta). Chamada pelo
+   * regra do bot, senão a global, senão perguntar. Chamada pelo
    * executor ANTES de gravar ou executar qualquer ação (C4).
    */
-  async resolve(db: Queryable, botId: string | null, action: ActionInfo): Promise<ResolvedRule> {
+  async resolve(db: Queryable, botId: string, action: ActionInfo): Promise<ResolvedRule> {
     const at = this.now();
     const found = await db.query<{ global_rule: GlobalRule; bot_rule: BotRule | null }>(
       `INSERT INTO approval_actions (slug, app_slug, app_name, label, first_seen_at, last_seen_at)
@@ -268,13 +297,8 @@ export class ApprovalService {
     const result = await withTransaction(this.pool, async (tx): Promise<ApprovalOutcome | 'expired'> => {
       const found = await tx.query<ApprovalRow>(`SELECT ${APPROVAL_COLUMNS} FROM approvals WHERE id = $1 FOR UPDATE`, [approvalId]);
       const row = found.rows[0];
-      if (!row) throw new DomainError('NOT_FOUND');
-      // Resposta permanente sem bot: não há onde gravar a regra. Recusada antes de qualquer efeito (e antes da idempotência: nunca foi aceita).
-      if (row.bot_id === null && (decision === 'allow_always' || decision === 'deny_always')) {
-        throw new DomainError('VALIDATION_FAILED', {
-          fields: [{ field: 'decision', reason: 'No chat geral só vale permitir uma vez ou negar. A regra permanente é a global, na tela Aprovações.' }],
-        });
-      }
+      // Pedido antigo do Chat geral: a execução dele nunca retoma, então não há o que responder (ver o cabeçalho).
+      if (!row || row.bot_id === null) throw new DomainError('NOT_FOUND');
 
       if (row.status !== 'pending') {
         if (row.status === 'expired') return 'expired';
@@ -296,7 +320,7 @@ export class ApprovalService {
         decision,
         at,
       ]);
-      if (row.bot_id !== null && (decision === 'allow_always' || decision === 'deny_always')) {
+      if (decision === 'allow_always' || decision === 'deny_always') {
         await tx.query(
           `INSERT INTO bot_approval_rules (bot_id, action_slug, value, updated_at) VALUES ($1, $2, $3, $4)
            ON CONFLICT (bot_id, action_slug) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at`,
@@ -366,8 +390,9 @@ export class ApprovalService {
       [row.run_id, at],
     );
     if (run.rowCount) {
-      // Complementos enviados enquanto o pedido esperava (CONV-03): a execução terminou sem lê-los, então viram execução nova na fila.
-      await settleComplementsAtEnd(tx, { id: row.run_id, conversation_id: row.conversation_id, bot_id: row.bot_id }, 'expired', at);
+      // Complementos enviados enquanto o pedido esperava (CONV-03): a execução terminou sem lê-los, então viram execução nova na fila. O pedido antigo do Chat geral não tem
+      // fila de agente para onde ir: os complementos dele ficam como estão até a migration destrutiva.
+      if (row.bot_id !== null) await settleComplementsAtEnd(tx, { id: row.run_id, conversation_id: row.conversation_id, bot_id: row.bot_id }, 'expired', at);
       await recordConversationEvent(tx, row.conversation_id, 'run', row.run_id, at);
       // Execução de rotina que expirou esperando aprovação: o cartão da rotina conta o desfecho (sem cartão, não faz nada).
       await settleRoutineRunCard(tx, { id: row.run_id, conversation_id: row.conversation_id }, { state: 'expired', failureCode: null }, at);
@@ -427,10 +452,10 @@ export class ApprovalService {
   // Leituras
   // ---------------------------------------------------------------------------------------------
 
-  /** Pendências ainda respondíveis (badge da barra): pendentes e dentro do prazo. */
+  /** Pendências ainda respondíveis (badge da barra): pendentes, dentro do prazo e de agente. */
   async pendingCount(): Promise<number> {
     const found = await this.pool.query<{ total: string }>(
-      "SELECT count(*) AS total FROM approvals WHERE status = 'pending' AND expires_at > $1",
+      "SELECT count(*) AS total FROM approvals WHERE status = 'pending' AND expires_at > $1 AND bot_id IS NOT NULL",
       [this.now()],
     );
     return Number(found.rows[0]?.total ?? 0);

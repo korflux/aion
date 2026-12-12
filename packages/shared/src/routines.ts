@@ -172,6 +172,9 @@ export type RoutineView = z.infer<typeof routineViewSchema>;
 export const routineListSchema = z.object({ routines: z.array(routineViewSchema) });
 export type RoutineList = z.infer<typeof routineListSchema>;
 
+/** Consulta da lista: `botId` recorta as tarefas de um agente (aba Tarefas do perfil). */
+export const routineListQuerySchema = z.strictObject({ botId: z.uuid().optional() });
+
 /** Prévia das próximas execuções (F12 passo 1). Agenda inválida não é erro HTTP: volta `valid: false` com o motivo para a tela mostrar. */
 export const routinePreviewSchema = z.object({
   valid: z.boolean(),

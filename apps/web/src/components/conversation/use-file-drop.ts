@@ -1,6 +1,6 @@
 'use client';
 
-// Arrastar e soltar arquivos na tela da conversa (bot, Chat geral e Início). Escuta a janela inteira, então o dono pode soltar em qualquer
+// Arrastar e soltar arquivos na tela da conversa do agente e no Início. Escuta a janela inteira, então o dono pode soltar em qualquer
 // ponto do chat, não só sobre o campo. Só reage a arrastes que trazem arquivos (texto ou link arrastado seguem o comportamento normal) e
 // entrega os arquivos ao mesmo fluxo do botão de anexar (`useAttachments().add`), com a mesma validação, limite e upload.
 import { useEffect, useRef, useState } from 'react';

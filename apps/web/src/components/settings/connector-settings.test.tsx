@@ -35,9 +35,9 @@ describe('Remover na linha da conta (R8)', () => {
   it('só a conta desconectada tem "Remover", com o nome da conta no nome acessível', () => {
     const html = render(account('disconnected'));
     expect(html).toMatch(/<button [^>]*aria-label="Remover Pessoal"[^>]*>Remover<\/button>/);
-    // Renomear e Escolher bots continuam na conta desconectada (ela mantém nome e liberações).
+    // Renomear e Escolher agentes continuam na conta desconectada (ela mantém nome e liberações).
     expect(html).toContain('aria-label="Renomear Pessoal"');
-    expect(html).toContain('aria-label="Escolher bots de Pessoal"');
+    expect(html).toContain('aria-label="Escolher agentes de Pessoal"');
   });
 
   it('a conta ativa, pendente ou que requer atenção não tem "Remover" (o Composio ainda a lista e o servidor também a recusaria)', () => {

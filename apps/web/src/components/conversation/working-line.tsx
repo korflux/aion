@@ -12,7 +12,7 @@ import { fetchDocs } from '@/components/docs/api';
 import { isWaitingApproval, workingDocId, workingPhrase } from './timeline';
 
 /**
- * Títulos dos docs, lidos da lista de docs da web (a mesma da área Artefatos) só quando a ferramenta em curso é `doc_read` e o doc ainda não é conhecido: no máximo uma leitura por
+ * Títulos dos docs, lidos da lista de docs da web (`GET /api/docs`) só quando a ferramenta em curso é `doc_read` e o doc ainda não é conhecido: no máximo uma leitura por
  * doc e nenhuma enquanto o bot faz outra coisa. Falha de rede ou doc fora da lista (sem acesso, excluído) deixa o título desconhecido, e a frase cai em "Trabalhando…".
  */
 function useDocTitles(wanted: string | null): (docId: string) => string | null {
@@ -31,7 +31,7 @@ function useDocTitles(wanted: string | null): (docId: string) => string | null {
 }
 
 /** A linha da Faísca; quem a monta só a põe na tela enquanto a conversa trabalha. `activities` são as da execução ativa e `runStatus` o estado dela. */
-export function WorkingLine({ bot, activities, runStatus }: { bot: Bot | null; activities: readonly ActivityView[]; runStatus: string | undefined }) {
+export function WorkingLine({ bot, activities, runStatus }: { bot: Bot; activities: readonly ActivityView[]; runStatus: string | undefined }) {
   const docTitleOf = useDocTitles(workingDocId(activities));
   const waiting = isWaitingApproval(runStatus, activities);
   return (

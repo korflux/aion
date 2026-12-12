@@ -17,16 +17,14 @@ import { contextFailureMessage } from '@aion/shared';
 import { DomainError } from '../errors';
 import { ChatRejected, type ChatEvent, type ChatRequest } from '../models/chat-protocols';
 import { AttachmentService } from '../attachments/service';
-import { GeneralChatService } from '../general-chat/service';
 import { readAttachmentTool } from './read-attachment';
 import * as checkpoints from './context-checkpoint';
-import { commitContextSummary, loadManagedContext, validCheckpoint } from './context-checkpoint';
-import { mergeEvidence } from './evidence-provenance';
+import { loadManagedContext } from './context-checkpoint';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from './test-support';
 import { SUMMARY_MAX_CALLS, SUMMARY_SECTIONS, coveredImpression, cutHistory, fitSummaryInput, judgeSummary, omittedNote, rowTokens, summaryPrompt, type SummaryInput } from './compaction';
 import { IMAGE_TOKENS, MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
 import { INLINE_FILE_CHARS, INLINE_MESSAGE_CHARS, type ContextAttachment, type ContextRow } from './context';
-import { ABRIR_GRUPO, DEFAULT_MOST_USED, DISCOVER_TOOLS, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
+import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 import { INTERNAL_TOOLS } from './engine';
 import { defineTool } from './tools';
 
@@ -98,12 +96,10 @@ interface Script {
 }
 const newScript = (steps: number, summary: SummaryReply = (call) => reply(`CHECKPOINT_${call}`), usage: number | null = 0.3): Script => ({ main: [], summaries: [], summaryProtocols: [], steps, usage, summary });
 
-/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15), o Chat geral seleciona a ferramenta por `discover_tools`. */
-const openingCall = (request: ChatRequest, tool: string): ChatEvent => (request.tools?.some((entry) => entry.name === ABRIR_GRUPO)
-  ? { type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) }
-  : { type: 'tool_call', id: randomUUID(), name: DISCOVER_TOOLS, arguments: JSON.stringify({ names: [tool] }) });
+/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15). */
+const openingCall = (): ChatEvent => ({ type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) });
 
-/** Roteiro do modelo: abre/seleciona a ferramenta, chama `big_result` por `steps` etapas e responde; a chamada de resumo segue `script.summary`. */
+/** Roteiro do modelo: abre o grupo da ferramenta, chama `big_result` por `steps` etapas e responde; a chamada de resumo segue `script.summary`. */
 function scriptModel(world: RunsWorld, script: Script): void {
   let call = 0;
   vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, protocol, request): AsyncGenerator<ChatEvent> {
@@ -121,7 +117,7 @@ function scriptModel(world: RunsWorld, script: Script): void {
     await script.beforeCall?.(index);
     if (script.refuse?.(index)) throw new ChatRejected(400, false, true);
     const tool = script.tool ?? 'big_result';
-    if (script.steps > 0 && index === 0) yield openingCall(request, tool);
+    if (script.steps > 0 && index === 0) yield openingCall();
     else if (script.steps > 0 && index <= script.steps) for (let call = 0; call < (script.perStep ?? 1); call += 1) yield { type: 'tool_call', id: randomUUID(), name: tool, arguments: JSON.stringify({ q: `${index}.${call}` }) };
     else yield { type: 'text', text: 'Concluído.' };
     if (script.usage !== null) yield { type: 'usage', usage: { inputTokens: Math.round(estimateChatPayload(request, protocol).textTokens * script.usage), outputTokens: 20 } };
@@ -264,11 +260,11 @@ describe('as mais usadas do bot mudam, com a conversa quente, só numa compacta�
       await world.models.test('opencode/glm-5.1');
       const bot = await world.createBot({ stepLimit: 100 });
       const conversationId = await world.conversations.conversationIdOf(bot.id);
-      // O uso do bot que a lista vai refletir (gravado antes da compactação): table_create e update_objective passam a ser as mais usadas, fora da lista padrão.
+      // O uso do bot que a lista vai refletir (gravado antes da compactação): table_create e search_history passam a ser as mais usadas, fora da lista padrão.
       const yesterday = new Date(Date.now() - 86_400_000);
       // Numa execução encerrada ontem: a contagem lê as atividades das execuções encerradas até a compactação.
       const seeded = (await world.pool.query<{ id: string }>("INSERT INTO runs(conversation_id, bot_id, status, input, created_at, started_at, finished_at) VALUES($1, $2, 'completed', 'seed', $3, $3, $3) RETURNING id::text", [conversationId, bot.id, yesterday])).rows[0]!.id;
-      for (const [tool, count] of [['table_create', 14], ['update_objective', 10]] as const) {
+      for (const [tool, count] of [['table_create', 14], ['search_history', 10]] as const) {
         for (let index = 0; index < count; index += 1) await world.pool.query("INSERT INTO messages(conversation_id, run_id, role, kind, status, step, content, data, created_at) VALUES($1, $2, 'assistant', 'activity', 'completed', 1, 'ok', $3::jsonb, $4)", [conversationId, seeded, JSON.stringify({ tool }), yesterday]);
       }
       const script = newScript(60);
@@ -285,7 +281,7 @@ describe('as mais usadas do bot mudam, com a conversa quente, só numa compacta�
       for (const request of before) expect(names(request)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
       const recalculated = names(after[0]!);
       expect(recalculated.slice(0, 3)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY]);
-      expect(recalculated.slice(3, 5)).toEqual(['table_create', 'update_objective']);
+      expect(recalculated.slice(3, 5)).toEqual(['table_create', 'search_history']);
       expect(recalculated).not.toEqual(names(before[0]!));
       for (const request of after) expect(JSON.stringify(request.tools)).toBe(JSON.stringify(after[0]!.tools));
       for (const request of before) expect(JSON.stringify(request.tools)).toBe(JSON.stringify(before[0]!.tools));
@@ -438,15 +434,14 @@ describe('consistência da etapa: modelo, janela e effort (CTX-09 só tira objet
     } finally { await world.cleanup(); }
   }, 60_000);
 
-  it('objetivo e memória editados no meio da chamada de resumo NÃO derrubam a etapa nem o checkpoint (CTX-09)', async () => {
+  it('Alma e memória editadas no meio da chamada de resumo NÃO derrubam a etapa nem o checkpoint (CTX-09)', async () => {
     const world = await newWorld();
     try {
       const bot = await world.createBot();
       await seedHistory(world, await world.conversations.conversationIdOf(bot.id), OVER_BUDGET_UNITS, 4000);
       const script = newScript(0, () => reply('EDICAO_NO_MEIO'), null);
       script.beforeSummary = async () => {
-        await world.pool.query("UPDATE bot_objectives SET content = 'Objetivo editado durante o resumo', version = version + 1");
-        await world.pool.query("UPDATE bots SET instructions = 'Instruções editadas durante o resumo'");
+        await world.pool.query("UPDATE bot_souls SET content = 'Alma editada durante o resumo', version = version + 1");
       };
       scriptModel(world, script); world.engine.start();
       const run = await world.send(bot, 'Pedido pequeno.');
@@ -600,7 +595,7 @@ describe('rede de segurança para anexos (F4, último degrau do colapso)', () =>
 });
 
 describe('o que invalida o checkpoint (A7, CTX-09, O4)', () => {
-  it('editar memória, Regras Globais e objetivo mantém o checkpoint sem novo resumo; mudar uma linha coberta o invalida e o resumo é refeito', async () => {
+  it('editar memória, Regras Globais e Alma mantém o checkpoint sem novo resumo; mudar uma linha coberta o invalida e o resumo é refeito', async () => {
     const world = await newWorld();
     try {
       const bot = await world.createBot();
@@ -613,21 +608,21 @@ describe('o que invalida o checkpoint (A7, CTX-09, O4)', () => {
       expect(stored.revision).toBe(1);
       expect(script.summaries).toHaveLength(1);
 
-      // Edições do dono: memória do bot, Regras Globais e objetivo. Nenhuma toca o histórico coberto.
+      // Edições do dono: memória do bot, Regras Globais e Alma. Nenhuma toca o histórico coberto.
       const botMemory = await world.memory.read({ scope: 'bot', botId: bot.id });
       await world.memory.save({ scope: 'bot', botId: bot.id }, 'MEMORIA_NOVA_DO_BOT', botMemory.version, ORIGIN);
       const globalMemory = await world.memory.read({ scope: 'global' });
       await world.memory.save({ scope: 'global' }, 'REGRA_GLOBAL_NOVA', globalMemory.version, ORIGIN);
-      await world.pool.query("UPDATE bot_objectives SET content = 'OBJETIVO_NOVO', version = version + 1 WHERE bot_id = $1", [bot.id]);
+      await world.pool.query("UPDATE bot_souls SET content = 'ALMA_NOVA', version = version + 1 WHERE bot_id = $1", [bot.id]);
       await world.waitForStatus(await world.send(bot, 'Segundo pedido.'), 'completed', 60_000);
       const kept = script.main.at(-1)!;
       expect(script.summaries).toHaveLength(1); // nenhum resumo novo pago
       expect(await checkpointRow(world)).toEqual(stored); // o checkpoint e o conjunto coberto não se mexeram
       expect(checkpointIn(kept)).toContain('CHECKPOINT_1');
-      // As edições valem no pedido: o sistema e o objetivo já levam o texto novo, sem terem custado o checkpoint.
+      // As edições valem no pedido: o sistema já leva o texto novo, sem terem custado o checkpoint.
       expect(kept.turns[0]!.text).toContain('MEMORIA_NOVA_DO_BOT');
       expect(kept.turns[0]!.text).toContain('REGRA_GLOBAL_NOVA');
-      expect(JSON.stringify(kept.turns)).toContain('OBJETIVO_NOVO');
+      expect(kept.turns[0]!.text).toContain('ALMA_NOVA');
 
       // Mudar uma linha COBERTA invalida: o histórico original volta ao pedido, o limiar é atingido de novo e o resumo é refeito (revisão 2).
       await world.pool.query("UPDATE messages SET content = content || ' [editado]' WHERE id = $1", [stored.covered[0]]);
@@ -639,39 +634,6 @@ describe('o que invalida o checkpoint (A7, CTX-09, O4)', () => {
       expect(await contextFailures(world)).toEqual([]);
     } finally { await world.cleanup(); }
   }, 120_000);
-
-  it('Chat geral: só o caminho ativo conta; trocar o caminho invalida a cobertura e a pergunta "há algo antes?" ignora as outras ramificações', async () => {
-    const world = await createRunsWorld({ contextWindow: WINDOW });
-    try {
-      await world.models.test('opencode/glm-5.1');
-      const session = await new GeneralChatService({ pool: world.pool }).create();
-      const ref = { sessionId: session.id };
-      await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
-      world.engine.start();
-      const say = async (text: string) => { const run = await world.conversations.send(ref, text); await world.waitForStatus(run.id, 'completed'); return run.id; };
-      const first = await say('primeira mensagem');
-      await say('segunda mensagem');
-      const messageOf = (await world.pool.query<{ id: string }>('SELECT trigger_message_id::text AS id FROM runs WHERE id = $1', [first])).rows[0]!.id;
-
-      // Um checkpoint que cobre a primeira rodada (a mensagem e a resposta); com o caminho como está, ele vale.
-      const before = await loadManagedContext(world.pool, session.id);
-      const covered = before.rows.slice(0, 2);
-      expect(await commitContextSummary(world.pool, session.id, before.checkpoint.revision, checkpoint('NO_CAMINHO'), covered, mergeEvidence(), new Date())).toBe(true);
-      const current = await loadManagedContext(world.pool, session.id);
-      expect(await validCheckpoint(world.pool, session.id, null, current.checkpoint, current.rows)).toBe(true);
-
-      // Editar a primeira mensagem abre outra ramificação: as linhas cobertas saem do caminho ativo e o checkpoint deixa de valer.
-      await world.waitForStatus((await world.conversations.edit(ref, messageOf, 'primeira mensagem editada')).id, 'completed');
-      const edited = await loadManagedContext(world.pool, session.id);
-      expect(edited.rows.some((row) => covered.some((entry) => entry.id === row.id))).toBe(false);
-      expect(await validCheckpoint(world.pool, session.id, null, edited.checkpoint, edited.rows)).toBe(false);
-
-      // O4: com a cobertura recomeçando depois da edição, as linhas da ramificação antiga (ids menores) não decidem se o prefixo da sessão está presente.
-      await world.pool.query('DELETE FROM conversation_context WHERE conversation_id = $1', [session.id]);
-      const restarted = await loadManagedContext(world.pool, session.id);
-      expect(restarted.wholeConversation).toBe(true);
-    } finally { await world.cleanup(); }
-  }, 60_000);
 });
 
 describe('recusa de contexto do provedor (A9, F4)', () => {

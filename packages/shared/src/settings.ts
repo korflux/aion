@@ -49,7 +49,7 @@ export const appSettingsSchema = z.strictObject({ language: languageCodeSchema, 
 export type AppSettings = z.infer<typeof appSettingsSchema>;
 
 /**
- * O recorte das preferências que o motor dos bots e do Chat geral pode ler (contexto do modelo, rotinas): idioma e fuso. O nome do dono NÃO faz
+ * O recorte das preferências que o motor dos agentes pode ler (contexto do modelo, rotinas): idioma e fuso. O nome do dono NÃO faz
  * parte, de propósito: quem monta contexto recebe este tipo e, por isso, não tem como incluí-lo.
  */
 export type ContextSettings = Pick<AppSettings, 'language' | 'timeZone'>;
@@ -63,10 +63,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = { language: 'pt-BR', timeZone: 
 
 /**
  * Corpo do PUT que liga ou desliga a pesquisa na web: um booleano estrito (nada de texto, número nem campo extra). O interruptor vale a
- * partir da próxima execução dos bots e do Chat geral.
+ * partir da próxima execução dos agentes.
  */
 export const webSearchToggleSchema = z.strictObject({ enabled: z.boolean() });
 export type WebSearchToggle = z.infer<typeof webSearchToggleSchema>;
+
+/** Chave do aprendizado automático da Alma (A2): ligada, o agente aplica as mudanças na própria Alma; desligada, só propõe. Mesmo corpo do PUT e da leitura. */
+export const soulAutolearnSchema = z.strictObject({ enabled: z.boolean() });
+export type SoulAutolearn = z.infer<typeof soulAutolearnSchema>;
 
 /**
  * O que a tela de Configurações → Pesquisa na web lê: o interruptor (ligado por padrão) e o estado da chave opcional (anônimo, ou conectada

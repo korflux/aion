@@ -17,6 +17,7 @@ import {
   routineHistorySchema,
   routineIdParamsSchema,
   routineInputSchema,
+  routineListQuerySchema,
   routineListSchema,
   routinePreviewSchema,
   routineScheduleSettingsSchema,
@@ -31,7 +32,7 @@ export interface RoutineRoutesOptions {
 }
 
 export const routineRoutes: FastifyPluginAsyncZod<RoutineRoutesOptions> = async (app, { routines }) => {
-  app.get('/routines', { schema: { response: { 200: routineListSchema } } }, async () => routines.list());
+  app.get('/routines', { schema: { querystring: routineListQuerySchema, response: { 200: routineListSchema } } }, async (request) => routines.list(request.query.botId));
 
   // Prévia de uma agenda ainda não salva. Agenda inválida volta 200 com `valid: false` e o motivo (a tela o mostra na prévia).
   app.post('/routines/preview', { schema: { body: routineScheduleSettingsSchema, response: { 200: routinePreviewSchema } } }, async (request) =>

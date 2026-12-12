@@ -5,17 +5,16 @@
 // `abrir_grupo` para o sistema. As provas de pressão pressupõem o piso de antes (~76% do orçamento de 64k, 47.104, com a reserva de saída de 16.384 da phase 12, e mais que o de uma janela efetiva de 32k, 22.528, na
 // estimativa sem calibração: 1 byte = 1 token, ~3,5x o real), então os bots daqui levam a memória no máximo permitido (`heavyBot`), que devolve ao sistema o peso que a lista deixou de ter.
 // A menor opção de janela é 64k desde a phase 11; a janela efetiva de 32k continua possível quando o modelo tem capacidade confirmada de 32k (menor entre a escolhida e a do modelo), e é assim que as provas dela
-// seguem sendo exercitadas (`coreWorld`). Regra: a lista fixa nunca sai; só as opcionais do Chat geral (`discover_tools`) disputam o espaço restante, e só depois de uma compactação aplicada (phase 12); se o piso não
+// seguem sendo exercitadas (`coreWorld`). Regra: a lista fixa nunca sai; se o piso não
 // couber, o histórico é que se compacta; CONTEXT_TOO_LARGE só quando o provedor recusa de fato. Aqui o motor, o PostgreSQL e o sandbox são os reais/falsos de sempre e o modelo é roteirizado; as provas medem o pedido
 // exatamente como chega ao provedor.
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import { ChatRejected, type ChatEvent, type ChatRequest } from '../models/chat-protocols';
-import { GeneralChatService } from '../general-chat/service';
 import { startFakeSandbox } from '../testing/fake-sandbox';
 import { SUMMARY_SECTIONS } from './compaction';
-import { CATALOG_SHARE, MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
+import { MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
 import { editMemoryTool } from './edit-memory';
 import { proposeRoutineTool } from './propose-routine';
 import { readAttachmentTool } from './read-attachment';
@@ -24,9 +23,9 @@ import { searchHistoryTool } from './search-history';
 import { tableTools } from './table-tools';
 import { ORIGIN, createRunsWorld } from './test-support';
 import { MIN_SCALE } from './token-calibration';
-import { ABRIR_GRUPO, DEFAULT_MOST_USED, DISCOVER_TOOLS, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
+import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 import { defineTool, type ToolHandler } from './tools';
-import { updateObjectiveTool } from './update-objective';
+import { editSoulTool } from './edit-soul';
 
 /**
  * Capacidade confirmada simulada para o `opencode/glm-5.1` (nulo = sem capacidade, o caso real do modelo). Janela efetiva = menor entre a escolhida e este valor (`resolveContextWindow`),
@@ -43,8 +42,8 @@ vi.mock('../models/context-capacity', () => ({
 const budgetOf = (window: number): number => contextEnvelope(window, MAX_OUTPUT_TOKENS).inputBudget;
 /** O que um bot recebe com o catálogo ligado: as portas e as mais usadas (a lista fixa), sem opcional; sem conta do conector liberada ele não tem as portas do Composio. */
 const BOT_CATALOG = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED].sort();
-/** O Chat geral não tem memória, objetivo, rotinas nem tabelas: só as core que existem lá. */
-const CHAT_CATALOG = [DISCOVER_TOOLS, READ_ACTIVITY, 'search_history', 'read_attachment', 'run_python'].sort();
+/** Fração do orçamento que define o piso "alto" das provas de pressão: era o teto do catálogo (`CATALOG_SHARE`, retirado com o Chat geral), acima do qual o LRU tirava ferramentas da lista. */
+const HIGH_FLOOR_SHARE = 0.65;
 
 const names = (request: ChatRequest): string[] => (request.tools ?? []).map((tool) => tool.name).sort();
 const turnsText = (request: ChatRequest): string => JSON.stringify(request.turns);
@@ -54,7 +53,7 @@ const estimated = (request: ChatRequest): number => estimateChatPayload(request,
 const floorOf = (request: ChatRequest): number => estimated({ ...request, turns: request.turns.filter((turn) => turn.role === 'system') });
 
 /** O catálogo interno padrão do motor (sem docs); `extra` entra como ferramenta de teste, fora da lista fixa (o executor a resolve pelo registry). */
-const internal = (...extra: ToolHandler[]): ToolHandler[] => [searchHistoryTool, readAttachmentTool, editMemoryTool, updateObjectiveTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, ...extra];
+const internal = (...extra: ToolHandler[]): ToolHandler[] => [searchHistoryTool, readAttachmentTool, editMemoryTool, editSoulTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, ...extra];
 
 /**
  * Um bot com o piso de sempre: a memória dele, no máximo permitido (8.000 caracteres), vai no turno de sistema. Desde o passo 12 da phase 15 a lista padrão das mais usadas pesa 7.972 bytes (eram 16.539, com o par de
@@ -80,10 +79,9 @@ async function coreWorld(effectiveWindow: 32768 | 65536, tools?: ToolHandler[]) 
 
 describe('catálogo fixo sob pressão de contexto', () => {
   it.each([
-    { owner: 'bot', window: 65536 as const, instructions: 8000, catalog: BOT_CATALOG },
-    { owner: 'bot', window: 32768 as const, instructions: 0, catalog: BOT_CATALOG },
-    { owner: 'Chat geral', window: 32768 as const, instructions: 0, catalog: CHAT_CATALOG },
-  ])('$owner em $window sem calibração: a lista fixa publicada e a execução termina', async ({ owner, window, instructions, catalog }) => {
+    { window: 65536 as const, instructions: 8000, catalog: BOT_CATALOG },
+    { window: 32768 as const, instructions: 0, catalog: BOT_CATALOG },
+  ])('bot em $window sem calibração: a lista fixa publicada e a execução termina', async ({ window, instructions, catalog }) => {
     const { world, cleanup } = await coreWorld(window);
     try {
       const seen: ChatRequest[] = [];
@@ -93,22 +91,15 @@ describe('catálogo fixo sob pressão de contexto', () => {
         yield { type: 'text', text: 'Pronto.' }; yield { type: 'done', reason: 'stop' };
       });
       world.engine.start();
-      let run: string;
-      if (owner === 'bot') run = await world.send(await heavyBot(world, { instructions: 'Regra do agente do dono. '.repeat(instructions / 25) }), 'oi');
-      else {
-        const ref = { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id };
-        await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
-        run = (await world.conversations.send(ref, 'oi')).id;
-      }
+      const run = await world.send(await heavyBot(world, { soul: 'Regra do agente do dono. '.repeat(instructions / 25) }), 'oi');
       await world.waitForStatus(run, 'completed');
       expect(await world.runRow(run)).toMatchObject({ status: 'completed', failure_code: null });
       const request = seen.at(-1)!;
       expect(names(request)).toEqual(catalog);
       expect(turnsText(request)).not.toContain('Schemas descarregados por espaço');
       // A premissa de cada caso: em 64k o piso passa do teto de 65% (por LRU a lista fixa sairia), em 32k passa do orçamento inteiro (só o provedor arbitra).
-      if (owner === 'bot' && window === 65536) { expect(floorOf(request)).toBeGreaterThan(Math.floor(budgetOf(window) * CATALOG_SHARE)); expect(floorOf(request)).toBeLessThan(budgetOf(window)); }
-      if (owner === 'bot' && window === 32768) expect(floorOf(request)).toBeGreaterThan(budgetOf(window));
-      if (owner === 'Chat geral') expect(estimated(request)).toBeLessThan(budgetOf(window));
+      if (window === 65536) { expect(floorOf(request)).toBeGreaterThan(Math.floor(budgetOf(window) * HIGH_FLOOR_SHARE)); expect(floorOf(request)).toBeLessThan(budgetOf(window)); }
+      if (window === 32768) expect(floorOf(request)).toBeGreaterThan(budgetOf(window));
     } finally { await cleanup(); }
   }, 60_000);
 
@@ -229,12 +220,12 @@ describe('catálogo fixo sob pressão de contexto', () => {
       world.engine.start();
       // Com 8.000 caracteres de regras do agente o piso (sistema, a lista fixa e o Python) é ~76% do orçamento de 47.104: acima dos 65% do teto, abaixo de 100% e com espaço para UMA página de esquemas. Sem as
       // regras (~59%) um checkpoint aliviaria o pedido e o colapso em índice não seria preciso; aqui ele custaria o que o índice economiza.
-      const bot = await heavyBot(world, { stepLimit: 100, instructions: 'Regra do agente do dono. '.repeat(320) });
+      const bot = await heavyBot(world, { stepLimit: 100, soul: 'Regra do agente do dono. '.repeat(320) });
       await world.waitForStatus(await world.send(bot, 'Levante os esquemas.'), 'completed', 60_000);
       expect(seen.length).toBe(10);
       const budget = budgetOf(65536);
       // O piso (sistema com as regras do agente, a lista fixa e o Python) é ~76% do orçamento: acima do teto de 65% e abaixo de 100%, então o que cede à pressão é o histórico e a lista fixa não sai.
-      expect(floorOf(seen[0]!)).toBeGreaterThan(Math.floor(budget * CATALOG_SHARE));
+      expect(floorOf(seen[0]!)).toBeGreaterThan(Math.floor(budget * HIGH_FLOOR_SHARE));
       expect(floorOf(seen[0]!)).toBeLessThan(budget);
       for (const request of seen) {
         // Nada sai da lista fixa, em nenhuma etapa; o pedido cabe no orçamento sem calibração.
@@ -253,8 +244,7 @@ describe('catálogo fixo sob pressão de contexto', () => {
     } finally { await cleanup(); }
   }, 90_000);
 
-  // A8 com o catálogo real (phase 12, F2; lista fixa do bot, phase 15): numa compactação aplicada a lista do bot NÃO muda (não há opcional publicada para o teto de 65% retirar, que é coisa do Chat geral e está provada em
-  // `tool-discovery.test.ts`), mesmo com o piso (sistema + lista) acima do próprio teto. O histórico sintético (~21 mil caracteres, em linhas de rodadas anteriores) leva a ocupação além dos 90% do orçamento de 64k e a compactação automática é aplicada no pedido seguinte.
+  // A8 com o catálogo real (phase 12, F2; lista fixa do bot, phase 15): numa compactação aplicada a lista do bot NÃO muda (não há opcional publicada a retirar), mesmo com o piso (sistema + lista) acima do próprio teto. O histórico sintético (~21 mil caracteres, em linhas de rodadas anteriores) leva a ocupação além dos 90% do orçamento de 64k e a compactação automática é aplicada no pedido seguinte.
   it('64k: a compactação aplicada não muda a lista fixa do bot nem o que o grupo aberto trouxe, e não há aviso de ferramentas descarregadas', async () => {
     const { world, cleanup } = await coreWorld(65536);
     try {

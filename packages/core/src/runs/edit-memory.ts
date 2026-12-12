@@ -13,7 +13,7 @@
 import { MEMORY_MAX_CHARS, MEMORY_WARN_CHARS, memoryContentInputSchema } from '@aion/shared';
 import { z } from 'zod';
 import { MemoryService } from '../memory/service';
-import { ToolFailure, defineTool, toolFailure, type ToolOutcome } from './tools';
+import { defineTool, toolFailure, type ToolOutcome } from './tools';
 
 export const EDIT_MEMORY_TOOL = 'edit_memory';
 
@@ -30,8 +30,9 @@ export const editMemoryTool = defineTool({
     // do dono); medir com um caso em que o dono informa qual conta é a de trabalho e pede para lembrar, e conferir que a nota entra.
     description:
       'Edita a SUA memória: notas que você relê no início de toda execução (seção "Memória do agente"; se não aparece, está vazia) com ' +
-      'preferências do dono, fatos e decisões que devem durar. Chame nesta mesma execução e ANTES de responder quando o dono pedir para lembrar ' +
-      'ou anotar algo e quando você aprender algo do dono que deva durar. Não grave o que você consegue ou não consegue fazer, quais ferramentas, ' +
+      'fatos, dados e decisões do dono que devem durar. Chame nesta mesma execução e ANTES de responder quando o dono pedir para lembrar ' +
+      'ou anotar algo e quando você aprender algo do dono que deva durar. Como o dono quer que você trabalhe (tom, formato, o que evitar, seu ' +
+      'objetivo) não vai aqui: vai para a sua Alma, com edit_soul (grupo ferramentas/alma). Não grave o que você consegue ou não consegue fazer, quais ferramentas, ' +
       'apps ou contas você tem, nem conclusões sobre o que é possível tiradas de um pedido: você vê suas ferramentas a cada execução, e uma nota ' +
       'velha sobre isso viraria falsa e te faria recusar o que passou a ser possível. Fatos do dono sobre as contas e os apps dele ("meu Gmail ' +
       'de trabalho é a conta Profissional") podem ser gravados: a proibição é só sobre o que você consegue fazer. Só diga que anotou depois de a ferramenta ' +
@@ -48,13 +49,10 @@ export const editMemoryTool = defineTool({
       additionalProperties: false,
     },
   },
-  botOnly: true,
   argsSchema: z.strictObject({ operation: z.enum(['append', 'replace']), content: memoryContentInputSchema.min(1) }),
   label: ({ operation }) => (operation === 'append' ? 'Anotou na memória' : 'Reescreveu a memória'),
 
   async execute({ operation, content }, { pool, botId, conversationId, runId }): Promise<ToolOutcome> {
-    // Rede de segurança: o motor não oferece esta ferramenta numa sessão do chat geral (sem bot não há memória própria).
-    if (botId === null) throw new ToolFailure('Esta conversa não tem memória própria.');
     const result = await new MemoryService({ pool }).editAsBot(botId, { operation, content }, { conversationId, runId });
     if (result.status === 'too_large') {
       throw toolFailure(

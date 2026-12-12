@@ -10,7 +10,6 @@ import { LANGUAGES, type Bot } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { gmailMessageFixture } from '../connectors/result-shaping/fixtures';
 import { DocService } from '../docs';
-import { GeneralChatService } from '../general-chat/service';
 import { SettingsService } from '../settings/service';
 import { formatTableQueryForModel } from '../tables/model-format';
 import { startFakeSandbox, type FakeSandbox } from '../testing/fake-sandbox';
@@ -20,8 +19,6 @@ import { COLD_MASK_MIN_CHARS } from './cold-maintenance';
 import { COMPOSIO_EXECUTE_TOOL } from './composio-tools';
 import {
   FORMATTING_RULES,
-  GENERAL_CHAT_RULES,
-  NEW_CHAT_MARKER,
   RESULT_PROMPT_MAX_CHARS,
   buildSystemText,
   buildTurns,
@@ -64,9 +61,8 @@ const NOT_TOOL_NAMES: ReadonlySet<string> = new Set();
 const toolNamesIn = (text: string): string[] => [...new Set(text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [])].filter((name) => !NOT_TOOL_NAMES.has(name)).sort();
 
 /**
- * Os nomes de ferramenta ao alcance do modelo num pedido: as publicadas em `tools` mais as que um índice indexa. Dois formatos de índice: uma linha `nome: ...` por ferramenta, na descrição de
- * `discover_tools` (Chat geral), e uma linha `- caminho: quando usar (nome, nome)` por galho da árvore. Esta segunda vive no turno de SISTEMA do bot desde a phase 15 (passo 12: o índice saiu da descrição
- * de `abrir_grupo`) e só vale com a porta que abre grupos publicada. A pergunta é "o modelo consegue chegar nesta ferramenta?".
+ * Os nomes de ferramenta ao alcance do modelo num pedido: as publicadas em `tools` mais as do índice da árvore, uma linha `- caminho: quando usar (nome, nome)` por galho. O índice vive no
+ * turno de SISTEMA do bot desde a phase 15 (passo 12: saiu da descrição de `abrir_grupo`) e só vale com a porta que abre grupos publicada. A pergunta é "o modelo consegue chegar nesta ferramenta?".
  */
 function reachableTools(request: { tools?: { function: { name: string; description: string } }[]; messages?: { role: string; content: string }[] }): Set<string> {
   const names = new Set<string>();
@@ -76,13 +72,7 @@ function reachableTools(request: { tools?: { function: { name: string; descripti
       if (branch) for (const name of branch[1]!.split(', ')) names.add(name);
     }
   };
-  for (const tool of request.tools ?? []) {
-    names.add(tool.function.name);
-    for (const line of tool.function.description.split('\n')) {
-      const indexed = line.match(/^([a-z]+(?:_[a-z]+)+): /);
-      if (indexed) names.add(indexed[1]!);
-    }
-  }
+  for (const tool of request.tools ?? []) names.add(tool.function.name);
   if (names.has('abrir_grupo')) branchNames(request.messages?.find((message) => message.role === 'system')?.content ?? '');
   return names;
 }
@@ -94,17 +84,17 @@ function ruleSentences(request: { tools?: { function: { description: string } }[
 // A35 (phase 15, passo 10): os testes do turno de sistema provam o EFEITO (que base chega ao modelo, em que ordem, sob rótulo próprio, uma vez, e o que nunca entra), nunca a frase. As
 // bases entram com sentinelas únicas, e a ordem e a contagem saem da posição delas; o texto-base, os títulos e o guia podem ser reescritos pelo laço do prompt sem quebrar a garantia.
 describe('turno de sistema (CTX-01; A35: provado pelo efeito, não pela frase)', () => {
-  const owner = { botName: 'Financeiro-ZQ', botInstructions: 'ZQ-INSTRUCOES-7731', botMemory: 'ZQ-MEMORIA-7731', globalMemory: 'ZQ-GLOBAIS-7731', language: 'pt-BR' as const };
-  const empty = { ...owner, botInstructions: '', botMemory: '', globalMemory: '' };
+  const owner = { botName: 'Financeiro-ZQ', botSoul: 'ZQ-INSTRUCOES-7731', botMemory: 'ZQ-MEMORIA-7731', globalMemory: 'ZQ-GLOBAIS-7731', language: 'pt-BR' as const };
+  const empty = { ...owner, botSoul: '', botMemory: '', globalMemory: '' };
   const portuguese = LANGUAGES['pt-BR'].instruction;
 
   it('A35, agente: o nome, as Regras Globais, o idioma, a formatação, as instruções e a memória do bot entram uma vez cada, nessa ordem, cada base sob um rótulo próprio, e a memória fecha o texto', () => {
     const full = buildSystemText(owner);
-    for (const part of [owner.globalMemory, portuguese, FORMATTING_RULES, owner.botInstructions, owner.botMemory]) expect(countOf(full, part)).toBe(1);
+    for (const part of [owner.globalMemory, portuguese, FORMATTING_RULES, owner.botSoul, owner.botMemory]) expect(countOf(full, part)).toBe(1);
     expect(full.indexOf(owner.botName)).toBeGreaterThanOrEqual(0); // o bot sabe o próprio nome
-    expectInOrder(full, [owner.botName, owner.globalMemory, portuguese, FORMATTING_RULES, owner.botInstructions, owner.botMemory]);
+    expectInOrder(full, [owner.botName, owner.globalMemory, portuguese, FORMATTING_RULES, owner.botSoul, owner.botMemory]);
     expect(full.endsWith(owner.botMemory)).toBe(true);
-    const labels = [owner.globalMemory, portuguese, owner.botInstructions, owner.botMemory].map((body) => headingAbove(full, body));
+    const labels = [owner.globalMemory, portuguese, owner.botSoul, owner.botMemory].map((body) => headingAbove(full, body));
     expect(labels.every((label) => label !== undefined)).toBe(true);
     expect(new Set(labels).size).toBe(labels.length); // nenhuma base divide o rótulo de outra: o modelo as distingue
     // Sem nada variável, montar de novo dá o mesmo texto (o prefixo que o provedor guarda em cache).
@@ -113,38 +103,35 @@ describe('turno de sistema (CTX-01; A35: provado pelo efeito, não pela frase)',
 
   it('A35: base vazia ou só com espaços não deixa rastro, e cada base preenchida chega ao modelo uma vez, sob um rótulo', () => {
     const blank = buildSystemText(empty);
-    expect(buildSystemText({ ...empty, botMemory: '   \n ', botInstructions: '  ', globalMemory: ' ' })).toBe(blank);
-    for (const key of ['globalMemory', 'botInstructions', 'botMemory'] as const) {
+    expect(buildSystemText({ ...empty, botMemory: '   \n ', botSoul: '  ', globalMemory: ' ' })).toBe(blank);
+    for (const key of ['globalMemory', 'botSoul', 'botMemory'] as const) {
       const filled = buildSystemText({ ...empty, [key]: owner[key] });
       expect(blank).not.toContain(owner[key]);
       expect(countOf(filled, owner[key])).toBe(1);
       expect(headingAbove(filled, owner[key])).toBeDefined();
       expect(filled.length).toBeGreaterThan(blank.length);
     }
-    expect(buildSystemText({ ...empty, botName: null, globalMemory: ' ' })).toBe(buildSystemText({ ...empty, botName: null }));
   });
 
-  it('A35: o idioma das Configurações é o único trecho que muda entre as línguas, e entra uma vez, sob um rótulo (bot e Chat geral)', () => {
-    for (const botName of [owner.botName, null]) {
-      const reference = buildSystemText({ ...owner, botName, language: 'pt-BR' });
-      for (const code of Object.keys(LANGUAGES) as (keyof typeof LANGUAGES)[]) {
-        const text = buildSystemText({ ...owner, botName, language: code });
-        const instruction = LANGUAGES[code].instruction;
-        expect(countOf(text, instruction)).toBe(1);
-        expect(headingAbove(text, instruction)).toBeDefined();
-        expect(text.replace(instruction, portuguese)).toBe(reference);
-      }
+  it('A35: o idioma das Configurações é o único trecho que muda entre as línguas, e entra uma vez, sob um rótulo', () => {
+    const reference = buildSystemText({ ...owner, language: 'pt-BR' });
+    for (const code of Object.keys(LANGUAGES) as (keyof typeof LANGUAGES)[]) {
+      const text = buildSystemText({ ...owner, language: code });
+      const instruction = LANGUAGES[code].instruction;
+      expect(countOf(text, instruction)).toBe(1);
+      expect(headingAbove(text, instruction)).toBeDefined();
+      expect(text.replace(instruction, portuguese)).toBe(reference);
     }
   });
 
-  it('A32 e A45, índice da árvore: entra no sistema do bot uma vez, sob um rótulo próprio, depois do Funcionamento do Aion e antes das bases do dono; o Chat geral nunca o recebe e sem índice a seção some', () => {
+  it('A32 e A45, índice da árvore: entra no sistema do bot uma vez, sob um rótulo próprio, depois do Funcionamento do Aion e antes das bases do dono; sem índice a seção some', () => {
     const tree = '- artefatos/docs: ZQ-QUANDO-USAR-1 (doc_list, doc_read)\n- ferramentas/memoria: ZQ-QUANDO-USAR-2 (edit_memory)';
     const text = buildSystemText({ ...owner, toolTree: tree });
     expect(countOf(text, tree)).toBe(1);
-    expectInOrder(text, [owner.botName, tree, owner.globalMemory, portuguese, FORMATTING_RULES, owner.botInstructions, owner.botMemory]);
+    expectInOrder(text, [owner.botName, tree, owner.globalMemory, portuguese, FORMATTING_RULES, owner.botSoul, owner.botMemory]);
     /** O título (`# `) mais próximo acima de um trecho: o rótulo da seção em que ele está. */
     const sectionOf = (body: string): string | undefined => text.slice(0, text.indexOf(body)).split('\n').reverse().find((line) => /^# /u.test(line));
-    const labels = [tree, owner.globalMemory, portuguese, owner.botInstructions, owner.botMemory].map(sectionOf);
+    const labels = [tree, owner.globalMemory, portuguese, owner.botSoul, owner.botMemory].map(sectionOf);
     expect(labels.every((label) => label !== undefined)).toBe(true);
     expect(new Set(labels).size).toBe(labels.length); // o índice tem rótulo próprio e não divide o de nenhuma base do dono
     expect(buildSystemText({ ...owner, toolTree: tree })).toBe(text); // montar de novo dá o mesmo texto
@@ -155,38 +142,22 @@ describe('turno de sistema (CTX-01; A35: provado pelo efeito, não pela frase)',
     // A seção ocupa só o espaço entre o Funcionamento do Aion e as Regras Globais: tirá-la devolve o sistema sem índice, byte a byte.
     const [start, end] = [text.indexOf(sectionOf(tree)!), text.indexOf(sectionOf(owner.globalMemory)!)];
     expect(text.slice(0, start) + text.slice(end)).toBe(without);
-    // O Chat geral não tem árvore (decisão 26): o índice nunca entra, mesmo se alguém o passar.
-    expect(buildSystemText({ ...owner, botName: null, toolTree: tree })).toBe(buildSystemText({ ...owner, botName: null }));
   });
 
-  it('A35, Chat geral: leva as Regras Globais, o idioma e a formatação na ordem, e nunca o nome, as instruções nem a memória de um bot', () => {
-    const general = buildSystemText({ ...owner, botName: null });
-    expect(general.startsWith(GENERAL_CHAT_RULES)).toBe(true);
-    expectInOrder(general, [GENERAL_CHAT_RULES, owner.globalMemory, portuguese, FORMATTING_RULES]);
-    expect(countOf(general, owner.globalMemory)).toBe(1);
-    expect(headingAbove(general, owner.globalMemory)).toBeDefined();
-    for (const botOnly of [owner.botName, owner.botInstructions, owner.botMemory]) expect(general).not.toContain(botOnly);
-    expect(general).not.toBe(buildSystemText(owner)); // a variante do chat não é a do agente
-  });
-
-  it('A35: o sistema não carrega dado de execução (modelo, hora, fuso) nem o marcador do chat novo', () => {
+  it('A35: o sistema não carrega dado de execução (modelo, hora, fuso)', () => {
     const block = currentDataBlock({ model: 'modelo-zq-9', now: new Date('2026-03-01T15:00:00Z'), language: 'pt-BR', timeZone: 'America/Sao_Paulo' });
     const labels = block.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(0, line.indexOf(':') + 1)); // os rótulos do bloco `# Dados` do pedido
     expect(labels).toHaveLength(3);
-    for (const system of [buildSystemText(owner), buildSystemText({ ...owner, botName: null })]) {
-      for (const label of labels) expect(system).not.toContain(label);
-      expect(system).not.toContain('modelo-zq-9');
-      expect(system).not.toContain(NEW_CHAT_MARKER);
-    }
+    const system = buildSystemText(owner);
+    for (const label of labels) expect(system).not.toContain(label);
+    expect(system).not.toContain('modelo-zq-9');
   });
 
   it('A35: o turno de sistema tem um teto de tamanho (custo por etapa, mesmo com o prefixo em cache), não um valor exato', () => {
-    // Teto de contenção, não alvo: a reescrita só encolhe, e a folga acima do tamanho atual (bot 5.549 e Chat geral 3.131 bytes sem bases; com o Python, 5.868 no bot) comporta o índice da árvore
-    // de grupos (passo 12). Subir um teto exige decisão registrada.
+    // Teto de contenção, não alvo: a reescrita só encolhe, e a folga acima do tamanho atual (5.549 bytes sem bases; com o Python, 5.868) comporta o índice da árvore
+    // de grupos (passo 12). Subir o teto exige decisão registrada.
     const BOT_CEILING_BYTES = 8_000;
-    const GENERAL_CEILING_BYTES = 4_000;
     expect(Buffer.byteLength(buildSystemText({ ...empty, pythonAvailable: true }))).toBeLessThan(BOT_CEILING_BYTES);
-    expect(Buffer.byteLength(buildSystemText({ ...empty, botName: null, pythonAvailable: true }))).toBeLessThan(GENERAL_CEILING_BYTES);
   });
 });
 
@@ -240,16 +211,6 @@ describe('dados do pedido atual (PERF-01)', () => {
     expect(routine).toEqual([{ role: 'user', text: `${recent}[Sistema] Rotina "Resumo" iniciada.` }]);
   });
 
-  it('"Novo chat aberto" abre os turnos do chat geral enquanto a sessão tem menos de 5 rodadas; o bot nunca o recebe', () => {
-    const rounds = (count: number) => Array.from({ length: count }, (_, index) => row({ role: 'user', opens_round: true, step: null, content: `m${index + 1}` }));
-    for (const count of [1, 4]) {
-      const turns = buildTurns(rounds(count), { generalChat: true });
-      expect(turns[0]).toEqual({ role: 'user', text: NEW_CHAT_MARKER });
-      expect(turns).toHaveLength(count + 1);
-      expect(buildTurns(rounds(count)).some((turn) => turn.text === NEW_CHAT_MARKER)).toBe(false);
-    }
-    expect(buildTurns(rounds(5), { generalChat: true }).some((turn) => turn.text === NEW_CHAT_MARKER)).toBe(false);
-  });
 });
 
 describe('tamanho do pedido (log)', () => {
@@ -800,15 +761,14 @@ describe('janela das últimas 5 rodadas', () => {
 
   it('numa conversa de verdade o modelo recebe instruções e memória na ordem e cobertura contínua enquanto cabe, preservando a rodada atual', async () => {
     const { pool, engine } = world;
-    const bot = await world.createBot({ name: 'Contexto', instructions: 'Responda com formalidade.' });
+    const bot = await world.createBot({ name: 'Contexto', soul: 'Responda com formalidade.' });
     await pool.query('UPDATE bot_memories SET content = $2 WHERE bot_id = $1', [bot.id, 'O dono prefere respostas curtas.']);
     engine.start();
     for (let round = 1; round <= 7; round += 1) {
       const runId = await world.send(bot, `mensagem ${round}`);
       await world.waitForStatus(runId, 'completed');
     }
-    // Estado de objetivo não abre rodada; esta prova conta somente as mensagens das rodadas, preservando a base.
-    const requests = world.conversationRequests().map((request) => (request.body?.messages as { role: string; content: string }[]).filter((turn) => !turn.content?.startsWith('# Objetivo do bot (')).map((turn) => ({ ...turn, content: turn.content?.replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, '') })));
+    const requests = world.conversationRequests().map((request) => request.body?.messages as { role: string; content: string }[]);
     expect(requests).toHaveLength(7);
 
     // Primeira rodada: só o sistema e a pergunta.
@@ -854,10 +814,10 @@ describe('contexto numa conversa de verdade (A10, A11, F5)', () => {
   const requestsSince = (since: number): ModelRequest[] => world.conversationRequests().slice(since).map((request) => request.body as unknown as ModelRequest);
   const systemOf = (request: ModelRequest): string => request.messages[0]!.content!;
   const toolNames = (request: ModelRequest): string[] => (request.tools ?? []).map((tool) => tool.function.name);
-  const userTexts = (request: ModelRequest): string[] => request.messages.filter((message) => message.role === 'user' && !message.content?.startsWith('# Objetivo do bot (')).map((message) => (message.content ?? '').replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, ''));
+  const userTexts = (request: ModelRequest): string[] => request.messages.filter((message) => message.role === 'user').map((message) => message.content ?? '');
 
   it('bot: o sistema é idêntico entre as etapas e entre duas execuções; cada turno de abertura leva o "# Dados" da execução dela, igual na rodada seguinte, e não há marcador', async () => {
-    const bot = await world.createBot({ name: 'Novo', instructions: 'Seja formal.' });
+    const bot = await world.createBot({ name: 'Novo', soul: 'Seja formal.' });
     await world.pool.query('UPDATE bot_memories SET content = $2 WHERE bot_id = $1', [bot.id, 'Gosta de tabelas.']);
     const since = world.conversationRequests().length;
     await world.waitForStatus(await world.send(bot, '[pesquisar:zzz] procure'), 'completed');
@@ -874,7 +834,6 @@ describe('contexto numa conversa de verdade (A10, A11, F5)', () => {
     for (const request of [...first, second!]) {
       expect(systemOf(request)).toBe(system); // prefixo estável: sem hora, modelo nem variante de primeira rodada
       expect(toolNames(request)).toEqual(toolNames(first[0]!));
-      expect(userTexts(request)).not.toContain(NEW_CHAT_MARKER);
     }
     for (const request of first) {
       expect(userTexts(request)).toHaveLength(1);
@@ -906,8 +865,8 @@ describe('contexto numa conversa de verdade (A10, A11, F5)', () => {
     const beforeMessages = before!.messages as { role: string; content: string }[];
     const afterMessages = after!.messages as { role: string; content: { type: string; text?: string }[] }[];
     expect((after!.system as { text: string }[]).map((block) => block.text).join('')).toBe(beforeMessages[0]!.content); // messages: `system` em blocos (phase 12, A9)
-    const beforeOpening = beforeMessages.find((message) => message.role === 'user' && !message.content.startsWith('# Objetivo do bot ('))!.content;
-    const afterOpening = afterMessages.flatMap((message) => message.role === 'user' ? message.content : []).find((block) => block.type === 'text' && !block.text?.startsWith('# Objetivo do bot ('))!.text!;
+    const beforeOpening = beforeMessages.find((message) => message.role === 'user')!.content;
+    const afterOpening = afterMessages.flatMap((message) => message.role === 'user' ? message.content : []).find((block) => block.type === 'text')!.text!;
     expect(beforeOpening).toContain('- Modelo desta resposta: glm-5.1\n');
     // O modelo mudou, a posse é outra e o protocolo também, mas o bloco gravado na primeira preparação é reenviado igual: a linha do modelo continua a da primeira etapa.
     expect(afterOpening).toBe(beforeOpening);
@@ -972,11 +931,9 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
   }
   let world: RunsWorld;
   let settings: SettingsService;
-  let chat: GeneralChatService;
   beforeAll(async () => {
     world = await createRunsWorld({ webSearch: true });
     settings = new SettingsService({ pool: world.pool });
-    chat = new GeneralChatService({ pool: world.pool });
     world.engine.start();
   });
   afterAll(async () => {
@@ -996,7 +953,7 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
   ] as const;
 
   /**
-   * As ferramentas oferecidas num pedido e a descrição de cada uma. No Chat geral são as de `tools`; no bot (phase 15, passo 11) são as de `tools` mais as que um grupo aberto trouxe, cujo esquema
+   * As ferramentas oferecidas num pedido e a descrição de cada uma (phase 15, passo 11): as de `tools` mais as que um grupo aberto trouxe, cujo esquema
    * ({ name, description, parameters }) chega como resultado de ferramenta no histórico. O resto do que há nas mensagens é texto comum.
    */
   function offeredIn(request: ToolsRequest): { descriptions: Map<string, string>; plain: string[]; schemas: string[] } {
@@ -1020,7 +977,7 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
     const offered = [...descriptions.keys()];
     for (const name of expected) expect(offered).toContain(name);
     const countIn = (texts: readonly string[], fragment: string): number => texts.reduce((sum, text) => sum + text.split(fragment).length - 1, 0);
-    const published = [...(request.tools ?? []).filter((tool) => tool.function.name !== 'discover_tools' && tool.function.name !== 'abrir_grupo').map((tool) => tool.function.description), ...plain];
+    const published = [...(request.tools ?? []).filter((tool) => tool.function.name !== 'abrir_grupo').map((tool) => tool.function.description), ...plain];
     for (const rule of RULES) {
       const count = countIn(published, rule.fragment) + countIn(schemas, JSON.stringify(rule.fragment).slice(1, -1));
       if (offered.includes(rule.tool) || (rule.tool === 'web_search' && offered.includes('web_fetch'))) {
@@ -1035,7 +992,7 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
     for (const description of descriptions.values()) for (const sentence of description.split(/(?<=[.!?])\s+/u).map((part) => part.trim()).filter((part) => part.length >= 60)) expect(request.messages[0]!.content).not.toContain(sentence);
   }
 
-  it('bot e chat geral, com e sem pesquisa na web, sem e com conector', async () => {
+  it('bot com e sem pesquisa na web, sem e com conector', async () => {
     await world.models.test('opencode/glm-5.1');
     const last = () => world.conversationRequests().at(-1)!.body as unknown as ToolsRequest;
     // BOT (phase 15, passo 11): a lista fixa tem só as portas (e as do conector, com conta liberada); o resto chega pelo esquema que `abrir_grupo` devolve no fim do histórico, um grupo por vez.
@@ -1044,7 +1001,6 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
       ['ferramentas/rotinas', ['propose_routine', 'list_routines', 'get_routine', 'propose_routine_change']],
       ['ferramentas/historico', ['search_history', 'read_attachment']],
     ];
-    const chatBase = ['search_history', 'read_attachment'];
     const web = ['web_search', 'web_fetch'];
     const connector = ['composio_search_actions', 'composio_execute_action'];
 
@@ -1073,21 +1029,6 @@ describe('regras de ferramenta nas descrições, por cenário (A12)', () => {
           expect((last().tools ?? []).map((tool) => tool.function.name)).toEqual(['abrir_grupo', 'use_tool', 'read_activity', ...(connected ? connector : [])]);
         } finally { spy.mockRestore(); }
       }
-      // CHAT GERAL: segue por discover_tools, sem conector (A6, CONN-02): só a pesquisa na web entra no catálogo dele, com o Composio conectado ou não.
-      const chatNames = [...chatBase, ...(webOn ? web : [])];
-      for (let offset = 0; offset < chatNames.length; offset += 3) {
-        const isolated = { sessionId: (await chat.create()).id };
-        await world.conversations.setPreference(isolated, 'opencode/glm-5.1', null);
-        const group = chatNames.slice(offset, offset + 3), original = world.provider.streamChat.bind(world.provider);
-        let choose = true;
-        const spy = vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (key, protocol, request, signal) {
-          if (choose) { choose = false; yield { type: 'tool_call', id: 'selection', name: 'discover_tools', arguments: JSON.stringify({ names: group }) }; yield { type: 'done', reason: 'stop' }; }
-          else yield* original(key, protocol, request, signal);
-        });
-        try { const run = (await world.conversations.send(isolated, 'oi')).id; await world.waitForStatus(run, 'completed'); const activity = (await world.pool.query<{ status: string; content: string }>("SELECT status,content FROM messages WHERE run_id=$1 AND data->>'tool'='discover_tools'", [run])).rows[0]; expect(activity?.status, activity?.content).toBe('completed'); expectRules(last(), group); }
-        finally { spy.mockRestore(); }
-        expect((last().tools ?? []).map((tool) => tool.function.name)).not.toContain('edit_memory');
-      }
     }
   });
 });
@@ -1102,12 +1043,10 @@ describe('o sistema no pedido real, provado pelo efeito (A35)', () => {
   }
   let world: RunsWorld;
   let sandbox: FakeSandbox;
-  let chat: GeneralChatService;
   let docs: DocService;
   beforeAll(async () => {
     sandbox = await startFakeSandbox();
     world = await createRunsWorld({ webSearch: true, python: { url: sandbox.url, token: sandbox.token }, coreCatalog: true, contextWindow: 'product' });
-    chat = new GeneralChatService({ pool: world.pool });
     docs = new DocService({ pool: world.pool });
     await world.connectComposio();
     await world.models.test('opencode/glm-5.1');
@@ -1120,43 +1059,30 @@ describe('o sistema no pedido real, provado pelo efeito (A35)', () => {
 
   const last = (): RealRequest => world.conversationRequests().at(-1)!.body as unknown as RealRequest;
   const systemOf = (request: RealRequest): string => request.messages[0]!.content;
-  /** Um pedido do bot e um do Chat geral, ambos já com a resposta concluída. */
+  /** Um pedido do bot, já com a resposta concluída. */
   async function botRequest(bot?: Bot): Promise<RealRequest> {
     const target = bot ?? (await world.createBot());
     await world.releaseConnectorAccounts(target);
     await world.waitForStatus(await world.send(target, 'oi'), 'completed');
     return last();
   }
-  async function chatRequest(): Promise<RealRequest> {
-    const session = await chat.create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    await world.waitForStatus((await world.conversations.send({ sessionId: session.id }, 'oi')).id, 'completed');
-    return last();
-  }
 
-  it('A35: toda ferramenta que o sistema cita existe e está ao alcance do modelo naquela conversa, e o Chat geral não cita nenhuma que só o bot tem', async () => {
+  it('A35: toda ferramenta que o sistema cita existe e está ao alcance do modelo naquela conversa', async () => {
     const bot = await botRequest();
-    const general = await chatRequest();
     const botReach = reachableTools(bot);
-    const generalReach = reachableTools(general);
-    const dangling = (request: RealRequest, reach: Set<string>) => toolNamesIn(systemOf(request)).filter((name) => !reach.has(name));
-    expect(dangling(bot, botReach)).toEqual([]);
-    expect(dangling(general, generalReach)).toEqual([]);
-    // Só o bot tem memória, objetivo, tabelas, rotinas, docs e conector (A6, A23, CONN-02): o Chat geral não os cita.
-    const botOnly = [...botReach].filter((name) => !generalReach.has(name));
-    expect(botOnly).toEqual(expect.arrayContaining(['edit_memory', 'update_objective', 'table_list', 'propose_routine', 'doc_list', 'composio_execute_action']));
-    for (const name of botOnly) expect(systemOf(general)).not.toContain(name);
+    expect(toolNamesIn(systemOf(bot)).filter((name) => !botReach.has(name))).toEqual([]);
+    expect([...botReach]).toEqual(expect.arrayContaining(['edit_memory', 'edit_soul', 'table_list', 'propose_routine', 'doc_list', 'composio_execute_action']));
   });
 
   it('A35: o sistema não repete as regras de uso que vivem nas descrições das ferramentas oferecidas (CTX-01)', async () => {
-    for (const request of [await botRequest(), await chatRequest()]) {
+    for (const request of [await botRequest()]) {
       expect(ruleSentences(request).length).toBeGreaterThan(0);
       for (const sentence of ruleSentences(request)) expect(systemOf(request)).not.toContain(sentence);
     }
   });
 
   it('A35: o texto de um doc nunca entra no turno de sistema: criar, compartilhar e editar um doc não muda um byte dele, e as ferramentas de doc seguem ao alcance do bot', async () => {
-    const bot = await world.createBot({ instructions: 'Seja formal.' });
+    const bot = await world.createBot({ soul: 'Seja formal.' });
     const before = systemOf(await botRequest(bot));
     const doc = await docs.create({ title: 'Plano ZQ-TITULO-5521', content: 'ZQ-TEXTO-5521 do plano', botIds: [bot.id], operationId: randomUUID() }, { kind: 'owner' });
     const withDoc = await botRequest(bot);

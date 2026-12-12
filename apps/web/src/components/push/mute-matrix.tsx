@@ -1,7 +1,6 @@
 'use client';
 
-// Matriz de silenciar (F14 passo 4, T13; design "Tela: Configurações → Notificações"): bots nas linhas (mais o Chat geral, a outra origem de
-// aviso) e os quatro tipos de evento nas colunas, cada célula um toggle. Toggle LIGADO = o dono recebe aquele aviso (o padrão); desligar
+// Matriz de silenciar (F14 passo 4, T13; design "Tela: Configurações → Notificações"): os agentes ativos nas linhas e os quatro tipos de evento nas colunas, cada célula um toggle. Toggle LIGADO = o dono recebe aquele aviso (o padrão); desligar
 // silencia. A escolha vale no servidor: o worker consulta a mesma matriz na hora de enviar, então nenhum dispositivo precisa ser
 // reconfigurado.
 //
@@ -27,9 +26,6 @@ const KIND_LABELS: Record<PushEventKind, string> = {
 
 /** Colunas da tabela a partir de `md`: o nome do bot e uma coluna fixa por tipo. Compartilhada pelo cabeçalho e pelas linhas. */
 const DESKTOP_COLUMNS = 'md:grid-cols-[minmax(0,1fr)_repeat(4,6rem)]';
-
-/** Chave de uma linha (o bot, ou o Chat geral), para marcar quais estão com uma gravação em andamento. */
-const rowKey = (botId: string | null): string => botId ?? 'chat-geral';
 
 export function MuteMatrix() {
   const { csrfToken } = useSession();
@@ -58,7 +54,7 @@ export function MuteMatrix() {
    * mudança da outra, sobrescreveria a tela com um estado velho.
    */
   async function toggle(target: PushMuteTarget, kind: PushEventKind) {
-    const key = rowKey(target.botId);
+    const key = target.botId;
     setBusy((current) => new Set(current).add(key));
     try {
       const updated = await setPushMute({ botId: target.botId, kind, muted: !target.muted.includes(kind) }, csrfToken);
@@ -83,7 +79,7 @@ export function MuteMatrix() {
   }
   if (targets === null) {
     return (
-      <div aria-busy="true" aria-label="Carregando os avisos por bot" className="flex flex-col gap-2">
+      <div aria-busy="true" aria-label="Carregando os avisos por agente" className="flex flex-col gap-2">
         {[0, 1].map((row) => (
           <div key={row} className="h-14 animate-pulse rounded-md bg-surface" />
         ))}
@@ -92,9 +88,9 @@ export function MuteMatrix() {
   }
 
   return (
-    <div role="table" aria-label="Avisos por bot e por tipo" className="border-y border-line">
+    <div role="table" aria-label="Avisos por agente e por tipo" className="border-y border-line">
       <div role="row" className={cn('hidden gap-0 border-b border-line py-2 text-xs text-subtle md:grid', DESKTOP_COLUMNS)}>
-        <span role="columnheader">Bot</span>
+        <span role="columnheader">Agente</span>
         {PUSH_EVENT_KINDS.map((kind) => (
           <span key={kind} role="columnheader" className="px-1 text-center">
             {KIND_LABELS[kind]}
@@ -103,13 +99,13 @@ export function MuteMatrix() {
       </div>
       <div role="rowgroup" className="divide-y divide-line">
         {targets.map((target) => (
-          <div key={target.botId ?? 'chat-geral'} role="row" className={cn('grid grid-cols-2 gap-2 py-3 md:items-center md:gap-0 md:py-1', DESKTOP_COLUMNS)}>
+          <div key={target.botId} role="row" className={cn('grid grid-cols-2 gap-2 py-3 md:items-center md:gap-0 md:py-1', DESKTOP_COLUMNS)}>
             <span role="rowheader" className="col-span-2 truncate text-sm font-medium text-fg md:col-span-1" title={target.name}>
               {target.name}
             </span>
             {PUSH_EVENT_KINDS.map((kind) => {
               const receiving = !target.muted.includes(kind);
-              const saving = busy.has(rowKey(target.botId));
+              const saving = busy.has(target.botId);
               return (
                 <div key={kind} role="cell" className="flex">
                   {/* `aria-disabled` em vez de `disabled` durante a gravação: o botão desabilitado perderia o foco do teclado no meio de uma sequência de toggles. */}

@@ -34,7 +34,7 @@ Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
 Range.prototype.getBoundingClientRect = () => EMPTY_RECT as DOMRect;
 
 const router = vi.hoisted(() => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }));
-vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/artefatos/docs/x' }));
+vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => '/docs/x' }));
 
 const SESSION: SessionInfo = { owner: { email: 'dono@example.com' }, sessionId: '5b1f9c0e-3c1d-4f6e-8a7b-2d4e6f8a0b1c', csrfToken: 'csrf-token-de-teste' };
 const DOC_ID = '2c9d1a3e-6f1b-4d5a-9a53-0a6f0a1b2c3d';
@@ -363,6 +363,8 @@ describe('A19: leitura formatada do doc', () => {
     server.doc.deleted = true;
     await mount(<DocView docId={DOC_ID} />);
     await eventually(() => expect(document.body.textContent).toContain('Doc não encontrado.'));
+    // Na página própria o estado também tem o "Voltar" ao Início (A15).
+    expect(document.body.querySelector('a[aria-label="Voltar"]')?.getAttribute('href')).toBe('/');
   });
 });
 
@@ -677,7 +679,7 @@ describe('A15: histórico e restauração', () => {
     const list = document.body.textContent ?? '';
     expect(list).toContain('Versão 1');
     expect(list).toContain('Versão 2');
-    expect(list).toContain('Bot');
+    expect(list).toContain('Agente');
     expect(list).toContain('Você');
     expect(list).toContain(`${countChars('Segunda versão, do bot\n')} caracteres`);
     expect(list).toContain('atual');
@@ -782,7 +784,7 @@ describe('Excluir', () => {
 
     await click(button('Excluir'));
     await click(button('Excluir doc', document.body.querySelector('[role="dialog"]')!));
-    await eventually(() => expect(router.replace).toHaveBeenCalledWith('/artefatos'));
+    await eventually(() => expect(router.replace).toHaveBeenCalledWith('/'));
     expect(server.doc.deleted).toBe(true);
     const deletion = server.calls.find((call) => call.method === 'DELETE');
     expect(deletion?.body).toEqual({ operationId: expect.any(String) });
@@ -812,7 +814,7 @@ describe('Novo doc', () => {
     await write(field(), '  Plano semanal ');
     await click([...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')][1]!);
     await click(button('Criar doc'));
-    await eventually(() => expect(router.push).toHaveBeenCalledWith('/artefatos/docs/4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d'));
+    await eventually(() => expect(router.push).toHaveBeenCalledWith('/docs/4d4d4d4d-4d4d-4d4d-8d4d-4d4d4d4d4d4d'));
     const post = server.calls.find((call) => call.method === 'POST');
     expect(post?.path).toBe('/api/docs');
     expect(post?.body).toEqual({ title: 'Plano semanal', botIds: [BOT_BETO.id], content: '', operationId: expect.any(String) });
@@ -860,9 +862,9 @@ describe('Regras: categorias internas', () => {
   it('docs e tabelas ganham a nota de que permitir não compartilha nem amplia o acesso; outros apps não', () => {
     const docs = renderToStaticMarkup(<InternalCategoryNote appSlug="aion_docs" />);
     expect(docs).toContain('Categorias internas do Aion');
-    expect(docs).toContain('permitir não compartilha docs nem amplia o acesso dos bots');
+    expect(docs).toContain('permitir não compartilha docs nem amplia o acesso dos agentes');
     const tables = renderToStaticMarkup(<InternalCategoryNote appSlug="aion_tables" />);
-    expect(tables).toContain('permitir não compartilha tabelas nem amplia o acesso dos bots');
+    expect(tables).toContain('permitir não compartilha tabelas nem amplia o acesso dos agentes');
     expect(renderToStaticMarkup(<InternalCategoryNote appSlug="gmail" />)).toBe('');
   });
 });

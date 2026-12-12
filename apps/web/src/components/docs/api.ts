@@ -25,7 +25,7 @@ const docPath = (docId: string): string => `/api/docs/${docId}`;
 /** Os bots entre os quais o dono escolhe quem acessa o doc (no compartilhamento e na criação). */
 export const fetchBots = (): Promise<BotList> => apiFetch<BotList>('/api/bots');
 
-/** Os docs sem o texto, do mais recente ao mais antigo (a lista de Artefatos). */
+/** Os docs sem o texto, do mais recente ao mais antigo. */
 export const fetchDocs = (): Promise<DocList> => apiFetch<DocList>('/api/docs');
 
 /** O doc com o texto e a versão que a tela passa a usar como "versão esperada". `DOC_NOT_FOUND` se não existe. */

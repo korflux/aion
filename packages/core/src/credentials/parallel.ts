@@ -1,5 +1,5 @@
 // Adaptador da Parallel (pesquisa na web): UM módulo pequeno que isola o formato do serviço. Faz três coisas: validar a chave opcional com uma pesquisa
-// mínima (T8, `validateKey`), pesquisar (`search`) e ler páginas (`fetchPages`) para as ferramentas `web_search` e `web_fetch` dos bots e do Chat geral
+// mínima (T8, `validateKey`), pesquisar (`search`) e ler páginas (`fetchPages`) para as ferramentas `web_search` e `web_fetch` dos agentes
 // (T9, `runs/web-tools.ts`). Quem conhece o formato do serviço é só este arquivo; os limites de tamanho e a marcação de "conteúdo não confiável" são
 // de `web-tools.ts`.
 //

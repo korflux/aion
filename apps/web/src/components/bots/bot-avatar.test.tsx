@@ -1,5 +1,5 @@
 // Prova do avatar (phase 5, A1 e A2): o limite de 24 px entre a inicial e a Faísca, o nível de detalhe por tamanho, o que o avatar repassa à Faísca (cor, estado, parada,
-// entrada e olhar) e o Aion (dono nulo, Chat geral) que nunca vira marcador. Renderização no servidor, sem DOM; o visual é provado no navegador (E2E e captura).
+// entrada e olhar) e o Aion (dono nulo, o Início) que nunca vira marcador. Renderização no servidor, sem DOM; o visual é provado no navegador (E2E e captura).
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { BotAvatar } from './bot-avatar';

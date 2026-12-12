@@ -4,32 +4,25 @@
 // Segurança: nenhuma rota é pública, então o hook de segurança exige sessão válida e, nas que alteram estado,
 // Origin e token CSRF. O id da URL é um UUID validado antes de chegar ao serviço, que ainda confere que o bot
 // existe (BOT_NOT_FOUND). Corpos nunca carregam id, datas ou campos internos (strictObject recusa o excesso).
-import type { ObjectiveService, BotService } from '@aion/core';
+import type { BotService } from '@aion/core';
 import {
-  objectiveViewSchema, objectiveUndoSchema, bigintIdSchema,
   botCreateSchema,
   botDeleteSchema,
   botIdParamsSchema,
   botListSchema,
   botSchema,
   botUpdateSchema,
+  nameAgentRequestSchema,
 } from '@aion/shared';
-import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { originOf } from './origin';
 
 export interface BotRoutesOptions {
   bots: BotService;
-  objectives: ObjectiveService;
 }
 
-export const botRoutes: FastifyPluginAsyncZod<BotRoutesOptions> = async (app, { bots, objectives }) => {
-  // Objetivo é somente leitura/convite/desfazer para o dono; aprendizado passa pela ferramenta sob lease.
-  app.get('/bots/:id/objective', { schema: { params: botIdParamsSchema, response: { 200: objectiveViewSchema } } }, async (request) => (await bots.get(request.params.id)).objective!);
-  app.post('/bots/:id/objective/invitation', { bodyLimit: 1024, schema: { params: botIdParamsSchema, body: z.strictObject({}), response: { 200: z.object({ objective: objectiveViewSchema, presentedNow: z.boolean() }) } } }, async (request) => objectives.presentInvitation(request.params.id));
-  app.post('/bots/:id/objective/cards/:cardId/undo', { bodyLimit: 1024, schema: { params: z.strictObject({ id: z.uuid(), cardId: bigintIdSchema }), body: objectiveUndoSchema, response: { 200: objectiveViewSchema } } }, async (request) => objectives.undo(request.params.id, request.params.cardId, request.body.expectedVersion, originOf(request)));
-
-  // Lista para o painel: ativos e arquivados juntos, só o resumo (sem instruções).
+export const botRoutes: FastifyPluginAsyncZod<BotRoutesOptions> = async (app, { bots }) => {
+  // Lista para o painel: ativos e arquivados juntos, só o resumo.
   app.get('/bots', { schema: { response: { 200: botListSchema } } }, async () => ({ bots: await bots.list() }));
 
   app.get(
@@ -38,11 +31,19 @@ export const botRoutes: FastifyPluginAsyncZod<BotRoutesOptions> = async (app, { 
     async (request) => bots.get(request.params.id),
   );
 
-  // Criar: devolve o bot completo; a conversa única e a memória vazia nascem na mesma transação.
+  // Criar: devolve o bot completo; a conversa única, a memória e a Alma nascem na mesma transação. Só com a cor (`{ color }`, a tela), nasce o agente sem nome:
+  // nome provisório único ("Novo agente", "Novo agente 2"), `namedAt` nulo e o cartão que pergunta o nome na conversa. Com `name`, nasce já nomeado.
   app.post('/bots', { schema: { body: botCreateSchema, response: { 201: botSchema } } }, async (request, reply) => {
-    const bot = await bots.create(request.body, originOf(request));
-    return reply.status(201).send(bot);
+    return reply.status(201).send(await bots.create(request.body, originOf(request)));
   });
+
+  // Resposta do dono ao cartão "Como você quer me chamar?": grava o nome (único entre os ativos), fecha o cartão e abre a primeira rodada do agente.
+  // Repetir com o mesmo nome é inofensivo; outro nome depois de respondido é AGENT_ALREADY_NAMED.
+  app.post(
+    '/bots/:id/naming',
+    { bodyLimit: 1024, schema: { params: botIdParamsSchema, body: nameAgentRequestSchema, response: { 200: botSchema } } },
+    async (request) => bots.nameAgent(request.params.id, request.body.cardId, request.body.name, originOf(request)),
+  );
 
   // Editar: parcial, só os campos enviados mudam.
   app.patch(

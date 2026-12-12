@@ -93,7 +93,6 @@ describe('schemas de bot', () => {
     expect(parsed).toEqual({
       name: 'Financeiro',
       color: '#60A5FA',
-      instructions: '',
       model: null,
       effort: null,
       stepLimit: 50,
@@ -117,7 +116,6 @@ describe('schemas de bot', () => {
     expect(botSummarySchema.parse({ ...summary, mascot: 'pill' })).toEqual(summary);
     const full = {
       ...identity,
-      instructions: '',
       model: null,
       effort: null,
       stepLimit: 50,
@@ -138,7 +136,7 @@ describe('schemas de bot', () => {
       expect(botSummarySchema.safeParse({ ...identity, runState, unread: false, preview: BOT_PREVIEW_EMPTY }).success, String(runState)).toBe(false);
     }
     // Uma resposta de criação ou edição não tem estado ao vivo; se um dia ele vazasse para o bot completo, o contrato o descarta.
-    const full = { ...identity, instructions: '', model: null, effort: null, stepLimit: 50, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+    const full = { ...identity, model: null, effort: null, stepLimit: 50, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
     expect(Object.keys(botSchema.parse({ ...full, runState: 'working' }))).not.toContain('runState');
   });
 
@@ -155,7 +153,7 @@ describe('schemas de bot', () => {
     for (const preview of [undefined, null, '', 'a'.repeat(BOT_PREVIEW_MAX + 1), '😀'.repeat(BOT_PREVIEW_MAX + 1), 1]) {
       expect(botSummarySchema.safeParse({ ...summary, preview }).success, String(preview)).toBe(false);
     }
-    const full = { ...summary, instructions: '', model: null, effort: null, stepLimit: 50, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
+    const full = { ...summary, model: null, effort: null, stepLimit: 50, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z' };
     expect(Object.keys(botSchema.parse({ ...full, preview: 'x' }))).not.toContain('preview');
   });
 
@@ -172,11 +170,8 @@ describe('schemas de bot', () => {
     expect(create({ name: 'quebra\nde linha' }).success).toBe(false);
     expect(create({ name: 'nulo\u0000' }).success).toBe(false);
 
-    // Instruções: 8.000 passam, 8.001 não; NUL é recusado, tabulação e quebra de linha valem.
-    expect(create({ instructions: 'x'.repeat(8000) }).success).toBe(true);
-    expect(failures(create({ instructions: 'x'.repeat(8001) }))).toEqual(['instructions:too_big']);
-    expect(create({ instructions: 'linha 1\n\tlinha 2\r\n' }).success).toBe(true);
-    expect(create({ instructions: 'a\u0000b' }).success).toBe(false);
+    // As instruções do editor antigo saíram do contrato (a Alma as substitui): campo desconhecido é recusado.
+    expect(create({ instructions: 'Controle o caixa.' }).success).toBe(false);
 
     // Cor: só #RRGGBB.
     for (const color of ['60A5FA', '#60A5F', '#60A5FAA', '#GGGGGG', 'azul', '']) {

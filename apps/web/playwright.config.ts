@@ -11,28 +11,24 @@ import { E2E_ORIGIN } from '../../tests/support/e2e-env';
 // bots) roda depois das aprovações. O das rotinas (o painel lista todas as rotinas, e o worker dispara as agendadas) roda depois da
 // memória. O das notificações (dispositivos de push são estado global; o worker real envia ao FCM falso e usa o provedor falso) roda
 // depois das rotinas. O de Atividades (lista as execuções e aprovações de todos os bots, e usa o Composio e o provedor falsos) roda
-// depois das notificações. O do chat geral (cria sessões e execuções que Atividades lista, usa o provedor e o Composio falsos e roda a
-// retenção do chat, que apaga as sessões temporárias de todos) roda depois de Atividades. O das versões do Chat geral (cria sessões e execuções
-// que Atividades lista e lê o link de uma execução fora do caminho) roda logo depois do chat geral e antes dos anexos. O do Início (phase 5, T5) lista
-// TODOS os bots, pendências e sessões, zera os bots pelo controle da pilha no primeiro teste (precisa do banco sem bots) e troca o provedor, então roda
+// depois das notificações. O dos anexos roda depois de Atividades. O do Início (phase 5, T5) lista
+// TODOS os bots e pendências, zera os bots pelo controle da pilha no primeiro teste (precisa do banco sem bots) e troca o provedor, então roda
 // depois de todos os demais que criam esse estado. Conexões (phase 13, CONN-02) cria bots para escolher as contas do Composio, nomeia e libera contas (estado global do conector, também lido
 // pelos specs de aprovações, conversa, Atividades e Início) e troca as chaves do provedor e do conector: roda na MESMA cadeia serial dos que tocam o conector, depois do Início (que zera os
 // bots) e antes do TOTP; não pode ficar no projeto paralelo, onde os specs do shell supõem a seção Bots vazia. O spec do TOTP muda o estado de login do dono e roda por último.
 const BOT_STATE_SPECS = /bots\.spec\.ts$/;
 const MODEL_STATE_SPECS = /model-selector\.spec\.ts$/;
 const CONVERSATION_STATE_SPECS = /conversation\.spec\.ts$/;
-const APPROVAL_STATE_SPECS = /approvals\.spec\.ts$/;
+const APPROVAL_STATE_SPECS = /(approvals|agent-profile|agent-pages)\.spec\.ts$/;
 const MEMORY_STATE_SPECS = /memory\.spec\.ts$/;
 const ROUTINE_STATE_SPECS = /routines\.spec\.ts$/;
 const NOTIFICATION_STATE_SPECS = /notifications\.spec\.ts$/;
 const ACTIVITY_STATE_SPECS = /activities\.spec\.ts$/;
-const GENERAL_CHAT_STATE_SPECS = /general-chat\.spec\.ts$/;
-const VERSION_STATE_SPECS = /versions\.spec\.ts$/;
 const ATTACHMENT_STATE_SPECS = /attachments\.spec\.ts$/;
 const FILE_STATE_SPECS = /files\.spec\.ts$/;
 const PYTHON_STATE_SPECS = /python\.spec\.ts$/;
-const CONTEXT_STATE_SPECS = /context-objectives\.spec\.ts$/;
-// A rolagem única da conversa (phase 9, T13) cria bot e sessão do Chat geral e grava a chave do provedor falso: no projeto paralelo isso trocava a chave
+const CONTEXT_STATE_SPECS = /context-preferences\.spec\.ts$/;
+// A rolagem única da conversa (phase 9, T13) cria bot e grava a chave do provedor falso: no projeto paralelo isso trocava a chave
 // no meio de Configurações e do shell. Roda no mesmo worker serial da manutenção de contexto, antes do Início (que zera os bots).
 const CONTEXT_MAINTENANCE_SPECS = /(context-maintenance|conversation-scroll)\.spec\.ts$/;
 // Tabelas (phase 6) e Artefatos (phase 14, passo 8) dividem o projeto serial: os dois criam bots, tabelas e docs, e a lista de Artefatos mostra TODAS as tabelas e docs do banco único.
@@ -40,7 +36,7 @@ const TABLE_STATE_SPECS = /(tables|artifacts)\.spec\.ts$/;
 const HOME_STATE_SPECS = /home\.spec\.ts$/;
 const SETTINGS_KEYS_STATE_SPECS = /settings-keys\.spec\.ts$/;
 const TOTP_STATE_SPECS = /totp\.spec\.ts$/;
-const SERIAL_STATE_SPECS = /(bots|model-selector|conversation|approvals|memory|routines|notifications|activities|general-chat|versions|attachments|files|python|tables|artifacts|context-objectives|context-maintenance|conversation-scroll|home|settings-keys|totp)\.spec\.ts$/;
+const SERIAL_STATE_SPECS = /(bots|model-selector|conversation|approvals|agent-profile|agent-pages|memory|routines|notifications|activities|attachments|files|python|tables|artifacts|context-preferences|context-maintenance|conversation-scroll|home|settings-keys|totp)\.spec\.ts$/;
 // Um worker por projeto de estado global: com `--repeat-each` cada repetição de um arquivo é um grupo de testes à parte (a repetição entra
 // no hash do worker), e com 2 workers duas repetições rodariam ao mesmo tempo no MESMO banco (E29), brigando pelo estado que o arquivo
 // supõe só dele (pendências, rotinas, bots). Sem repetição cada projeto tem um arquivo serial, ou seja, um worker: nada muda.
@@ -134,24 +130,9 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
     {
-      // O chat geral cria sessões e execuções (Atividades lista todas), conecta o provedor e o Composio falsos como a conversa e as
-      // aprovações, e o último teste roda a retenção, que apaga as sessões temporárias de todos: por isso roda depois de Atividades e
-      // de todos os que mexem nesse estado, e antes do TOTP.
-      name: 'chromium-general-chat',
-      testMatch: GENERAL_CHAT_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Versões do Chat geral (phase 4, T4): sessões e execuções que Atividades lista, com o provedor que o chat geral deixou configurado.
-      name: 'chromium-versions', testMatch: VERSION_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-general-chat'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Uploads e visão alteram estado global; depois das versões do chat geral e antes do TOTP.
+      // Uploads e visão alteram estado global; depois de Atividades (que lista as execuções) e antes do TOTP.
       name: 'chromium-attachments', testMatch: ATTACHMENT_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-versions'], use: { ...devices['Desktop Chrome'] },
+      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities'], use: { ...devices['Desktop Chrome'] },
     },
     {
       // Gestão global dos anexos usa os arquivos e o provedor já configurados, antes da alteração de autenticação.
@@ -201,7 +182,7 @@ export default defineConfig({
       name: 'chromium-totp',
       testMatch: TOTP_STATE_SPECS,
       workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities', 'chromium-general-chat', 'chromium-versions', 'chromium-attachments', 'chromium-files', 'chromium-python', 'chromium-home', 'chromium-settings-keys'],
+      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities', 'chromium-attachments', 'chromium-files', 'chromium-python', 'chromium-home', 'chromium-settings-keys'],
       use: { ...devices['Desktop Chrome'] },
     },
   ],

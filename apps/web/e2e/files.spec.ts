@@ -32,7 +32,7 @@ test('lista origens reais, pagina cinquenta, abre, baixa, exclui e conserva mens
   // A jornada isolada também passa pela prova pública de visão, sem depender do cache deixado pelo predecessor.
   const vision = await request.post(`${ORIGIN}/api/models/verify-image`, { headers, data: { model: 'opencode/vision-model' } }); expect(vision.status()).toBe(200); modelEntrySchema.parse(await vision.json());
   /** Bot público como o dono criaria na interface. */
-  async function bot(name: string) { const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', instructions: '', model: 'opencode/vision-model', effort: null, stepLimit: 25 } }); expect(response.status()).toBe(201); return (await response.json()).id as string; }
+  async function bot(name: string) { const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(name), color: '#60A5FA', model: 'opencode/vision-model', effort: null, stepLimit: 25 } }); expect(response.status()).toBe(201); return (await response.json()).id as string; }
   const id = await bot('Arquivos Alfa'); const archived = await bot('Arquivos Beta');
   /** Upload e envio pelo contrato real; no máximo cinco anexos por rodada. */
   async function attach(base: string, name: string, bytes: Buffer) {
@@ -51,39 +51,38 @@ test('lista origens reais, pagina cinquenta, abre, baixa, exclui e conserva mens
   const old = await attach(`/api/bots/${archived}`, 'arquivado.txt', Buffer.from('Origem arquivada')); await send(`/api/bots/${archived}`, [old]);
   await expect.poll(async () => (await listed(page, headers, `?botId=${archived}`)).items.every((file) => !file.inUse)).toBe(true);
   expect((await request.post(`${ORIGIN}/api/bots/${archived}/archive`, { headers })).status()).toBe(200);
-  const session = (await (await request.post(`${ORIGIN}/api/chat/sessions`, { headers })).json()).id;
-  expect((await request.patch(`${ORIGIN}/api/chat/sessions/${session}/conversation`, { headers, data: { model: 'opencode/vision-model', effort: null } })).status()).toBe(200);
-  const chat = await attach(`/api/chat/sessions/${session}`, 'chat.txt', Buffer.from('Chat geral')); await send(`/api/chat/sessions/${session}`, [chat], 'Sessao arquivos');
   await expect.poll(async () => (await listed(page, headers, `?botId=${id}`)).items.some((file) => file.inUse), { timeout: 60_000 }).toBe(false);
   // A entrada no cabeçalho e a recarga mantêm o escopo desde a primeira consulta; nenhuma página de outro dono aparece.
   const scopedQueries: URLSearchParams[] = [];
   const recordScope = (response: import('@playwright/test').Response) => { if (/\/api\/attachments\?/.test(response.url())) scopedQueries.push(new URL(response.url()).searchParams); };
   page.on('response', recordScope);
-  await page.goto(`/bots/${id}`); await page.getByRole('link', { name: 'Arquivos do bot', exact: true }).focus(); await page.keyboard.press('Enter');
+  await page.goto(`/bots/${id}`); await page.getByRole('link', { name: 'Arquivos do agente', exact: true }).focus(); await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: `Arquivos de ${uniqueBotName('Arquivos Alfa')}`, exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Origem' })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(50);
   await expect(page.getByText('Armazenamento global do Aion', { exact: false })).toBeVisible();
   await botEvidence(page, 'bot-lista');
   await page.getByRole('button', { name: 'Carregar mais' }).click(); await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(52);
-  await expect(page.getByRole('checkbox', { name: 'Selecionar chat.txt' })).toHaveCount(0); await expect(page.getByRole('checkbox', { name: 'Selecionar arquivado.txt' })).toHaveCount(0);
+  await expect(page.getByRole('checkbox', { name: 'Selecionar arquivado.txt' })).toHaveCount(0);
   await page.getByRole('radio', { name: 'Imagens', exact: true }).click(); await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(1);
   await page.reload(); await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(50);
   await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByRole('button', { name: 'Carregar mais' })).toBeEnabled();
-  expect(scopedQueries.length).toBeGreaterThan(3); expect(scopedQueries.every((query) => query.get('origin') === 'bot' && query.get('botId') === id)).toBe(true);
+  expect(scopedQueries.length).toBeGreaterThan(3); expect(scopedQueries.every((query) => !query.has('origin') && query.get('botId') === id)).toBe(true);
   page.off('response', recordScope);
-  await page.getByRole('link', { name: 'Voltar à conversa' }).click(); await openBotAction(page, 'editar'); await page.getByRole('link', { name: 'Abrir arquivos do bot' }).click();
+  await page.getByRole('link', { name: 'Voltar à conversa' }).click(); await openBotAction(page, 'editar'); await page.getByRole('link', { name: 'Abrir arquivos do agente' }).click();
   await expect(page.getByRole('heading', { name: `Arquivos de ${uniqueBotName('Arquivos Alfa')}`, exact: true })).toBeVisible();
-  await page.goto(`/bots/${archived}/arquivos`); await expect(page.getByText('Bot arquivado', { exact: true })).toBeVisible();
+  await page.goto(`/bots/${archived}/arquivos`); await expect(page.getByText('Agente arquivado', { exact: true })).toBeVisible();
   await page.getByRole('radio', { name: 'Imagens', exact: true }).focus(); await page.keyboard.press('Enter'); await expect(page.getByText('Nenhum arquivo com esses filtros.', { exact: true })).toBeVisible();
   await botEvidence(page, 'bot-arquivado-filtro-vazio');
-  await page.getByRole('button', { name: 'Limpar filtros' }).click(); await expect(page.getByRole('checkbox', { name: 'Selecionar arquivado.txt' })).toBeVisible(); await expect(page.getByRole('checkbox', { name: 'Selecionar chat.txt' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Limpar filtros' }).click(); await expect(page.getByRole('checkbox', { name: 'Selecionar arquivado.txt' })).toBeVisible(); await expect(page.getByRole('checkbox', { name: 'Selecionar pagina-0.txt' })).toHaveCount(0);
   await botEvidence(page, 'bot-arquivado-lista');
   // A interceptação começa antes da miniatura: no-store na fixture impede reutilização dos bytes da tentativa anterior.
   let imageMode = 'ready'; let imageRelease!: () => void; let imageHeld = Promise.resolve();
   await page.route(`**/api/attachments/${first}/content`, async (route) => { if (imageMode === 'failed') await route.abort('failed'); else { await imageHeld; await route.fulfill({ status: 200, contentType: 'image/jpeg', headers: { 'cache-control': 'no-store' }, body: JPEG_FIXTURE }); } });
   await page.goto('/configuracoes/arquivos'); await expect(page.getByRole('heading', { name: 'Arquivos', exact: true })).toBeVisible();
   await expect(page.getByRole('option', { name: `${uniqueBotName('Arquivos Beta')} (arquivado)` })).toHaveCount(1);
+  // A Origem lista só os agentes (o Chat geral saiu): nenhuma opção dele.
+  await expect(page.getByRole('combobox', { name: 'Origem' }).locator('option').filter({ hasText: 'Chat geral' })).toHaveCount(0);
   await evidence(page, 'lista');
   await page.getByRole('combobox', { name: 'Origem' }).selectOption(id);
   await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(50);
@@ -219,7 +218,7 @@ test('arquivos do bot preservam escopo nos erros, foco no último excluído e re
   test.setTimeout(180_000);
   const headers = await apiHeaders(page); const request = page.context().request;
   const name = uniqueBotName('Arquivos contextual com nome comprido');
-  const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name, color: '#34D399', instructions: '', model: 'opencode/vision-model', effort: null, stepLimit: 25 } });
+  const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name, color: '#34D399', model: 'opencode/vision-model', effort: null, stepLimit: 25 } });
   expect(created.status()).toBe(201); const id = (await created.json()).id as string;
   /** Referências pendentes também pertencem à conversa e entram no ciclo de vida da exclusão definitiva. */
   async function upload(filename: string) {
@@ -229,7 +228,7 @@ test('arquivos do bot preservam escopo nos erros, foco no último excluído e re
   const first = await upload('ultimo-contextual.txt');
   let botFailure = true; let release!: () => void; const held = new Promise<void>((resolve) => { release = resolve; });
   await page.route(`**/api/bots/${id}`, async (route) => { if (route.request().method() !== 'GET') return route.continue(); await held; if (botFailure) await route.abort('failed'); else await route.continue(); });
-  await page.goto(`/bots/${id}/arquivos`); await expect(page.getByRole('status', { name: 'Carregando bot', exact: true })).toBeVisible(); await botEvidence(page, 'bot-carregando'); release();
+  await page.goto(`/bots/${id}/arquivos`); await expect(page.getByRole('status', { name: 'Carregando agente', exact: true })).toBeVisible(); await botEvidence(page, 'bot-carregando'); release();
   await expect(page.getByRole('heading', { name: 'Não foi possível carregar', exact: true })).toBeVisible(); await botEvidence(page, 'bot-erro');
   botFailure = false; await page.getByRole('button', { name: 'Tentar novamente' }).click(); await expect(page.getByRole('checkbox', { name: 'Selecionar ultimo-contextual.txt' })).toBeVisible(); await page.unroute(`**/api/bots/${id}`);
   const queries: URLSearchParams[] = []; let listFailure = true;
@@ -242,7 +241,7 @@ test('arquivos do bot preservam escopo nos erros, foco no último excluído e re
   await expect(page.getByText('Sem conexão com o servidor. Tente novamente.', { exact: true })).toBeVisible(); await expect(menu).toBeFocused();
   await page.unroute(`**/api/attachments/${first}`); await menu.click(); await page.getByRole('menuitem', { name: 'Excluir', exact: true }).click(); await page.getByRole('button', { name: 'Excluir', exact: true }).click();
   await expect(page.getByText('Nenhum arquivo anexado ainda.', { exact: true })).toBeVisible(); await expect(page.getByRole('radio', { name: 'Todos', exact: true })).toBeFocused(); await botEvidence(page, 'bot-ultimo-excluido');
-  expect(queries.every((query) => query.get('origin') === 'bot' && query.get('botId') === id)).toBe(true); await page.unroute(/\/api\/attachments(?:\?.*)?$/);
+  expect(queries.every((query) => !query.has('origin') && query.get('botId') === id)).toBe(true); await page.unroute(/\/api\/attachments(?:\?.*)?$/);
   const retained = await upload('remover-junto-bot.txt'); const globalBefore = await listed(page, headers);
   expect((await request.post(`${ORIGIN}/api/bots/${id}/archive`, { headers })).status()).toBe(200);
   await page.goto(`/bots/${id}`); await expect(botActionEntry(page, 'arquivos')).toBeVisible(); await botEvidence(page, 'conversa-arquivada');
@@ -251,6 +250,16 @@ test('arquivos do bot preservam escopo nos erros, foco no último excluído e re
   expect((await request.get(`${ORIGIN}/api/attachments/${retained}/content`, { headers })).status()).toBe(404);
   const after = await listed(page, headers); expect(after.count).toBe(globalBefore.count - 1); expect(after.items.some((file) => file.bot?.id === id)).toBe(false);
   await page.goto('/configuracoes/arquivos'); await expect(page.getByRole('checkbox', { name: 'Selecionar remover-junto-bot.txt' })).toHaveCount(0);
-  await page.goto(`/bots/${id}/arquivos`); await expect(page.getByText('Este bot não existe ou foi removido.', { exact: true })).toBeVisible(); await botEvidence(page, 'bot-inexistente');
+  await page.goto(`/bots/${id}/arquivos`); await expect(page.getByText('Este agente não existe ou foi removido.', { exact: true })).toBeVisible(); await botEvidence(page, 'bot-inexistente');
   await page.goto('/bots/id-invalido/arquivos'); await expect(page.getByRole('heading', { name: 'Não encontrado', exact: true })).toBeVisible();
+});
+
+test('arquivo antigo sem agente (de uma sessão do Chat geral, que saiu) aparece na lista global com a origem "Chat geral (removido)"', async ({ page }) => {
+  const auth = await apiHeaders(page); const real = await listed(page, auth); const template = real.items[0]; expect(template).toBeTruthy();
+  // Nenhum arquivo sem agente nasce mais pela API: a lista simulada parte de um item real e tira o agente dele, como fica o de uma sessão antiga até a limpeza destrutiva.
+  const legacy = { ...template!, id: '990001', name: 'legado-sem-agente.txt', kind: 'document' as const, bot: null, inUse: false };
+  await page.route(/\/api\/attachments(?:\?.*)?$/, (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ...real, items: [legacy], nextCursor: null, count: 1 }) }));
+  await page.goto('/configuracoes/arquivos'); await expect(page.getByRole('checkbox', { name: 'Selecionar legado-sem-agente.txt' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li').filter({ hasText: 'legado-sem-agente.txt' })).toContainText('Chat geral (removido)');
+  await evidence(page, 'legado-sem-agente');
 });

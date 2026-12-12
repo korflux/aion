@@ -69,7 +69,6 @@ async function createBot(): Promise<{ id: string; name: string }> {
   const created = await call('POST', '/api/bots', {
     name: `Bot ${Math.random().toString(36).slice(2, 8)}`,
     color: '#60A5FA',
-    instructions: '',
     model: 'opencode/glm-5.1',
     effort: null,
     stepLimit: 25,
@@ -179,5 +178,27 @@ describe('paginação pela borda', () => {
     const ids = [...first.items, ...second.items].map((item) => item.runId);
     expect(new Set(ids).size).toBe(ids.length);
     expect(ids.length).toBe(62); // 60 do teste + as 2 execuções do teste anterior
+  });
+});
+
+describe('recorte por agente e por instante (feed "Hoje" do perfil, A8)', () => {
+  it('botId traz só as execuções do agente; since corta as anteriores ao instante; a borda recusa formatos inválidos', async () => {
+    const mine = await createBot();
+    const other = await createBot();
+    const conversationOf = async (botId: string) => (await api.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id = $1', [botId])).rows[0]!.id;
+    const insert = (botId: string, conversationId: string, at: string) =>
+      api.pool.query<{ id: string }>(`INSERT INTO runs (conversation_id, bot_id, status, input, created_at) VALUES ($1, $2, 'completed', 'x', $3) RETURNING id::text AS id`, [conversationId, botId, at]);
+    const old = (await insert(mine.id, await conversationOf(mine.id), '2026-12-01T10:00:00Z')).rows[0]!.id;
+    const today = (await insert(mine.id, await conversationOf(mine.id), '2026-12-09T10:00:00Z')).rows[0]!.id;
+    await insert(other.id, await conversationOf(other.id), '2026-12-09T11:00:00Z');
+
+    expect((await activities(`?botId=${mine.id}`)).items.map((item) => item.runId)).toEqual([today, old]);
+    expect((await activities(`?botId=${mine.id}&since=${encodeURIComponent('2026-12-09T00:00:00-03:00')}`)).items.map((item) => item.runId)).toEqual([today]);
+    expect((await activities(`?botId=${other.id}&since=2026-12-10T00:00:00Z`)).items).toEqual([]);
+
+    for (const query of ['?botId=nao-e-uuid', '?since=ontem', '?since=2026-12-09', `?botId=${mine.id}&extra=1`]) {
+      const bad = await call('GET', `/api/activities${query}`);
+      expect([query, bad.statusCode, errorOf(bad).code]).toEqual([query, 422, 'VALIDATION_FAILED']);
+    }
   });
 });

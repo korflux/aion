@@ -1,4 +1,4 @@
-// Funções puras da tela Atividades (sem React): combinar páginas da lista de execuções, quem é o dono de um item (um bot ou o chat geral),
+// Funções puras da tela Atividades (sem React): combinar páginas da lista de execuções, quem é o dono de um item (o agente),
 // texto da origem, destino do clique, o que permite parar e o tom do selo de estado. Separadas do componente para serem provadas por
 // teste unitário.
 import { ACTIVE_RUN_STATUSES, OPEN_RUN_STATUSES, type ActivitiesPage, type ActivityBot, type RecentActivity, type RunStatus } from '@aion/shared';
@@ -29,32 +29,23 @@ export function appendPage(current: Recents, page: ActivitiesPage): Recents {
   return { items: [...current.items, ...page.items.filter((item) => !known.has(item.runId))], nextCursor: page.nextCursor };
 }
 
-/** Origem mostrada na linha: mensagem do dono ou "Rotina: <nome>". */
-export const originLabel = (item: Pick<RecentActivity, 'routineName'>): string => (item.routineName === null ? 'Mensagem' : `Rotina: ${item.routineName}`);
+/** Origem mostrada na linha: mensagem do dono ou "Tarefa: <nome>". */
+export const originLabel = (item: Pick<RecentActivity, 'routineName'>): string => (item.routineName === null ? 'Mensagem' : `Tarefa: ${item.routineName}`);
 
-/** O dono de um item da lista: um bot (`bot` preenchido) ou uma sessão do chat geral (`bot` nulo e `sessionId` preenchido). */
+/** O dono de um item da lista: o agente da execução ou do pedido. */
 export interface ActivityOwner {
-  bot: ActivityBot | null;
-  sessionId: string | null;
+  bot: ActivityBot;
 }
 
-/** Nome do dono na linha: o do bot ou "Chat geral". */
-export const ownerName = (owner: Pick<ActivityOwner, 'bot'>): string => owner.bot?.name ?? 'Chat geral';
+/** Nome do dono na linha: o do agente. */
+export const ownerName = (owner: ActivityOwner): string => owner.bot.name;
 
-/** A conversa do dono, para as chamadas de parar (as mesmas rotas do bot e da sessão). */
-export const conversationSourceOf = ({ bot, sessionId }: ActivityOwner): ConversationSource =>
-  bot ? { kind: 'bot', id: bot.id } : { kind: 'session', id: sessionId ?? '' };
+/** A conversa do dono, para as chamadas de parar. */
+export const conversationSourceOf = ({ bot }: ActivityOwner): ConversationSource => ({ botId: bot.id });
 
-/**
- * Conversa do dono (o bot ou a sessão do chat geral), já apontando para o cartão (`?mensagem=` rola até ele); sem mensagem (ainda na
- * fila), abre a conversa no fim. Uma execução da sessão fora do caminho ativo (phase 4, `offPath`: outra versão ou rodada retrocedida) não está
- * na tela da sessão: o link a abre com `?versao=outra`, e a sessão avisa "Esta atividade está em outra versão da conversa." (Suposição 12).
- */
-export const conversationHref = (owner: ActivityOwner, messageId: string | null, offPath = false): string => {
-  const { kind, id } = conversationSourceOf(owner);
-  if (offPath && kind === 'session') return `/chat/${id}?versao=outra`;
-  return `${kind === 'bot' ? '/bots' : '/chat'}/${id}${messageId === null ? '' : `?mensagem=${messageId}`}`;
-};
+/** Conversa do agente, já apontando para o cartão (`?mensagem=` rola até ele); sem mensagem (ainda na fila), abre a conversa no fim. */
+export const conversationHref = ({ bot }: ActivityOwner, messageId: string | null): string =>
+  `/bots/${bot.id}${messageId === null ? '' : `?mensagem=${messageId}`}`;
 
 /** Só a execução que está ocupando o bot (trabalhando ou esperando aprovação) pode ser parada. */
 export const canStop = (status: RunStatus): boolean => ACTIVE_RUN_STATUSES.includes(status);

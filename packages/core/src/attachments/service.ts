@@ -1,9 +1,10 @@
-// Fonte única da validação e armazenamento de anexos isolados por ConversationRef.
+// Fonte única da validação e armazenamento de anexos, isolados pela conversa do agente. Arquivos do antigo Chat geral (conversa sem agente, no banco até a
+// limpeza C4) só aparecem na lista global, contam na cota e podem ser abertos e excluídos por ela.
 // ponytail: arquivos em bytea no PostgreSQL (uma tabela, um backup), migrar para armazenamento de objetos (S3 ou MinIO no Easypanel) se o teto total passar de alguns GB (planilhas guardam o original de até 15 MB desde a phase 4), se o original do PDF/DOCX ou o vídeo voltarem, ou se houver mais de uma instância com carga de arquivo
 import { ATTACHMENT_LIMIT, ATTACHMENT_NAME_MAX, type AttachmentKind, type GeneratedFormat, type AttachmentView, type AttachmentPage, type AttachmentListQuery, type AttachmentDeleteResult, type ActivityBot } from '@aion/shared';
 import type { RequestOrigin } from '../auth/service';
 import { recordAudit } from '../audit';
-import type { ConversationRef, ConversationService } from '../conversation/service';
+import type { ConversationService } from '../conversation/service';
 import { SlidingWindowLimiter } from '../credentials/rate-limit';
 import { withTransaction, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
@@ -108,28 +109,26 @@ export class AttachmentService {
    */
   async list(query: AttachmentListQuery): Promise<AttachmentPage> {
     const [found, usage] = await Promise.all([
-      this.options.pool.query<AttachmentRow & { bot: ActivityBot | null; session_id: string | null; session_title: string | null; in_use: boolean }>(`SELECT
+      this.options.pool.query<AttachmentRow & { bot: ActivityBot | null; in_use: boolean }>(`SELECT
         ${META.split(', ').map((column) => `a.${column}`).join(', ')},
         CASE WHEN b.id IS NULL THEN NULL ELSE jsonb_build_object('id',b.id,'name',b.name,'color',b.color,'archived',b.archived_at IS NOT NULL) END AS bot,
-        CASE WHEN b.id IS NULL THEN c.id ELSE NULL END AS session_id, CASE WHEN b.id IS NULL THEN c.title ELSE NULL END AS session_title,
         ${IN_USE} AS in_use FROM attachments a JOIN conversations c ON c.id = a.conversation_id LEFT JOIN bots b ON b.id = c.bot_id
         WHERE a.removed_at IS NULL AND ($1::bigint IS NULL OR a.id < $1)
-        AND ($2::text IS NULL OR ($2 = 'chat' AND c.bot_id IS NULL) OR ($2 = 'bot' AND c.bot_id IS NOT NULL))
-        AND ($3::uuid IS NULL OR c.bot_id = $3) AND ($4::text IS NULL OR a.kind = $4 OR ($4 = 'document' AND a.kind = 'spreadsheet')
-          OR (a.kind = 'generated' AND ($4 = 'image') = (a.format = 'png'))) ORDER BY a.id DESC LIMIT 51`,
-      [query.cursor ?? null, query.origin ?? null, query.botId ?? null, query.kind ?? null]),
+        AND ($2::uuid IS NULL OR c.bot_id = $2) AND ($3::text IS NULL OR a.kind = $3 OR ($3 = 'document' AND a.kind = 'spreadsheet')
+          OR (a.kind = 'generated' AND ($3 = 'image') = (a.format = 'png'))) ORDER BY a.id DESC LIMIT 51`,
+      [query.cursor ?? null, query.botId ?? null, query.kind ?? null]),
       this.options.pool.query<{ bytes: string; count: string }>('SELECT COALESCE(sum(stored_bytes),0)::text AS bytes, count(*)::text AS count FROM attachments WHERE removed_at IS NULL'),
     ]);
     const page = found.rows.slice(0, 50);
-    return { items: page.map((row) => ({ ...view(row), bot: row.bot, sessionId: row.session_id, sessionTitle: row.session_title, inUse: row.in_use })), nextCursor: found.rows.length > 50 ? page.at(-1)!.id : null, usedBytes: Number(usage.rows[0]!.bytes), count: Number(usage.rows[0]!.count), maxBytes: this.maxTotalBytes };
+    return { items: page.map((row) => ({ ...view(row), bot: row.bot, inUse: row.in_use })), nextCursor: found.rows.length > 50 ? page.at(-1)!.id : null, usedBytes: Number(usage.rows[0]!.bytes), count: Number(usage.rows[0]!.count), maxBytes: this.maxTotalBytes };
   }
 
-  /** O único dono autenticado pode abrir qualquer origem; ConversationRef mantém a consulta de conteúdo isolada. */
+  /** O único dono autenticado pode abrir qualquer arquivo da lista global, inclusive os do antigo Chat geral (sem agente); a leitura segue presa à conversa do arquivo. */
   async globalContent(id: string): Promise<AttachmentContent> {
-    const found = await this.options.pool.query<{ bot_id: string | null; conversation_id: string }>('SELECT c.bot_id, a.conversation_id FROM attachments a JOIN conversations c ON c.id = a.conversation_id WHERE a.id = $1', [id]);
+    const found = await this.options.pool.query<{ conversation_id: string }>('SELECT conversation_id FROM attachments WHERE id = $1', [id]);
     const row = found.rows[0];
     if (!row) throw new DomainError('ATTACHMENT_NOT_FOUND');
-    return this.content(row.bot_id ?? { sessionId: row.conversation_id }, id);
+    return this.readContent(row.conversation_id, id);
   }
 
   /** Excluir um desconhecido/removido é idempotente; em uso mantém conteúdo e devolve o erro de domínio. */
@@ -179,11 +178,15 @@ export class AttachmentService {
     });
   }
 
-  /** Valida/extrai antes da transação curta; conteúdo rejeitado nunca chega ao banco nem ao log. */
-  async upload(ref: ConversationRef, rawName: string, bytes: Buffer): Promise<AttachmentView> {
+  /**
+   * Valida/extrai antes da transação curta; conteúdo rejeitado nunca chega ao banco nem ao log. Com `keep` (envio direto para a Biblioteca do agente, A12), o
+   * arquivo nasce guardado (`kept_at`): não conta no limite de anexos do composer, não é descartável como pendente e sai da limpeza de 24 horas. Mesmas
+   * validações, cota total e conversa do agente.
+   */
+  async upload(botId: string, rawName: string, bytes: Buffer, { keep = false }: { keep?: boolean } = {}): Promise<AttachmentView> {
     this.limiter.consume();
     if (!Buffer.isBuffer(bytes)) throw new DomainError('ATTACHMENT_TYPE_UNSUPPORTED');
-    const conversationId = await this.options.conversations.conversationIdOf(ref);
+    const conversationId = await this.options.conversations.conversationIdOf(botId);
     const name = sanitizeAttachmentName(rawName);
     const format = formatOf(bytes, name);
     const limit = (format === 'image' ? 5 : format === 'text' ? 1 : 15) * MB;
@@ -197,27 +200,27 @@ export class AttachmentService {
     return withTransaction(this.options.pool, async (tx) => {
       // Uma trava compartilhada entre instâncias protege a soma global; extração nunca ocupa esta trava.
       await tx.query('SELECT pg_advisory_xact_lock($1)', [QUOTA_LOCK_KEY]);
-      if (typeof ref === 'string') {
-        const bot = await tx.query<{ archived_at: Date | null }>('SELECT archived_at FROM bots WHERE id = $1 FOR UPDATE', [ref]);
-        if (!bot.rows[0]) throw new DomainError('BOT_NOT_FOUND');
-        if (bot.rows[0].archived_at) throw new DomainError('BOT_ARCHIVED');
-      }
+      const bot = await tx.query<{ archived_at: Date | null }>('SELECT archived_at FROM bots WHERE id = $1 FOR UPDATE', [botId]);
+      if (!bot.rows[0]) throw new DomainError('BOT_NOT_FOUND');
+      if (bot.rows[0].archived_at) throw new DomainError('BOT_ARCHIVED');
       const conversation = await tx.query('SELECT id FROM conversations WHERE id = $1 FOR UPDATE', [conversationId]);
-      if (!conversation.rowCount) throw new DomainError(typeof ref === 'string' ? 'BOT_NOT_FOUND' : 'SESSION_NOT_FOUND');
-      const pending = await tx.query<{ total: string }>('SELECT count(*) AS total FROM attachments WHERE conversation_id = $1 AND run_id IS NULL AND complement_id IS NULL AND removed_at IS NULL', [conversationId]);
-      if (Number(pending.rows[0]!.total) >= ATTACHMENT_LIMIT) throw new DomainError('ATTACHMENT_LIMIT_REACHED');
+      if (!conversation.rowCount) throw new DomainError('BOT_NOT_FOUND');
+      if (!keep) {
+        const pending = await tx.query<{ total: string }>('SELECT count(*) AS total FROM attachments WHERE conversation_id = $1 AND run_id IS NULL AND complement_id IS NULL AND removed_at IS NULL AND kept_at IS NULL', [conversationId]);
+        if (Number(pending.rows[0]!.total) >= ATTACHMENT_LIMIT) throw new DomainError('ATTACHMENT_LIMIT_REACHED');
+      }
       const usage = await tx.query<{ total: string }>('SELECT COALESCE(sum(stored_bytes), 0)::text AS total FROM attachments');
       if (BigInt(usage.rows[0]!.total) + BigInt(storedBytes) > BigInt(this.maxTotalBytes)) throw new DomainError('ATTACHMENT_QUOTA_EXCEEDED');
-      const result = await tx.query<AttachmentRow>(`INSERT INTO attachments (conversation_id, kind, name, original_bytes, stored_bytes, image_bytes, extracted_text, file_bytes, truncated)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING ${META}`, [conversationId, kind, name, bytes.length, storedBytes, kind === 'image' ? bytes : null, extracted?.text ?? null, kind === 'spreadsheet' ? bytes : null, extracted?.truncated ?? false]);
+      const result = await tx.query<AttachmentRow>(`INSERT INTO attachments (conversation_id, kind, name, original_bytes, stored_bytes, image_bytes, extracted_text, file_bytes, truncated, kept_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING ${META}`, [conversationId, kind, name, bytes.length, storedBytes, kind === 'image' ? bytes : null, extracted?.text ?? null, kind === 'spreadsheet' ? bytes : null, extracted?.truncated ?? false, keep ? (this.options.now?.() ?? new Date()) : null]);
       return view(result.rows[0]!);
     });
   }
 
-  /** Descartar só é permitido para pendente da conversa; id de outra conversa parece inexistente. */
-  async discard(ref: ConversationRef, id: string): Promise<void> {
-    const conversationId = await this.options.conversations.conversationIdOf(ref);
-    const result = await this.options.pool.query('DELETE FROM attachments WHERE id = $1 AND conversation_id = $2 AND run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND removed_at IS NULL', [id, conversationId]);
+  /** Descartar só é permitido para pendente da conversa (o guardado na Biblioteca não é pendente); id de outra conversa parece inexistente. */
+  async discard(botId: string, id: string): Promise<void> {
+    const conversationId = await this.options.conversations.conversationIdOf(botId);
+    const result = await this.options.pool.query('DELETE FROM attachments WHERE id = $1 AND conversation_id = $2 AND run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND removed_at IS NULL AND kept_at IS NULL', [id, conversationId]);
     if (!result.rowCount) throw new DomainError('ATTACHMENT_NOT_FOUND');
   }
 
@@ -225,8 +228,11 @@ export class AttachmentService {
    * Conteúdo é selecionado somente por id + conversa, e arquivo removido nunca volta: JPEG, original (planilha ou arquivo gerado pelo Python) ou
    * texto extraído.
    */
-  async content(ref: ConversationRef, id: string): Promise<AttachmentContent> {
-    const conversationId = await this.options.conversations.conversationIdOf(ref);
+  async content(botId: string, id: string): Promise<AttachmentContent> {
+    return this.readContent(await this.options.conversations.conversationIdOf(botId), id);
+  }
+
+  private async readContent(conversationId: string, id: string): Promise<AttachmentContent> {
     const result = await this.options.pool.query<{ kind: AttachmentKind; format: GeneratedFormat | null; name: string; image_bytes: Buffer | null; extracted_text: string | null; file_bytes: Buffer | null }>('SELECT kind, format, name, image_bytes, extracted_text, file_bytes FROM attachments WHERE id = $1 AND conversation_id = $2 AND removed_at IS NULL', [id, conversationId]);
     const row = result.rows[0];
     if (!row) throw new DomainError('ATTACHMENT_NOT_FOUND');

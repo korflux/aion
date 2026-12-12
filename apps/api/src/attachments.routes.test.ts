@@ -50,9 +50,9 @@ describe('anexos pela HTTP', () => {
     const denied = await api.app.inject({ method: 'GET', url: `/api/bots/${bot}/attachments/${imageId}/content` });
     expect(denied.headers['cache-control']).toBe('no-store');
     const errors = [denied.json()];
-    const session = await api.chat.create();
+    const otherBot = (await api.app.inject({ method: 'POST', url: '/api/bots', headers: { cookie: auth.cookie, origin: ORIGIN, 'x-csrf-token': auth.csrfToken }, payload: { name: 'Outro dono', color: '#60A5FA' } })).json<{ id: string }>();
     for (const method of ['GET', 'DELETE'] as const) {
-      const other = await api.app.inject({ method, url: `/api/chat/sessions/${session.id}/attachments/${id}${method === 'GET' ? '/content' : ''}`, headers: { cookie: auth.cookie, origin: ORIGIN, 'x-csrf-token': auth.csrfToken } });
+      const other = await api.app.inject({ method, url: `/api/bots/${otherBot.id}/attachments/${id}${method === 'GET' ? '/content' : ''}`, headers: { cookie: auth.cookie, origin: ORIGIN, 'x-csrf-token': auth.csrfToken } });
       expect(other.json()).toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' }); expect(other.headers['cache-control']).toBe('no-store');
       errors.push(other.json());
     }

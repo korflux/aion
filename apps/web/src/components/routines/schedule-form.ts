@@ -185,7 +185,7 @@ export function validateRoutineForm(values: RoutineFormValues): RoutineFormResul
   const instruction = values.instruction.trim();
   if (name === '') errors.name = 'Informe o nome.';
   else if (Array.from(name).length > ROUTINE_NAME_MAX) errors.name = `Use até ${ROUTINE_NAME_MAX} caracteres.`;
-  if (values.botId === '') errors.botId = 'Escolha o bot.';
+  if (values.botId === '') errors.botId = 'Escolha o agente.';
   if (instruction === '') errors.instruction = 'Informe a instrução.';
   else if (Array.from(instruction).length > ROUTINE_INSTRUCTION_MAX) errors.instruction = `Use até ${ROUTINE_INSTRUCTION_MAX.toLocaleString('pt-BR')} caracteres.`;
 
@@ -268,7 +268,7 @@ export function errorsFromApi(fields: readonly { field: string; reason: string }
   for (const { field, reason } of fields ?? []) {
     const head = field.split('.')[0] ?? '';
     if (head === 'name') errors.name = 'Nome inválido.';
-    else if (head === 'botId') errors.botId = 'Escolha o bot.';
+    else if (head === 'botId') errors.botId = 'Escolha o agente.';
     else if (head === 'instruction') errors.instruction = 'Instrução inválida.';
     else if (head === 'timezone') errors.timezone = 'Fuso horário inválido.';
     else if (head === 'startsAt') errors.startsAt = 'Data de início inválida.';

@@ -2,10 +2,6 @@
 // soma só o que mudou desde então. É a ÚNICA conta de ocupação do PEDIDO: o gatilho da preparação, a medição gravada para o indicador e a decisão de "não
 // cabe" (`CONTEXT_TOO_LARGE`) usam o mesmo número, e a medição regravada ao fim da chamada (`settleMeasurementAfterResponse`) parte do mesmo usage, sob a
 // mesma regra de plausibilidade (`MIN_PLAUSIBLE_RATIO` de `token-calibration.ts`).
-// Exceção intencional: o teto do CATÁLOGO de ferramentas (`fitToolCatalog` no executor; só o Chat geral tem opcional publicada, a lista do bot é fixa desde a phase 15) é uma fração fixa do orçamento (`CATALOG_SHARE`) medida pela estimativa de 1 byte
-// por token (sem calibração e sem âncora) e sem histórico, e só retira opcional depois de uma compactação aplicada (phase 12; a rede de segurança que a tira de um pedido que
-// não cabe de outra forma é o único outro caso). Ancorar ou calibrar esse teto o faria oscilar com o usage de cada chamada e trocaria o conjunto de schemas publicados de uma etapa
-// para outra, quebrando a estabilidade do cache do provedor; o catálogo não é "ocupação do pedido", é uma reserva fixa dentro dele.
 //
 // Por que existe: o estimador de `context-budget.ts` conta bytes e fica ~3,5x acima do real; `token-calibration.ts` reduz essa folga com uma razão observada por
 // modelo, mas continua uma estimativa conservadora do pedido INTEIRO. Depois de uma chamada, o provedor já disse o tamanho real daquele pedido (incluindo o que

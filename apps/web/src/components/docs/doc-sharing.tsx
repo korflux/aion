@@ -3,7 +3,7 @@
 // Compartilhamento do doc (phase 14, passo 5; DOC-01): só o dono escolhe quais bots acessam o doc, no mesmo padrão do compartilhamento das tabelas (`sharing-editor.tsx`): um
 // painel lateral com a lista de bots, a seleção que continua depois de um conflito e a revisão de acesso (`accessVersion`) como "versão esperada". Salvar troca a lista
 // COMPLETA (`PUT /api/docs/:id/access`); se outra aba ou outra alteração mudou o acesso desde que a tela leu, o servidor responde `DOC_CONFLICT`, a seleção do dono é
-// preservada e "Recarregar revisão" busca a revisão atual para ele salvar de novo sem refazer a escolha. Remover o último bot mantém o doc, em "Sem bot".
+// preservada e "Recarregar revisão" busca a revisão atual para ele salvar de novo sem refazer a escolha. Remover o último agente mantém o doc, em "Itens sem agente".
 //
 // O bot só chega ao doc pelas ferramentas `doc_*` e só se estiver na lista; revogar também tira do pedido o que ele leu do doc (proveniência, A33), regra do servidor.
 import type { BotList, Doc, DocSummary } from '@aion/shared';
@@ -116,10 +116,10 @@ export function DocSharing({ doc, onClose, onSaved }: DocSharingProps) {
         </Button>
       }
     >
-      <p className="text-sm">Os bots selecionados podem ler e editar este doc. A regra de aprovação continua valendo para excluí-lo.</p>
-      <p className="text-sm text-muted">Remover o último bot mantém o doc em Artefatos, em Sem bot.</p>
+      <p className="text-sm">Os agentes selecionados podem ler e editar este doc. A regra de aprovação continua valendo para excluí-lo.</p>
+      <p className="text-sm text-muted">Remover o último agente mantém o doc, que passa a aparecer em Itens sem agente (Configurações → Atividade e armazenamento).</p>
       {loading ? (
-        <p role="status">Carregando bots…</p>
+        <p role="status">Carregando agentes…</p>
       ) : (
         <ul className="space-y-3">
           {bots.map((bot) => (

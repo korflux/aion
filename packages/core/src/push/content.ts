@@ -7,7 +7,7 @@
 //   run_failed        o título do cartão de falha ou de limite e, na falha, o motivo seguro: o texto público do código de erro; numa rotina, o nome e o desfecho
 //   approval_pending  "Aprovação pendente: <ação> · <conta>", como o cartão de aprovação mostra, mais o id da aprovação (que habilita Aprovar e Recusar)
 //   approval_expired  "Aprovação expirada: <ação> · <conta>"
-// O título é o nome do bot ou "Chat geral". Quando o conteúdo do tipo não se monta (mensagem apagada, cartão ilegível), o corpo volta ao tipo do evento (`PUSH_EVENT_LABELS`);
+// O título é o nome do agente. Quando o conteúdo do tipo não se monta (mensagem apagada, cartão ilegível), o corpo volta ao tipo do evento (`PUSH_EVENT_LABELS`);
 // quando nem o bot existe mais, nada é devolvido e o aparelho mostra o aviso genérico.
 //
 // Fontes de verdade: o texto da resposta é `messages.content`; o cartão (aprovação, falha, limite, rotina) é `messages.data`, o mesmo que a conversa mostra, validado pelo schema
@@ -18,7 +18,6 @@
 import { ERROR_CODES, PUSH_CONTENT_MAX, PUSH_EVENT_LABELS, systemCardSchema, type SystemCard } from '@aion/shared';
 import { cardTitleOf, firstPlainLine } from '../bots/preview';
 import type { Queryable } from '../db/pool';
-import { GENERAL_CHAT_PUSH_TITLE } from './dispatcher';
 import type { PushEventFacts } from './validity';
 
 /** O que a conferência acrescenta a um evento válido. `approvalId` só existe no `approval_pending` ainda pendente. */
@@ -130,13 +129,11 @@ async function pendingApprovalIdOf(db: Queryable, event: PushEventFacts): Promis
  * ligada (`PushService.checkEvents`); este módulo não repete a regra de validade nem lê a chave.
  */
 export async function pushContentOf(db: Queryable, event: PushEventFacts): Promise<PushContent | null> {
-  let title = GENERAL_CHAT_PUSH_TITLE;
-  if (event.bot_id !== null) {
-    const bot = await db.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [event.bot_id]);
-    if (bot.rows[0] === undefined) return null;
-    title = bot.rows[0].name;
-  }
+  if (event.bot_id === null) return null;
+  const bot = await db.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [event.bot_id]);
+  if (bot.rows[0] === undefined) return null;
+  const title = bot.rows[0].name;
   const body = plain((await bodyOf(db, event)) ?? '') || PUSH_EVENT_LABELS[event.kind];
   const approvalId = event.kind === 'approval_pending' ? await pendingApprovalIdOf(db, event) : null;
-  return { title: clipAtWord(plain(title) || GENERAL_CHAT_PUSH_TITLE), body: clipAtWord(body), ...(approvalId === null ? {} : { approvalId }) };
+  return { title: clipAtWord(plain(title) || PUSH_EVENT_LABELS[event.kind]), body: clipAtWord(body), ...(approvalId === null ? {} : { approvalId }) };
 }

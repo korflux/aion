@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-// Prova das chaves "Mostrar conteúdo" de Configurações → Notificações (phase 16, passo 7; A13) com o DOM real (jsdom) e a API trocada por um servidor FALSO em memória na fronteira
+// Prova da chave "Mostrar conteúdo" de Configurações → Notificações (phase 16, passo 7; A13) com o DOM real (jsdom) e a API trocada por um servidor FALSO em memória na fronteira
 // `fetch`: o `apiFetch` e o cliente `push-api.ts` rodam de verdade, então o CSRF e o corpo da gravação também são provados. O que se observa é o que o dono vê e faz:
-// - as duas chaves existem, cada uma com o rótulo como nome acessível, o estado que o servidor tem (ligadas por padrão) e a ajuda do que o desligado significa;
-// - ligar ou desligar grava na hora, só aquela origem, e o estado PERSISTE (uma tela nova lê o que o servidor guardou);
+// - a chave dos agentes existe (a do Chat geral saiu com ele), com o rótulo como nome acessível, o estado que o servidor tem (ligada por padrão) e a ajuda do
+//   que o desligado significa;
+// - ligar ou desligar grava na hora e o estado PERSISTE (uma tela nova lê o que o servidor guardou);
 // - a falha devolve a chave ao valor anterior e o foco continua na chave (o botão não perde o foco durante a gravação, `aria-disabled` em vez de `disabled`);
-// - o teclado (foco e Espaço/Enter pelo clique do botão nativo) alcança as chaves.
+// - o teclado (foco e Espaço/Enter pelo clique do botão nativo) alcança a chave.
 // O axe, o contraste dos tokens (TOK-01) e as larguras de 1440 e 375 px são do E2E (`e2e/notifications.spec.ts`), que renderiza a tela com o CSS real.
 import type { PushContentSettings, SessionInfo } from '@aion/shared';
 import { act, type ReactElement } from 'react';
@@ -16,8 +17,7 @@ import { ContentSwitches } from './content-switches';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SESSION: SessionInfo = { owner: { email: 'dono@example.com' }, sessionId: '5b1f9c0e-3c1d-4f6e-8a7b-2d4e6f8a0b1c', csrfToken: 'csrf-token-de-teste' };
-const BOTS = 'Mostrar conteúdo nos avisos dos bots';
-const CHAT = 'Mostrar conteúdo nos avisos do Chat geral';
+const BOTS = 'Mostrar conteúdo nos avisos dos agentes';
 
 interface Call {
   method: string;
@@ -26,8 +26,8 @@ interface Call {
   csrf: string | null;
 }
 
-/** O servidor falso das chaves: guarda o estado, valida o CSRF como a API e pode atrasar ou recusar a gravação. */
-function makeServer(initial: PushContentSettings = { bots: true, generalChat: true }) {
+/** O servidor falso da chave: guarda o estado, valida o CSRF como a API e pode atrasar ou recusar a gravação. */
+function makeServer(initial: PushContentSettings = { enabled: true }) {
   const state = { ...initial };
   const calls: Call[] = [];
   const control: { failNextWrite: boolean; hold: Promise<void> | null } = { failNextWrite: false, hold: null };
@@ -48,9 +48,7 @@ function makeServer(initial: PushContentSettings = { bots: true, generalChat: tr
       control.failNextWrite = false;
       return reply(500, { code: 'INTERNAL_ERROR', message: 'Algo deu errado.' });
     }
-    const { origin, enabled } = body as { origin: 'bots' | 'general_chat'; enabled: boolean };
-    if (origin === 'bots') state.bots = enabled;
-    else state.generalChat = enabled;
+    state.enabled = (body as { enabled: boolean }).enabled;
     return reply(200, state);
   }
 
@@ -102,19 +100,18 @@ const settled = async () => {
   expect(document.querySelector('[aria-busy="true"]')).toBeNull();
 };
 
-describe('A13: chaves "Mostrar conteúdo" em Notificações', () => {
-  it('as duas chaves existem com o rótulo como nome acessível, ligadas por padrão, e a ajuda diz o que o desligado faz e o que é do Android', async () => {
+describe('A13: chave "Mostrar conteúdo" em Notificações', () => {
+  it('a chave existe com o rótulo como nome acessível, ligada por padrão, e a ajuda diz o que o desligado faz e o que é do Android', async () => {
     const container = await mount();
     const bots = switchOf(container, BOTS);
-    const chat = switchOf(container, CHAT);
+    expect(container.querySelectorAll('[role="switch"]')).toHaveLength(1);
     expect(bots.getAttribute('aria-checked')).toBe('true');
-    expect(chat.getAttribute('aria-checked')).toBe('true');
     // São botões nativos (alcançáveis por Tab, acionáveis por Espaço e Enter) com a área de toque de 44 px do kit.
     expect(bots.tagName).toBe('BUTTON');
     expect(bots.className).toContain('h-11');
     // O rótulo é texto visível na tela, e não só o nome acessível.
     expect(container.textContent).toContain(BOTS);
-    expect(container.textContent).toContain(CHAT);
+    expect(container.textContent).not.toContain('Chat geral');
     // A ajuda: desligado = aviso genérico e sem botões de aprovação; a tela bloqueada é do Android.
     const text = container.textContent ?? '';
     expect(text).toMatch(/desligad[oa][^.]*genérico/i);
@@ -123,40 +120,31 @@ describe('A13: chaves "Mostrar conteúdo" em Notificações', () => {
     expect(server.writes()).toEqual([]); // abrir a tela não grava nada
   });
 
-  it('mostra o estado que o servidor tem (uma chave desligada de antes aparece desligada)', async () => {
-    server = makeServer({ bots: false, generalChat: true });
+  it('mostra o estado que o servidor tem (desligada de antes aparece desligada)', async () => {
+    server = makeServer({ enabled: false });
     vi.stubGlobal('fetch', vi.fn(server.handle));
     const container = await mount();
     expect(switchOf(container, BOTS).getAttribute('aria-checked')).toBe('false');
-    expect(switchOf(container, CHAT).getAttribute('aria-checked')).toBe('true');
   });
 
-  it('desligar grava na hora só aquela origem, com o CSRF, e o estado persiste: uma tela nova lê o que o servidor guardou', async () => {
+  it('desligar grava na hora, com o CSRF, e o estado persiste: uma tela nova lê o que o servidor guardou', async () => {
     const container = await mount();
     await click(switchOf(container, BOTS));
     await settled();
 
     expect(switchOf(container, BOTS).getAttribute('aria-checked')).toBe('false');
-    expect(switchOf(container, CHAT).getAttribute('aria-checked')).toBe('true');
-    expect(server.writes()).toEqual([{ method: 'PUT', path: '/api/push/content', body: { origin: 'bots', enabled: false }, csrf: SESSION.csrfToken }]);
-    expect(server.state).toEqual({ bots: false, generalChat: true });
+    expect(server.writes()).toEqual([{ method: 'PUT', path: '/api/push/content', body: { enabled: false }, csrf: SESSION.csrfToken }]);
+    expect(server.state).toEqual({ enabled: false });
 
     // Persistência: outra montagem (recarregar a tela) lê o estado gravado.
     const reloaded = await mount();
     expect(switchOf(reloaded, BOTS).getAttribute('aria-checked')).toBe('false');
-    expect(switchOf(reloaded, CHAT).getAttribute('aria-checked')).toBe('true');
 
-    // Voltar a ligar também grava e persiste; o Chat geral é uma origem à parte.
-    await click(switchOf(reloaded, CHAT));
-    await settled();
+    // Voltar a ligar também grava e persiste.
     await click(switchOf(reloaded, BOTS));
     await settled();
-    expect(server.writes().map((call) => call.body)).toEqual([
-      { origin: 'bots', enabled: false },
-      { origin: 'general_chat', enabled: false },
-      { origin: 'bots', enabled: true },
-    ]);
-    expect(server.state).toEqual({ bots: true, generalChat: false });
+    expect(server.writes().map((call) => call.body)).toEqual([{ enabled: false }, { enabled: true }]);
+    expect(server.state).toEqual({ enabled: true });
   });
 
   it('durante a gravação a chave ignora cliques e continua focada; se a gravação falhar, volta ao valor anterior', async () => {
@@ -184,7 +172,7 @@ describe('A13: chaves "Mostrar conteúdo" em Notificações', () => {
     expect(switchOf(container, BOTS).getAttribute('aria-checked')).toBe('true'); // a falha devolveu o valor anterior
     expect(switchOf(container, BOTS).getAttribute('aria-busy')).toBeNull();
     expect(document.activeElement).toBe(switchOf(container, BOTS));
-    expect(server.state).toEqual({ bots: true, generalChat: true }); // o servidor não mudou
+    expect(server.state).toEqual({ enabled: true }); // o servidor não mudou
   });
 
   it('a falha ao carregar mostra o erro com "Tentar novamente", sem chave que pareça ligada ou desligada', async () => {

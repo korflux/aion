@@ -1,22 +1,26 @@
 'use client';
 
 // Página /bots: ponto de entrada da seção. Com bots ativos, abre a conversa do último bot aberto neste navegador
-// (ou do primeiro da lista), como o login pede em F1. Sem bots, mostra o estado vazio com a Faísca dormindo e o CTA "Criar bot"
+// (ou do primeiro da lista), como o login pede em F1. Sem bots, mostra o estado vazio com a Faísca dormindo e o CTA "Criar agente"
 // (F5: "lista vazia com CTA"; F10 passo 9: a Faísca). O painel da seção, à esquerda, sempre lista os bots.
 import { Bot } from 'lucide-react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { Faisca } from '@/components/mascot/faisca';
 import { EmptyState, PageHeader } from '@/components/page';
 import { Button } from '@/components/ui/button';
 import { BotLoading } from './bot-states';
+import { NewAgentButton } from './new-agent';
 import { activeBots, readLastBot, refreshBots, useBots } from './bots-store';
 
 const createAction = (
-  <Button asChild variant="primary">
-    <Link href="/bots/novo">Criar bot</Link>
-  </Button>
+  <NewAgentButton>
+    {(open) => (
+      <Button variant="primary" onClick={open}>
+        Criar agente
+      </Button>
+    )}
+  </NewAgentButton>
 );
 
 /**
@@ -28,11 +32,15 @@ function FirstBotEmpty() {
   return (
     <div className="flex flex-col items-center gap-3 px-6 py-16 text-center">
       <Faisca state="sleep" size={96} enter />
-      <h2 className="text-[18px]/[26px] font-semibold text-fg">Crie seu primeiro bot</h2>
-      <p className="max-w-sm text-sm text-muted">Cada bot tem nome, instruções e memória próprios.</p>
-      <Button asChild variant="primary" className="max-md:w-full">
-        <Link href="/bots/novo">Criar bot</Link>
-      </Button>
+      <h2 className="text-[18px]/[26px] font-semibold text-fg">Crie seu primeiro agente</h2>
+      <p className="max-w-sm text-sm text-muted">Cada agente tem nome, Alma e memória próprios.</p>
+      <NewAgentButton>
+        {(open) => (
+          <Button variant="primary" className="max-md:w-full" onClick={open}>
+            Criar agente
+          </Button>
+        )}
+      </NewAgentButton>
     </div>
   );
 }
@@ -52,7 +60,7 @@ export function BotsIndex() {
 
   return (
     <>
-      <PageHeader title="Bots" />
+      <PageHeader title="Agentes" />
       {status === 'error' && bots.length === 0 ? (
         <EmptyState
           icon={Bot}
@@ -62,16 +70,16 @@ export function BotsIndex() {
             </Button>
           }
         >
-          Não foi possível carregar os bots.
+          Não foi possível carregar os agentes.
         </EmptyState>
       ) : status !== 'ready' || hasActive ? (
         // Carregando, ou a caminho da conversa do bot: esqueleto em vez de um estado vazio que piscaria.
-        <BotLoading label="Carregando bots" />
+        <BotLoading label="Carregando agentes" />
       ) : bots.length === 0 ? (
         <FirstBotEmpty />
       ) : (
         <EmptyState icon={Bot} action={createAction}>
-          Nenhum bot ativo. Crie um bot ou desarquive um em Arquivados.
+          Nenhum agente ativo. Crie um agente ou desarquive um em Arquivados.
         </EmptyState>
       )}
     </>

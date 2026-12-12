@@ -1,10 +1,13 @@
-// E2E do shell (A16) em 1440 e 375 px: estrutura, teclado com foco visível e varredura axe. Phase 5, T6: no celular (375 e 320 px) a barra inferior no lugar do menu sanduíche e da gaveta, só nas
-// quatro telas de aba, com o selo de Aprovações, e o "Voltar" para o pai fixo de cada tela (também aberta direto pela URL).
+// E2E do shell (A16) em 1440 e 375 px: estrutura, teclado com foco visível e varredura axe. Plano "agentes com perfil" (passo 5): a barra tem Agentes (com o número de
+// aprovações pendentes) e Configurações; o Início mostra a lista de agentes no painel; no celular (375 e 320 px) não há barra inferior (A15) e toda tela fora do
+// Início tem o "Voltar" para o pai fixo (também aberta direto pela URL). O perfil do agente tem prova própria em `agent-profile.spec.ts`.
+// Passo 8 do plano: o Chat geral saiu; as telas antigas dele (`/chat`, `/chat/:id`, `/chats`) redirecionam (308) ao Início e a API não tem mais `/api/chat/*`.
 // Os screenshots ficam anexados ao relatório como evidência visual.
-// Phase 5, T4: Configurações em 6 áreas (índice com o estado de cada uma, painel com as 6, "Ver arquivos") e o redirecionamento permanente das rotas antigas
-// com a query string.
+// Passo 7 do plano: Configurações é o modal `?config=` com 8 seções (navegação à esquerda no desktop, lista e telas no celular), aberto sobre a tela atual e fechado
+// pelo X, pelo Esc e pelo Voltar do navegador, e o redirecionamento permanente das rotas antigas de `/configuracoes/*` para ele, com a query string.
 import type { Page, TestInfo } from '@playwright/test';
 import {
+  apiHeaders,
   apiLogin,
   backLink,
   contentOf,
@@ -12,29 +15,39 @@ import {
   expectNoA11yViolations,
   expectNoHorizontalScroll,
   expectVisibleFocusOnTab,
-  openTab,
-  tabBarOf,
-  tabOf,
   test,
   waitForHydration,
-  type TabName,
 } from './support/fixtures';
 
-const SECTIONS = ['Bots', 'Chat geral', 'Rotinas', 'Aprovações', 'Configurações'];
-/** As 6 áreas de Configurações, na ordem do painel e do índice. */
-const AREAS = ['Conexões', 'Preferências', 'Personalização', 'Notificações', 'Atividade e arquivos', 'Conta e segurança'];
-/** Rota antiga de Configurações → área nova (spec F9, Suposição 23). */
+const SECTIONS = ['Agentes', 'Configurações'];
+/** Nome acessível do ícone Agentes sem novidade: o número de pendentes depende do que os outros specs deixaram. */
+const AGENTS_NAME = /^Agentes(, \d+ pendentes?)?$/;
+/** As 8 seções do modal de Configurações, na ordem da navegação e da lista do celular. */
+const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
+/** Rota antiga de Configurações → seção do modal (`next.config.ts`); a chave vazia é o antigo índice `/configuracoes`. */
 const OLD_ROUTES: Record<string, string> = {
+  '': '',
+  conexoes: 'conexoes',
+  preferencias: 'geral',
+  personalizacao: 'regras',
+  notificacoes: 'notificacoes',
+  'atividade-e-arquivos': 'dados',
+  'conta-e-seguranca': 'seguranca',
   provedores: 'conexoes',
   conectores: 'conexoes',
   'pesquisa-na-web': 'conexoes',
   python: 'conexoes',
-  'chat-geral': 'preferencias',
-  'idioma-e-fuso': 'preferencias',
-  'regras-globais': 'personalizacao',
-  atividades: 'atividade-e-arquivos',
-  conta: 'conta-e-seguranca',
+  'chat-geral': 'geral',
+  'idioma-e-fuso': 'geral',
+  'regras-globais': 'regras',
+  atividades: 'dados',
+  conta: 'seguranca',
 };
+
+/** Escapa um caminho para virar o fim de uma expressão regular de URL. */
+const endsWith = (path: string) => new RegExp(`${path.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`);
+
+const settingsDialog = (page: Page) => page.getByRole('dialog', { name: 'Configurações' });
 
 async function attachShot(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
@@ -61,26 +74,30 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await page.goto('/bots');
 
     const rail = page.getByRole('navigation', { name: 'Seções' });
-    for (const name of SECTIONS) await expect(rail.getByRole('link', { name })).toBeVisible();
+    for (const name of SECTIONS) await expect(rail.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
+    await expect(rail.getByRole('link')).toHaveCount(SECTIONS.length + 1); // mais a estrela do Início
+    // Rotinas e Aprovações não são mais seções: vivem no perfil de cada agente.
+    for (const name of ['Rotinas', 'Aprovações']) await expect(rail.getByRole('link', { name })).toHaveCount(0);
     // Atividade e arquivos é consulta ocasional: não ocupa um ícone da barra, vive no painel de Configurações.
     await expect(rail.getByRole('link', { name: 'Atividade e arquivos' })).toHaveCount(0);
-    await expect(rail.getByRole('link', { name: 'Bots' })).toHaveAttribute('aria-current', 'page');
-    // Sem conversa com novidade (T5, F4): nenhuma bolinha de não lido na barra e o nome acessível é só o da seção.
-    await expect(rail.getByRole('link', { name: 'Bots' })).toHaveAccessibleName('Bots');
-    await expect(rail.getByRole('link', { name: 'Chat geral' })).toHaveAccessibleName('Chat geral');
+    await expect(rail.getByRole('link', { name: /^Agentes/ })).toHaveAttribute('aria-current', 'page');
+    // Sem conversa com novidade (T5, F4): nenhuma bolinha de não lido na barra e o nome acessível é o da seção (com as pendências, se houver).
+    await expect(rail.getByRole('link', { name: /^Agentes/ })).toHaveAccessibleName(AGENTS_NAME);
     await expect(rail.getByTestId('unread-dot')).toHaveCount(0);
-    await expect(page.getByRole('heading', { level: 1, name: 'Bots' })).toBeVisible();
-    await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro bot' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro agente' })).toBeVisible();
 
     const panel = page.getByRole('complementary');
-    await expect(panel).toContainText('Bots');
+    await expect(panel).toHaveAccessibleName('Agentes');
+    // "Novo agente" abre o diálogo da cor (passo 6 do plano), não uma página.
+    await expect(panel.getByRole('button', { name: 'Novo agente' })).toBeVisible();
     // `toBeCloseTo`: o layout em Windows devolve larguras sub-pixel (264,0000114...) que um `toBe` exato recusa (E13).
     expect((await rail.boundingBox())?.width).toBeCloseTo(56, 0);
     expect((await panel.boundingBox())?.width).toBeCloseTo(264, 0);
 
     // Ícone sem texto tem tooltip (após 400 ms) e nome acessível.
-    await rail.getByRole('link', { name: 'Rotinas' }).hover();
-    await expect(page.getByRole('tooltip').first()).toContainText('Rotinas');
+    await rail.getByRole('link', { name: 'Configurações' }).hover();
+    await expect(page.getByRole('tooltip').first()).toContainText('Configurações');
 
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'shell-1440-bots');
@@ -91,7 +108,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await page.goto('/bots');
 
     const focusOrder: string[] = [];
-    for (let step = 0; step < 10; step += 1) {
+    for (let step = 0; step < 7; step += 1) {
       await page.keyboard.press('Tab');
       const focused = await focusedElement(page);
       expect(focused?.outlineVisible, `foco visível em "${focused?.name}"`).toBe(true);
@@ -100,44 +117,41 @@ test.describe('shell no desktop (1440 × 900)', () => {
     expect(focusOrder).toEqual([
       'Pular para o conteúdo',
       'Início', // a estrela da marca no topo da barra (phase 5, T5)
-      'Bots',
-      'Chat geral',
-      'Rotinas',
-      'Aprovações',
+      expect.stringMatching(AGENTS_NAME),
       'Configurações',
-      'Novo bot',
+      'Novo agente',
       'Recolher painel',
       'Redimensionar painel',
     ]);
 
-    // Enter em "Rotinas" navega e move o aria-current.
-    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Rotinas' }).focus();
+    // Enter em "Configurações" abre o modal sobre a tela atual (Geral no desktop) e marca o ícone; Esc fecha e devolve o foco ao ícone.
+    const settingsLink = page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' });
+    await settingsLink.focus();
     await page.keyboard.press('Enter');
-    await expect(page).toHaveURL(/\/rotinas$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Rotinas' })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Rotinas' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
+    await expect(page).toHaveURL(/\/bots\?config=$/);
+    await expect(settingsDialog(page)).toBeVisible();
+    await expect(settingsDialog(page).getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
+    // Com o modal aberto o Radix tira o resto da tela da árvore de acessibilidade: o ícone é conferido pelo seletor.
+    await expect(page.locator('nav[aria-label="Seções"] a[aria-label="Configurações"]')).toHaveAttribute('aria-current', 'page');
+    await page.keyboard.press('Escape');
+    await expect(settingsDialog(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/bots$/);
+    await expect(settingsLink).toBeFocused();
+    await expect(settingsLink).not.toHaveAttribute('aria-current', 'page');
   });
 
-  test('Atividade e arquivos abre pelo painel de Configurações, a seção continua sendo Configurações e "Ver arquivos" abre a lista fora do menu', async ({ page }) => {
+  test('Atividade e armazenamento mostra o armazenamento e os itens sem agente, e "Ver arquivos" abre a lista fora do modal', async ({ page }) => {
     await apiLogin(page.context());
-    await page.goto('/configuracoes/conta-e-seguranca');
-    await page.getByRole('complementary').getByRole('link', { name: 'Atividade e arquivos' }).click();
-    await expect(page).toHaveURL(/\/configuracoes\/atividade-e-arquivos$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Atividade e arquivos' })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Atividade e arquivos' })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' })).toHaveAttribute('aria-current', 'page');
-    // O cartão Armazenamento tem "Ver arquivos (N)", que abre a lista completa; a lista não é um item do menu.
-    await expect(page.getByRole('region', { name: 'Armazenamento' })).toContainText(/de 1 GB/);
-    await page.getByRole('link', { name: /^Ver arquivos \(\d+\)$/ }).click();
+    await page.goto('/?config=dados');
+    const dialog = settingsDialog(page);
+    await expect(dialog.getByRole('heading', { level: 2, name: 'Atividade e armazenamento' })).toBeVisible();
+    await expect(dialog.getByRole('link', { name: 'Atividade e armazenamento' })).toHaveAttribute('aria-current', 'page');
+    await expect(dialog.getByRole('region', { name: 'Armazenamento' })).toContainText(/de 1 GB/);
+    await expect(dialog.getByRole('region', { name: 'Itens sem agente' })).toBeVisible();
+    await dialog.getByRole('link', { name: /^Ver arquivos \(\d+\)$/ }).click();
     await expect(page).toHaveURL(/\/configuracoes\/arquivos$/);
+    await expect(settingsDialog(page)).toHaveCount(0);
     await expect(page.getByRole('heading', { level: 1, name: 'Arquivos' })).toBeVisible();
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Arquivos', exact: true })).toHaveCount(0);
-    // A lista de arquivos é filha de Atividade e arquivos: o painel segue marcando essa área (e a seção continua sendo Configurações).
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Atividade e arquivos' })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' })).toHaveAttribute('aria-current', 'page');
   });
 
   test('o painel recolhe e expande, e a largura muda por teclado dentro de 220 a 360 px', async ({ page }) => {
@@ -161,38 +175,37 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await expect(panel).toBeVisible();
   });
 
-  test('o ícone Configurações abre o índice das 6 áreas (a barra e o painel levam às mesmas), e a página de login também passa na varredura axe', async ({ page }, testInfo) => {
+  test('o ícone Configurações abre o modal com as 8 seções, trocar de seção não empilha histórico e o Voltar do navegador fecha; o login também passa no axe', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/bots');
     await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' }).click();
-    await expect(page).toHaveURL(/\/configuracoes$/); // o índice, e não mais a Conta
-    await expect(page.getByRole('heading', { level: 1, name: 'Configurações' })).toBeVisible();
-    // O painel lista as 6 áreas, na ordem, e o índice traz uma linha para cada uma, com a descrição e o link da área.
-    expect(await page.getByRole('complementary').getByRole('link').allTextContents()).toEqual(AREAS);
-    const list = page.locator('#conteudo').getByRole('list');
-    await expect(list.getByRole('listitem')).toHaveCount(6);
-    for (const [index, area] of AREAS.entries()) await expect(list.getByRole('listitem').nth(index)).toContainText(area);
-    await expect(list.getByRole('listitem').nth(0)).toContainText('OpenCode Go, Anthropic, Composio, pesquisa na web e Python');
-    // O estado de cada área vem dos endpoints dela (o que cada linha diz depende do estado global que os outros specs deixam).
-    await expect(list.getByRole('listitem').nth(0)).toContainText(/Provedor não configurado|Composio não conectado|Tudo conectado/);
-    await expect(list.getByRole('listitem').nth(1)).toContainText(/Modelo do Chat geral não definido|Português \(Brasil\) · |English · |Español · /);
-    await expect(list.getByRole('listitem').nth(2)).toContainText(/\d[\d.]* \/ 8\.000 caracteres/);
-    await expect(list.getByRole('listitem').nth(3)).toContainText(/(Ativadas|Desativadas) neste aparelho/);
-    await expect(list.getByRole('listitem').nth(4)).toContainText(/ de 1 GB/);
-    await expect(list.getByRole('listitem').nth(5)).toContainText(/Autenticador (ativo|desativado)/);
-    // A33: as seis linhas do índice (e o que vem antes) mostram o anel de foco.
-    await expectVisibleFocusOnTab(page, 12);
+    const dialog = settingsDialog(page);
+    await expect(dialog).toBeVisible();
+    await expect(page).toHaveURL(/\/bots\?config=$/);
+    const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
+    expect(await nav.getByRole('link').allTextContents()).toEqual(SETTINGS);
+    // Geral junta o gasto do mês, "Como te chamar", idioma e fuso e a chave da Alma.
+    await expect(dialog.getByRole('heading', { level: 2, name: 'Geral', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('region', { name: 'Gasto deste mês' })).toBeVisible();
+    await expect(dialog.getByRole('switch', { name: 'Aprende sozinha' })).toBeVisible();
+    // A33: as 8 seções da navegação (e o que vem antes delas no modal) mostram o anel de foco, e o foco fica preso no modal.
+    const stops = await expectVisibleFocusOnTab(page, 10);
+    for (const section of SETTINGS) expect(stops.join(' | '), section).toContain(section);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'shell-1440-configuracoes');
 
-    // Cada linha abre a área; a área ativa no painel leva aria-current e o título é o nome dela.
-    await list.getByRole('link', { name: /^Conta e segurança/ }).click();
-    await expect(page).toHaveURL(/\/configuracoes\/conta-e-seguranca$/);
-    await expect(page.getByRole('complementary').getByRole('link', { name: 'Conta e segurança' })).toHaveAttribute('aria-current', 'page');
-    await expect(page.getByRole('heading', { level: 1, name: 'Conta e segurança' })).toBeVisible();
-    await expect(page.getByText('Esta sessão')).toBeVisible();
+    await nav.getByRole('link', { name: 'Conta e segurança' }).click();
+    await expect(page).toHaveURL(/\/bots\?config=seguranca$/);
+    await expect(nav.getByRole('link', { name: 'Conta e segurança' })).toHaveAttribute('aria-current', 'page');
+    await expect(dialog.getByRole('heading', { level: 2, name: 'Conta e segurança' })).toBeVisible();
+    await expect(dialog.getByText('Esta sessão')).toBeVisible();
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'shell-1440-conta');
+
+    // As seções trocam com `replace`: o Voltar do navegador fecha o modal e volta à tela de baixo.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/bots$/);
+    await expect(settingsDialog(page)).toHaveCount(0);
 
     // Login (sem sessão): página própria, sem shell.
     await page.context().clearCookies();
@@ -204,97 +217,49 @@ test.describe('shell no desktop (1440 × 900)', () => {
   });
 });
 
-/** As quatro telas de aba da barra inferior (phase 5, T6): endereço e nome da aba. */
-const TABS: { path: string; name: TabName }[] = [
-  { path: '/', name: 'Início' },
-  { path: '/chats', name: 'Chats' },
-  { path: '/rotinas', name: 'Rotinas' },
-  { path: '/aprovacoes', name: 'Aprovações' },
-];
-/** Telas que NÃO são de aba: sem barra inferior (conversas e editores têm cabeçalho com "Voltar"; as áreas de Configurações também). */
-const SEM_BARRA = ['/bots/novo', '/rotinas/nova', '/configuracoes', '/configuracoes/preferencias', '/configuracoes/arquivos'];
-/** Pai fixo de cada tela sem aba (spec, Suposição 6), aberta direto pela URL: ids inexistentes caem nos estados "não encontrado", que também levam o "Voltar". */
 const UNKNOWN_BOT = '3f0e6c2e-8b1f-4c53-9d0e-6a5f2d7b9c11';
-const UNKNOWN_SESSION = '7a1d2b9c-4e55-4f0a-8c3b-1d9e6f0a2b34';
 const UNKNOWN_ROUTINE = 'c4b8e1f0-2d36-4a7b-9e51-0f3a6d8c5e72';
+const UNKNOWN_DOC = '2c9d1a3e-6f1b-4d5a-9a53-0a6f0a1b2c3d';
+const UNKNOWN_TABLE = '9d2c4f6a-1b3e-4d5f-8a7c-6e0b2d4f8a13';
+/** Telas que eram abas da barra inferior e as demais telas soltas: nenhuma tem barra inferior (A15). Rotinas e Aprovações não têm mais tela (vivem no agente). */
+const SEM_BARRA = ['/', '/bots', `/bots/${UNKNOWN_BOT}/tarefas/nova`, '/configuracoes/arquivos'];
+/** Pai fixo de cada tela (spec, Suposição 6), aberta direto pela URL: ids inexistentes caem nos estados "não encontrado", que também levam o "Voltar". */
 const PAIS: [path: string, parent: string][] = [
   [`/bots/${UNKNOWN_BOT}`, '/'],
-  [`/bots/${UNKNOWN_BOT}/editar`, '/'],
-  ['/bots/novo', '/'],
-  [`/bots/${UNKNOWN_BOT}/memoria`, `/bots/${UNKNOWN_BOT}`],
-  [`/chat/${UNKNOWN_SESSION}`, '/chats'],
-  ['/rotinas/nova', '/rotinas'],
-  [`/rotinas/${UNKNOWN_ROUTINE}`, '/rotinas'],
-  [`/rotinas/${UNKNOWN_ROUTINE}/historico`, '/rotinas'],
-  ['/configuracoes/conexoes', '/configuracoes'],
-  ['/configuracoes/preferencias', '/configuracoes'],
-  ['/configuracoes/personalizacao', '/configuracoes'],
-  ['/configuracoes/notificacoes', '/configuracoes'],
-  ['/configuracoes/atividade-e-arquivos', '/configuracoes'],
-  ['/configuracoes/conta-e-seguranca', '/configuracoes'],
-  ['/configuracoes', '/'],
-  ['/configuracoes/arquivos', '/configuracoes/atividade-e-arquivos'],
+  ['/bots', '/'],
+  [`/bots/${UNKNOWN_BOT}/perfil`, `/bots/${UNKNOWN_BOT}`],
+  [`/bots/${UNKNOWN_BOT}/memoria`, `/bots/${UNKNOWN_BOT}/perfil`],
+  [`/bots/${UNKNOWN_BOT}/tarefas/nova`, `/bots/${UNKNOWN_BOT}/perfil`],
+  [`/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}`, `/bots/${UNKNOWN_BOT}/perfil`],
+  [`/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}/historico`, `/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}`],
+  [`/docs/${UNKNOWN_DOC}`, '/'],
+  [`/tabelas/${UNKNOWN_TABLE}`, '/'],
+  ['/configuracoes/arquivos', '/?config=dados'],
 ];
-
-/** Confere a barra inferior numa tela de aba: as quatro abas na ordem, só a atual com `aria-current`, alvos de 48 px e sem o menu sanduíche. */
-async function expectTabBar(page: Page, active: TabName): Promise<void> {
-  const bar = tabBarOf(page);
-  await expect(bar).toBeVisible();
-  await expect(bar.getByRole('link')).toHaveCount(4);
-  for (const { name } of TABS) {
-    const tab = tabOf(page, name);
-    await expect(tab).toBeVisible();
-    if (name === active) await expect(tab).toHaveAttribute('aria-current', 'page');
-    else await expect(tab).not.toHaveAttribute('aria-current', /.+/);
-    expect((await tab.boundingBox())!.height, `alvo da aba ${name}`).toBeGreaterThanOrEqual(48);
-    // O nome da aba cabe sem quebrar nem cortar (320 px inclusive).
-    const label = tab.getByText(name, { exact: true }).first();
-    // `clientWidth` e `scrollWidth` são inteiros arredondados: a largura fracionária do texto (62,4 px) dá 62 contra 63 sem haver corte, então compara-se com a largura medida, arredondada para cima.
-    expect(await label.evaluate((element) => element.scrollWidth <= Math.ceil(element.getBoundingClientRect().width)), `rótulo de ${name} inteiro`).toBe(true);
-  }
-  await expect(page.getByRole('button', { name: /^Abrir menu/ })).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Seções' })).toBeHidden();
-}
 
 for (const viewport of [
   { width: 375, height: 812 },
   { width: 320, height: 640 },
 ]) {
-  test.describe(`barra inferior (${viewport.width} × ${viewport.height})`, () => {
+  test.describe(`celular sem barra inferior (${viewport.width} × ${viewport.height})`, () => {
     test.use({ viewport });
 
-    test('aparece só nas quatro telas de aba, com o nome e o `aria-current` de cada uma, no lugar do menu sanduíche e sem rolagem horizontal', async ({ page }, testInfo) => {
-      await apiLogin(page.context());
-      for (const { path, name } of TABS) {
-        await page.goto(path);
-        await expectTabBar(page, name);
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `barra-${viewport.width}-${name}`);
-      }
-      // Tocar numa aba abre a tela dela e passa o `aria-current`.
-      await openTab(page, 'Rotinas');
-      await expect(page).toHaveURL(/\/rotinas$/);
-      await expectTabBar(page, 'Rotinas');
-      await openTab(page, 'Aprovações');
-      await expect(page).toHaveURL(/\/aprovacoes$/);
-      await expectTabBar(page, 'Aprovações');
-      await openTab(page, 'Chats');
-      await expect(page).toHaveURL(/\/chats$/);
-      await expectTabBar(page, 'Chats');
-      await openTab(page, 'Início');
-      await expect(page).toHaveURL(/\/$/);
-      await expectTabBar(page, 'Início');
-    });
-
-    test('as demais telas não têm a barra e têm "Voltar" (conversas, editores, Configurações)', async ({ page }) => {
+    test('nenhuma tela tem barra inferior nem menu sanduíche; o Início é a única sem "Voltar" e tem a engrenagem', async ({ page }, testInfo) => {
       await apiLogin(page.context());
       for (const path of SEM_BARRA) {
         await page.goto(path);
         await expect(page.getByRole('main').first(), path).toBeVisible();
-        await expect(tabBarOf(page), path).toHaveCount(0);
+        await expect(page.getByRole('navigation', { name: 'Navegação principal' }), path).toHaveCount(0);
         await expect(page.getByRole('button', { name: /^Abrir menu/ }), path).toHaveCount(0);
+        await expect(page.getByRole('navigation', { name: 'Seções' }), path).toBeHidden();
+        if (path === '/') await expect(backLink(page)).toHaveCount(0);
+        else await expect(backLink(page), path).toBeVisible();
       }
+      await page.goto('/');
+      await expect(contentOf(page).getByRole('link', { name: 'Configurações' })).toHaveAttribute('href', '/?config=');
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `inicio-${viewport.width}-sem-barra`);
     });
 
     test('"Voltar" leva ao pai fixo de cada tela, também aberta direto pela URL', async ({ page }) => {
@@ -304,71 +269,66 @@ for (const viewport of [
         const back = backLink(page);
         await expect(back, path).toBeVisible();
         await expect(back, path).toHaveAttribute('href', parent);
-        const box = (await back.boundingBox())!;
-        expect(Math.min(box.width, box.height), `alvo do Voltar em ${path}`).toBeGreaterThanOrEqual(40);
-        expect(box.x, `Voltar dentro da viewport em ${path}`).toBeGreaterThanOrEqual(0);
+        // A tela pode trocar o cabeçalho logo depois de mostrá-lo (a leitura do agente chega): a medida é repetida até o botão estar estável.
+        await expect.poll(async () => { const box = await back.boundingBox(); return box ? Math.min(box.width, box.height) : 0; }, { message: `alvo do Voltar em ${path}` }).toBeGreaterThanOrEqual(40);
+        await expect.poll(async () => (await back.boundingBox())?.x ?? -1, { message: `Voltar dentro da viewport em ${path}` }).toBeGreaterThanOrEqual(0);
         // Não é o histórico do navegador: a tela foi aberta direto (sem página anterior do app) e o botão leva ao pai.
         await back.click();
-        await expect(page, path).toHaveURL(parent === '/' ? /\/$/ : new RegExp(`${parent.replace(/\//g, '\\/')}$`));
+        await expect(page, path).toHaveURL(endsWith(parent));
       }
     });
   });
 }
 
-test.describe('shell no mobile (375 × 812)', () => {
-  test.use({ viewport: { width: 375, height: 812 } });
+test.describe('número de pendentes no ícone Agentes (1440 × 900)', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('o selo de Aprovações some em 0, mostra o número até 9 e "9+" acima, também no nome acessível', async ({ page }, testInfo) => {
+  test('o número some em 0, vai até 9 e vira "9+" acima, também no nome acessível', async ({ page }) => {
     await apiLogin(page.context());
     for (const [count, badge, name] of [
-      [0, null, 'Aprovações'],
-      [3, '3', 'Aprovações, 3 pendentes'],
-      [9, '9', 'Aprovações, 9 pendentes'],
-      [12, '9+', 'Aprovações, 12 pendentes'],
+      [0, null, /^Agentes(, há novidades não lidas)?$/],
+      [3, '3', /^Agentes, 3 pendentes/],
+      [9, '9', /^Agentes, 9 pendentes/],
+      [12, '9+', /^Agentes, 12 pendentes/],
     ] as const) {
       await page.unroute('**/api/approvals/pending-count');
       await page.route('**/api/approvals/pending-count', (route) => route.fulfill({ json: { count } }));
-      await page.goto('/chats');
-      const tab = tabOf(page, 'Aprovações');
-      await expect(tab).toHaveAccessibleName(name);
-      if (badge === null) await expect(tab.getByTestId('tab-approvals-badge')).toHaveCount(0);
-      else await expect(tab.getByTestId('tab-approvals-badge')).toHaveText(badge);
-      if (count === 12) {
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, 'barra-375-selo-9mais');
-      }
+      await page.goto('/bots');
+      const agents = page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: /^Agentes/ });
+      await expect(agents).toHaveAccessibleName(name);
+      if (badge === null) await expect(agents.getByTestId('approvals-badge')).toHaveCount(0);
+      else await expect(agents.getByTestId('approvals-badge')).toHaveText(badge);
     }
   });
+});
 
-  test('o cabeçalho das abas Chats e Rotinas tem o "+" com nome acessível, e Início tem a engrenagem das Configurações', async ({ page }) => {
+test.describe('shell no mobile (375 × 812)', () => {
+  test.use({ viewport: { width: 375, height: 812 } });
+
+  test('Configurações no celular: lista das seções, cada seção em tela própria com "Voltar às seções", e o X fecha', async ({ page }, testInfo) => {
     await apiLogin(page.context());
-    await page.goto('/chats');
-    await expect(page.getByRole('heading', { level: 1, name: 'Chats' })).toBeVisible();
-    await expect(contentOf(page).getByRole('button', { name: 'Novo chat' })).toBeVisible();
-    await page.goto('/rotinas');
-    await expect(page.getByRole('heading', { level: 1, name: 'Rotinas' })).toBeVisible();
-    await expect(contentOf(page).getByRole('link', { name: 'Nova rotina' }).first()).toHaveAttribute('href', '/rotinas/nova');
     await page.goto('/');
-    await expect(page.getByRole('link', { name: 'Configurações' })).toHaveAttribute('href', '/configuracoes');
-  });
-
-  test('o índice de Configurações sobrevive a uma leitura com falha: a linha daquela área fica sem estado e as outras seguem', async ({ page }, testInfo) => {
-    await apiLogin(page.context());
-    // A leitura das chaves falha (500): só a linha de Conexões perde o estado.
-    await page.route('**/api/credentials', (route) =>
-      route.request().method() === 'GET' ? route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Erro interno. Tente novamente.' } }) : route.continue(),
-    );
-    await page.goto('/configuracoes');
-    const list = page.locator('#conteudo').getByRole('list');
-    await expect(list.getByRole('listitem')).toHaveCount(6);
-    await expect(list.getByRole('listitem').nth(5)).toContainText(/Autenticador (ativo|desativado)/); // as outras leituras chegaram
-    await expect(list.getByRole('listitem').nth(0)).toContainText('Conexões');
-    await expect(list.getByRole('listitem').nth(0)).not.toContainText(/Provedor não configurado|Composio não conectado|Tudo conectado/);
-    await expect(list.getByRole('link').first()).toHaveAttribute('href', '/configuracoes/conexoes'); // e a linha segue sendo o link da área
+    await contentOf(page).getByRole('link', { name: 'Configurações' }).click();
+    const dialog = settingsDialog(page);
+    await expect(dialog).toBeVisible();
+    const list = dialog.getByRole('list');
+    await expect(list.getByRole('listitem')).toHaveCount(8);
+    for (const [index, name] of SETTINGS.entries()) await expect(list.getByRole('listitem').nth(index)).toContainText(name);
+    await expect(list.getByRole('listitem').nth(2)).toContainText('OpenCode Go, Anthropic, Composio, pesquisa na web e Python');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
-    await attachShot(page, testInfo, 'configuracoes-375-leitura-com-falha');
+    await attachShot(page, testInfo, 'configuracoes-375-lista');
+
+    await list.getByRole('link', { name: /^Conexões/ }).click();
+    await expect(page).toHaveURL(/\/\?config=conexoes$/);
+    await expect(page.getByRole('dialog', { name: 'Conexões' })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await page.getByRole('link', { name: 'Voltar às seções' }).click();
+    await expect(page).toHaveURL(/\/\?config=$/);
+    await expect(settingsDialog(page).getByRole('list').getByRole('listitem')).toHaveCount(8);
+    await page.getByRole('button', { name: 'Fechar Configurações' }).click();
+    await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
+    await expect(settingsDialog(page)).toHaveCount(0);
   });
 
   test('login e Conta cabem em 375 px, sem rolagem horizontal e sem violações de acessibilidade', async ({ page }, testInfo) => {
@@ -379,7 +339,7 @@ test.describe('shell no mobile (375 × 812)', () => {
     await attachShot(page, testInfo, 'login-375');
 
     await apiLogin(page.context());
-    await page.goto('/configuracoes/conta-e-seguranca');
+    await page.goto('/?config=seguranca');
     await expect(page.getByText('Esta sessão')).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -387,28 +347,44 @@ test.describe('shell no mobile (375 × 812)', () => {
   });
 });
 
-// As rotas antigas de Configurações (11 áreas, antes da phase 5) redirecionam de forma PERMANENTE (308) à área nova, mantendo a query string, para links salvos e avisos
-// continuarem válidos. O redirecionamento é do Next (`next.config.ts`), antes do proxy: vale com e sem sessão.
+// As rotas antigas de Configurações (o índice, as 6 áreas da phase 5 e as 9 anteriores a elas) redirecionam de forma PERMANENTE (308) ao modal no Início, mantendo a
+// query string, para links salvos e avisos continuarem válidos. O redirecionamento é do Next (`next.config.ts`), antes do proxy: vale com e sem sessão.
 test.describe('rotas antigas de Configurações', () => {
-  for (const [old, area] of Object.entries(OLD_ROUTES)) {
-    test(`/configuracoes/${old} redireciona de forma permanente para /configuracoes/${area}, com a query string`, async ({ page }) => {
-      const query = '?de=link-antigo&n=1';
-      const response = await page.request.get(`/configuracoes/${old}${query}`, { maxRedirects: 0 });
+  for (const [old, section] of Object.entries(OLD_ROUTES)) {
+    const from = old === '' ? '/configuracoes' : `/configuracoes/${old}`;
+    test(`${from} redireciona de forma permanente para /?config=${section}, com a query string`, async ({ page }) => {
+      const response = await page.request.get(`${from}?de=link-antigo&n=1`, { maxRedirects: 0 });
       expect(response.status()).toBe(308);
-      expect(response.headers()['location']).toBe(`/configuracoes/${area}${query}`);
-      // No navegador, com sessão: chega na área nova com a query string intacta.
+      expect(response.headers()['location']).toBe(`/?de=link-antigo&n=1&config=${section}`);
+      // No navegador, com sessão: o Início com o modal aberto na seção.
       await apiLogin(page.context());
-      await page.goto(`/configuracoes/${old}${query}`);
-      await expect(page).toHaveURL(new RegExp(`/configuracoes/${area}\\?de=link-antigo&n=1$`));
-      await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+      await page.goto(`${from}?de=link-antigo&n=1`);
+      await expect(page).toHaveURL(endsWith(`/?de=link-antigo&n=1&config=${section}`));
+      await expect(settingsDialog(page).or(page.getByRole('dialog')).first()).toBeVisible();
     });
   }
 
   test('/configuracoes/arquivos continua existindo (não é rota antiga) e sem sessão cai no login preservando o destino novo', async ({ page }) => {
     const kept = await page.request.get('/configuracoes/arquivos', { maxRedirects: 0 });
     expect(kept.status()).not.toBe(308);
-    // Sem sessão: a rota antiga vai à área nova e o login guarda o destino novo em `next`.
+    // Sem sessão: a rota antiga vai ao modal e o login guarda o destino novo em `next`.
     await page.goto('/configuracoes/conta?x=1');
-    await expect(page).toHaveURL(/\/login\?next=%2Fconfiguracoes%2Fconta-e-seguranca%3Fx%3D1$/);
+    await expect(page).toHaveURL(/\/login\?next=%2F%3Fx%3D1%26config%3Dseguranca$/);
   });
+});
+
+// O Chat geral saiu (passo 8 do plano "agentes com perfil"): as telas dele redirecionam de forma PERMANENTE (308) ao Início, para links salvos e avisos antigos não
+// quebrarem (`AGENT_AREA_REDIRECTS` em `next.config.ts`, antes do proxy), e a API não tem mais as rotas dele, nem com sessão válida.
+test('as telas do Chat geral redirecionam (308) ao Início e `/api/chat/*` não existe mais (404), com sessão válida', async ({ page }) => {
+  for (const path of ['/chat', '/chat/7a1d2b9c-4e55-4f0a-8c3b-1d9e6f0a2b34', '/chats']) {
+    const response = await page.request.get(path, { maxRedirects: 0 });
+    expect(response.status(), path).toBe(308);
+    expect(response.headers()['location'], path).toBe('/');
+  }
+  const headers = await apiHeaders(page);
+  // A sessão vale (a lista de bots responde), então o 404 é da rota que não existe e não da falta de login.
+  expect((await page.request.get('/api/bots', { headers })).status()).toBe(200);
+  const gone = await page.request.get('/api/chat/sessions', { headers });
+  expect(gone.status()).toBe(404);
+  expect(((await gone.json()) as { code: string }).code).toBe('NOT_FOUND');
 });

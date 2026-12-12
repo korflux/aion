@@ -175,7 +175,7 @@ test.describe('jornada completa no desktop', () => {
     await loginCode.fill(login.code);
     // Sem `next`, entrar abre o Início (phase 5, T5, A17): o título é a saudação ou, sem bots, o convite do estado vazio.
     await expect(page).toHaveURL('/');
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Bom dia|Boa tarde|Boa noite|Seus bots começam aqui)/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Bom dia|Boa tarde|Boa noite|Seus agentes começam aqui)/);
 
     // Desativar em Conta: código errado mantém; o certo (esperando a janela se preciso) desativa.
     await page.goto('/configuracoes/conta');

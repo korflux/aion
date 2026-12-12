@@ -1,11 +1,12 @@
-// E2E de Atividade e arquivos (T11; A14; F15 e F7; phase 5, T4: Configurações → Atividade e arquivos, com "Aguardando você" no topo de Aprovações) no navegador
+// E2E de Atividade e armazenamento (T11; A14; F15 e F7: a seção do modal de Configurações, com "Aguardando você" no Início, que reúne as pendências de todos os agentes) no navegador
 // real, contra a pilha de produção (Postgres, API, worker, Next e proxy) com o OpenCode Go e o Composio FALSOS. Marcadores do modelo falso: [gmail] pede
 // aprovação (num bot com a conta liberada, phase 13), [falha] falha o provedor, [demorar] roda até o dono parar (ver packages/core/src/testing/fake-upstreams.ts).
 //
 // Cobre: "Execuções recentes" com execuções em estados variados (concluída, falhou, rotina, em execução, aguardando aprovação) e a origem de cada uma; "Aguardando
-// você" com 2 pendências NO TOPO DE APROVAÇÕES (e fora de Atividade e arquivos, mesmo quando a API as traz); a navegação de cada tipo de item até o cartão certo na
-// conversa, a aprovação NÃO feita nessas telas, "Parar" (execução ativa e execução que espera aprovação, que sai de "Aguardando você"), e, com respostas simuladas da
-// API, os estados vazio, erro com nova tentativa, "Carregar mais" por cursor, "Nada aguardando você." e a parada recusada por lista desatualizada. axe em cada estado,
+// você" com 2 pendências NO INÍCIO, com "Ver todas" (e fora de Atividade e armazenamento, mesmo quando a API as traz); a navegação de cada tipo de item até o cartão
+// certo na conversa, a aprovação NÃO feita nessas telas, "Parar" (execução ativa e execução que espera aprovação, que sai de "Aguardando você"), e, com respostas simuladas
+// da API, os estados vazio, erro com nova tentativa, "Carregar mais" por cursor, o Início sem a seção quando não há pendência (ou a leitura falha) e a parada recusada por
+// lista desatualizada. axe em cada estado,
 // e o layout em 1440 e 375 px. O avatar de cada linha é a Faísca de 24 px parada, no estado da execução.
 //
 // As execuções, as chaves do Composio e os bots são estado global (a tela lista tudo), então o arquivo é serial, roda no projeto
@@ -18,6 +19,7 @@ import {
   attachShot,
   uniqueBotName,
   ensureCredential,
+  openHomePending,
   expect,
   expectNoA11yViolations,
   expectNoHorizontalScroll,
@@ -68,7 +70,7 @@ async function createBot(page: Page, name: string, color: string): Promise<Bot> 
   const unique = uniqueBotName(name);
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers: await apiHeaders(page),
-    data: { name: unique, color, instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
+    data: { name: unique, color, model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
   });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   return { id: ((await response.json()) as { id: string }).id, name: unique };
@@ -148,8 +150,9 @@ async function seed(page: Page): Promise<Scenario> {
   return scenario;
 }
 
-const ACTIVITY_URL = '/configuracoes/atividade-e-arquivos';
+const ACTIVITY_URL = '/?config=dados';
 const pendingSection = (page: Page) => page.getByRole('region', { name: 'Aguardando você' });
+
 const recentsSection = (page: Page) => page.getByRole('region', { name: 'Execuções recentes' });
 const rowOf = (page: Page, bot: Bot) => recentsSection(page).getByRole('listitem').filter({ hasText: bot.name });
 const stopButton = (page: Page, bot: Bot) => page.getByRole('button', { name: `Parar a execução de ${bot.name}` });
@@ -160,26 +163,28 @@ async function targetMessage(page: Page, bot: Bot): Promise<string> {
   return new URL(page.url()).searchParams.get('mensagem') ?? '';
 }
 
-test('Atividade e arquivos lista as execuções de todos os bots com origem, estado e horário, e Aprovações lista "Aguardando você", sem responder aprovação, em 1440 e 375 px', async ({ page }, testInfo) => {
+test('Atividade e armazenamento lista as execuções de todos os bots com origem, estado e horário, e o Início lista "Aguardando você", sem responder aprovação, em 1440 e 375 px', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(ACTIVITY_URL);
 
-  await expect(page.getByRole('heading', { level: 1, name: 'Atividade e arquivos' })).toBeVisible();
-  // As pendências NÃO aparecem mais aqui (vivem no topo de Aprovações), mesmo havendo duas na API; o cartão Armazenamento abre a lista de arquivos.
+  // A seção do modal abre sobre o Início, que fica inerte (aria-hidden) por trás: as buscas abaixo olham só o diálogo.
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('heading', { level: 2, name: 'Atividade e armazenamento', exact: true }).first()).toBeVisible();
+  // As pendências NÃO aparecem aqui (vivem no Início), mesmo havendo duas na API; o cartão Armazenamento abre a lista de arquivos.
   await expect(recentsSection(page)).toBeVisible();
-  await expect(pendingSection(page)).toHaveCount(0);
-  await expect(page.getByText('Aguardando você', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByRole('region', { name: 'Aguardando você' })).toHaveCount(0);
+  await expect(dialog.getByText('Aguardando você', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Armazenamento' })).toContainText(/de 1 GB/);
   await expect(page.getByRole('link', { name: /^Ver arquivos \(\d+\)$/ })).toHaveAttribute('href', '/configuracoes/arquivos');
-  await expect(page.getByRole('button', { name: /^(Permitir uma vez|Negar)$/ })).toHaveCount(0); // nomes exatos: "Negar tudo" é das regras globais
+  await expect(dialog.getByRole('button', { name: /^(Permitir uma vez|Negar)$/ })).toHaveCount(0);
 
   // Execuções recentes: cada execução com a origem e o selo de estado, e "Parar" só nas ativas.
   const recents = recentsSection(page);
   await expect(rowOf(page, bots.escritor)).toContainText('Mensagem');
   await expect(rowOf(page, bots.escritor)).toContainText('Trabalhando');
-  await expect(rowOf(page, bots.monitor)).toContainText('Rotina: Resumo diário');
+  await expect(rowOf(page, bots.monitor)).toContainText('Tarefa: Resumo diário');
   await expect(rowOf(page, bots.monitor)).toContainText('Concluída');
   await expect(rowOf(page, bots.financeiro)).toContainText('Aguardando aprovação');
   await expect(rowOf(page, bots.contador)).toContainText('Aguardando aprovação');
@@ -207,9 +212,9 @@ test('Atividade e arquivos lista as execuções de todos os bots com origem, est
   expect(await faiscaOf(rowOf(page, bots.pesquisador).filter({ hasText: 'Falhou' }))).toMatchObject({ ...LIST_FAISCA, state: 'error', body: '#4ADE80' });
   expect(await faiscaOf(rowOf(page, bots.pesquisador).filter({ hasText: 'Concluída' }))).toMatchObject({ ...LIST_FAISCA, state: 'done', body: '#4ADE80' });
   expect(await faiscaOf(rowOf(page, bots.contador))).toMatchObject({ ...LIST_FAISCA, state: 'waiting', body: '#FB923C' });
-  // Nada se anima na lista, nem com movimento reduzido.
+  // Nada se anima na lista, nem com movimento reduzido. Só as Faíscas do modal contam: o Início por trás dele tem a Faísca viva da saudação.
   const runningAnimations = () =>
-    page.evaluate(() => [...document.querySelectorAll('svg.faisca')].flatMap((svg) => svg.getAnimations({ subtree: true })).filter((animation) => animation.playState === 'running').length);
+    page.evaluate(() => [...document.querySelectorAll('[role="dialog"] svg.faisca')].flatMap((svg) => svg.getAnimations({ subtree: true })).filter((animation) => animation.playState === 'running').length);
   expect(await runningAnimations(), 'nenhuma Faísca da lista se anima').toBe(0);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await runningAnimations(), 'com movimento reduzido').toBe(0);
@@ -218,34 +223,31 @@ test('Atividade e arquivos lista as execuções de todos os bots com origem, est
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'atividades-1440');
 
-  // Aprovações: "Aguardando você" NO TOPO (antes das regras globais), as duas aprovações com o bot, a ação legível e o tempo restante; nada para responder aqui.
-  await page.goto('/aprovacoes');
+  // Início: "Aguardando você" com as duas aprovações (a segunda por "Ver todas"), o bot, a ação legível e o tempo restante; nada para responder aqui (a linha leva à
+  // conversa, onde a aprovação é respondida).
+  await openHomePending(page);
   const pending = pendingSection(page);
-  await expect(pending.getByRole('link')).toHaveCount(2);
-  await expect(pending.getByText('Abrir leva à conversa, onde a aprovação é respondida.')).toBeVisible();
+  await expect(pending.getByRole('list').getByRole('link')).toHaveCount(2);
   for (const bot of [bots.financeiro, bots.contador]) {
     const link = pending.getByRole('link').filter({ hasText: bot.name });
     await expect(link).toContainText('Send Email');
     await expect(link).toContainText('Gmail');
     await expect(link).toContainText(/Expira em (23|24) h/);
   }
-  await expect(page.getByRole('button', { name: /^(Permitir uma vez|Negar)$/ })).toHaveCount(0); // nomes exatos: "Negar tudo" é das regras globais
-  const pendingBox = (await pending.boundingBox())!;
-  const rulesBox = (await page.getByRole('heading', { level: 2, name: 'Regras globais' }).boundingBox())!;
-  expect(pendingBox.y + pendingBox.height, '"Aguardando você" fica acima das regras globais').toBeLessThanOrEqual(rulesBox.y);
+  await expect(page.getByRole('button', { name: /^(Permitir uma vez|Negar)$/ })).toHaveCount(0);
   const pendingLink = (bot: Bot) => pendingSection(page).getByRole('link').filter({ hasText: bot.name });
   expect(await faiscaOf(pendingLink(bots.financeiro))).toMatchObject({ ...LIST_FAISCA, state: 'waiting', body: '#60A5FA' });
   expect(await faiscaOf(pendingLink(bots.contador))).toMatchObject({ ...LIST_FAISCA, state: 'waiting', body: '#FB923C' });
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'aprovacoes-aguardando-1440');
+  await attachShot(page, testInfo, 'inicio-aguardando-1440');
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(pendingLink(bots.financeiro)).toBeVisible();
   expect(await faiscaOf(pendingLink(bots.financeiro))).toMatchObject({ ...LIST_FAISCA, state: 'waiting' });
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'aprovacoes-aguardando-375');
+  await attachShot(page, testInfo, 'inicio-aguardando-375');
 
-  // 375 px em Atividade e arquivos: o horário desce para a segunda linha, a página não rola na horizontal e o botão Parar continua alcançável.
+  // 375 px em Atividade e armazenamento: o horário desce para a segunda linha, a página não rola na horizontal e o botão Parar continua alcançável.
   await page.goto(ACTIVITY_URL);
   await expect(rowOf(page, bots.escritor)).toContainText('Trabalhando');
   await expect(stopButton(page, bots.escritor)).toBeVisible();
@@ -264,9 +266,9 @@ test('o clique em cada tipo de item abre a conversa já no cartão certo; a apro
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/aprovacoes');
+  await openHomePending(page);
 
-  // Pendência (em Aprovações) -> o cartão de aprovação pendente (a resposta é dada lá, com o contexto).
+  // Pendência (no Início) -> o cartão de aprovação pendente (a resposta é dada lá, com o contexto).
   await pendingSection(page).getByRole('link').filter({ hasText: bots.financeiro.name }).click();
   const approvalId = await targetMessage(page, bots.financeiro);
   await expect(page.locator(`#message-${approvalId}`).getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
@@ -292,11 +294,11 @@ test('o clique em cada tipo de item abre a conversa já no cartão certo; a apro
   expect(problems).toEqual([]);
 });
 
-test('Parar numa execução ativa a interrompe; parar a que espera aprovação a tira de "Aguardando você" (em Aprovações)', async ({ page }, testInfo) => {
+test('Parar numa execução ativa a interrompe; parar a que espera aprovação a tira de "Aguardando você" (no Início)', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/aprovacoes');
+  await openHomePending(page);
   await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.contador.name })).toBeVisible();
   await page.goto(ACTIVITY_URL);
 
@@ -306,7 +308,7 @@ test('Parar numa execução ativa a interrompe; parar a que espera aprovação a
 
   await stopButton(page, bots.contador).click();
   await expect(rowOf(page, bots.contador)).toContainText('Interrompida');
-  await page.goto('/aprovacoes');
+  await openHomePending(page);
   await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.contador.name })).toHaveCount(0);
   // A outra aprovação continua à espera do dono.
   await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.financeiro.name })).toBeVisible();
@@ -344,57 +346,50 @@ test('estado vazio e erro de carga com nova tentativa', async ({ page }, testInf
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'atividades-vazio-1440');
 
-  // Falha de carga: mensagem segura e "Tentar novamente", que carrega de verdade.
-  await page.unroute(ACTIVITIES_URL);
-  let calls = 0;
-  await page.route(ACTIVITIES_URL, (route) => {
-    calls += 1;
-    return calls === 1 ? route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Algo deu errado. Tente novamente.' } }) : route.continue();
-  });
-  await page.goto(ACTIVITY_URL);
-  await expect(page.getByText('Algo deu errado. Tente novamente.')).toBeVisible();
-  await page.getByRole('button', { name: 'Tentar novamente' }).click();
-  await expect(recentsSection(page)).toBeVisible();
-  // Só as chamadas da API acusam erro: o 500 simulado é esperado e o `watchPage` o registra.
-  expect(problems).toEqual(['500 GET /api/activities']);
-});
-
-test('Aprovações: sem pendências "Nada aguardando você."; com a leitura falhando o erro fica só na seção (com nova tentativa) e as regras globais seguem; com pendências a atividade ignora as pendências', async ({ page }, testInfo) => {
-  const problems = watchPage(page);
-  await apiLogin(page.context());
-  await page.setViewportSize({ width: 1440, height: 900 });
-
-  // Sem pendências: texto no lugar dos itens, sem Faísca (vazio de lista administrativa), e as regras globais abaixo.
-  await page.route(ACTIVITIES_URL, (route) => route.fulfill({ json: { pending: [], items: [], nextCursor: null } }));
-  await page.goto('/aprovacoes');
-  await expect(pendingSection(page)).toContainText('Nada aguardando você.');
-  await expect(pendingSection(page).getByRole('link')).toHaveCount(0);
-  await expect(pendingSection(page).locator('svg.faisca')).toHaveCount(0);
-  await expect(page.getByRole('heading', { level: 2, name: 'Regras globais' })).toBeVisible();
-  await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'aprovacoes-sem-pendencias-1440');
-  await page.setViewportSize({ width: 375, height: 812 });
-  await expectNoHorizontalScroll(page);
-  await attachShot(page, testInfo, 'aprovacoes-sem-pendencias-375');
-  await page.setViewportSize({ width: 1440, height: 900 });
-
-  // Falha de leitura: a mensagem e "Tentar novamente" ficam só na seção; as regras globais não somem. A leitura falha enquanto `failing` (a seção também relê quando o
-  // número de pendências do shell muda, e isso não pode tirar o erro da tela antes de a asserção olhar).
+  // Falha de carga: mensagem segura e "Tentar novamente", que carrega de verdade. A leitura falha até o clique: o Início por trás do modal também lê
+  // `/api/activities` (as pendências), então "só a primeira chamada falha" não garantiria que a falha caísse na seção.
   await page.unroute(ACTIVITIES_URL);
   let failing = true;
   await page.route(ACTIVITIES_URL, (route) =>
-    failing
-      ? route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Algo deu errado. Tente novamente.' } })
-      : route.fulfill({ json: { pending: [], items: [], nextCursor: null } }),
+    failing ? route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Algo deu errado. Tente novamente.' } }) : route.continue(),
   );
-  await page.goto('/aprovacoes');
-  await expect(pendingSection(page).getByRole('alert')).toContainText('Algo deu errado. Tente novamente.');
-  await expect(page.getByRole('heading', { level: 2, name: 'Regras globais' })).toBeVisible();
+  await page.goto(ACTIVITY_URL);
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText('Algo deu errado. Tente novamente.')).toBeVisible();
   failing = false;
-  await pendingSection(page).getByRole('button', { name: 'Tentar novamente' }).click();
-  await expect(pendingSection(page)).toContainText('Nada aguardando você.');
+  await dialog.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(recentsSection(page)).toBeVisible();
+  // Só as chamadas da API acusam erro: o 500 simulado é esperado e o `watchPage` o registra (uma ou mais vezes, pelas leituras do Início e da seção).
+  expect([...new Set(problems)]).toEqual(['500 GET /api/activities']);
+});
 
-  // Com pendências na API, Atividade e arquivos continua sem a seção (e Aprovações a mostra).
+test('Início: sem pendências a seção "Aguardando você" não aparece; com a leitura falhando o Início segue sem ela e sem erro; com pendências a atividade ignora as pendências e o Início as mostra', async ({ page }, testInfo) => {
+  const problems = watchPage(page);
+  await apiLogin(page.context());
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const greeting = page.getByRole('heading', { level: 1 });
+
+  // Sem pendências: o Início não desenha a seção (nada inventado enquanto carrega, nada vazio depois).
+  await page.route(ACTIVITIES_URL, (route) => route.fulfill({ json: { pending: [], items: [], nextCursor: null } }));
+  await page.goto('/');
+  await expect(greeting).toBeVisible();
+  await expect(pendingSection(page)).toHaveCount(0);
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'inicio-sem-pendencias-1440');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectNoHorizontalScroll(page);
+  await attachShot(page, testInfo, 'inicio-sem-pendencias-375');
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  // Falha de leitura: o Início não vira tela de erro por causa das pendências; a seção fica de fora e o resto segue.
+  await page.unroute(ACTIVITIES_URL);
+  await page.route(ACTIVITIES_URL, (route) => route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR', message: 'Algo deu errado. Tente novamente.' } }));
+  await page.goto('/');
+  await expect(greeting).toBeVisible();
+  await expect(pendingSection(page)).toHaveCount(0);
+  await expect(page.getByRole('alert').filter({ hasText: 'Algo deu errado' })).toHaveCount(0);
+
+  // Com pendências na API, Atividade e armazenamento continua sem a seção (e o Início a mostra).
   await page.unroute(ACTIVITIES_URL);
   const pendingItem = {
     approvalId: '501',
@@ -407,13 +402,14 @@ test('Aprovações: sem pendências "Nada aguardando você."; com a leitura falh
   };
   await page.route(ACTIVITIES_URL, (route) => route.fulfill({ json: { pending: [pendingItem], items: [fakeRun(9)], nextCursor: null } }));
   await page.goto(ACTIVITY_URL);
+  const dialog = page.getByRole('dialog');
   await expect(recentsSection(page).getByRole('listitem')).toHaveCount(1);
-  await expect(pendingSection(page)).toHaveCount(0);
-  await page.goto('/aprovacoes');
+  await expect(dialog.getByRole('region', { name: 'Aguardando você' })).toHaveCount(0);
+  await page.goto('/');
   await expect(pendingSection(page).getByRole('link')).toHaveCount(1);
   await expect(pendingSection(page).getByRole('link')).toHaveAttribute('href', `/bots/${BOT_X.id}?mensagem=90010`);
   await expectNoA11yViolations(page);
-  // O 500 simulado é esperado e o `watchPage` o registra (uma ou mais vezes: a seção também relê sozinha).
+  // O 500 simulado é esperado e o `watchPage` o registra (uma ou mais vezes: o shell também relê as pendências).
   expect([...new Set(problems)]).toEqual(['500 GET /api/activities']);
 });
 

@@ -2,7 +2,7 @@
 // configuração pública que o navegador usa para obter o token do FCM. Também guarda a matriz de silenciar por bot e por tipo (T13,
 // `push_mutes`), grava a abertura do app e responde à conferência do service worker (phase 3, T3). Usado pela API; o ENVIO, e a decisão de
 // avisar no momento de enviar, são do `PushDispatcher` (worker), pela mesma regra de validade (`pushDropReasonOf`) que a conferência usa.
-// Phase 16: guarda os interruptores "Mostrar conteúdo" (bots e Chat geral, `app_settings`) e, só quando o evento vale e a chave da origem está ligada, a conferência
+// Phase 16: guarda o interruptor "Mostrar conteúdo" dos agentes (`app_settings.push_content_bots`) e, só quando o evento vale e a chave está ligada, a conferência
 // devolve também o título, o corpo e o id da aprovação (`pushContentOf`). É o único caminho do texto da conversa até o aparelho (SEC-07): o despachante não o usa.
 //
 // Segurança: o token de registro é o endereço do dispositivo no FCM. Ele entra só pelo registro, é único (registrar de novo só
@@ -15,7 +15,6 @@ import {
   PUSH_EVENT_KINDS,
   PUSH_RECEIPTS_PER_MINUTE,
   type PushConfig,
-  type PushContentOrigin,
   type PushContentSettings,
   type PushDevice,
   type PushEventCheck,
@@ -31,7 +30,6 @@ import type { RequestOrigin } from '../auth/service';
 import { withTransaction, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { pushContentOf } from './content';
-import { GENERAL_CHAT_PUSH_TITLE } from './dispatcher';
 import { loadPushEvents, pushDropReasonOf } from './validity';
 
 export interface PushServiceOptions {
@@ -53,9 +51,6 @@ const inKindOrder = (kinds: Iterable<PushEventKind>): PushEventKind[] => {
   const wanted = new Set(kinds);
   return PUSH_EVENT_KINDS.filter((kind) => wanted.has(kind));
 };
-
-/** Coluna de `app_settings` de cada interruptor "Mostrar conteúdo". Lista fechada: o nome da coluna nunca vem da entrada (entra no SQL só por esta tabela). */
-const CONTENT_COLUMN = { bots: 'push_content_bots', general_chat: 'push_content_general_chat' } as const satisfies Record<PushContentOrigin, string>;
 
 /** O dispositivo como a tela o lista: rótulo e datas em ISO, nunca o token. */
 const toDevice = (row: DeviceRow): PushDevice => ({
@@ -100,7 +95,7 @@ export class PushService {
   /**
    * Conferência do service worker (Suposição 8; F2): para cada id pedido (de `push_events`), se o aviso ainda vale AGORA, pela mesma regra do
    * envio (`pushDropReasonOf`, que inclui o vencimento de 24 horas). Id desconhecido (nunca existiu ou já foi apagado pela retenção) é
-   * inválido. Responde `{ id, valid }` na ordem pedida, sem motivo. Phase 16 (NOTIF-02, SEC-07): o evento VÁLIDO cuja origem (bots ou Chat geral) tem "Mostrar conteúdo"
+   * inválido. Responde `{ id, valid }` na ordem pedida, sem motivo. Phase 16 (NOTIF-02, SEC-07): o evento VÁLIDO de agente com "Mostrar conteúdo"
    * ligado leva também `title`, `body` e, no `approval_pending` ainda pendente, `approvalId` (`pushContentOf`); com a chave desligada, ou inválido, só `{ id, valid }`. Nada
    * disso é gravado nem registrado em log ou auditoria. RATE_LIMITED acima de 60 por minuto na sessão.
    */
@@ -110,31 +105,31 @@ export class PushService {
     const content = await this.contentSettings();
     const checked = new Map<string, PushEventCheck['events'][number]>();
     for (const event of await loadPushEvents(this.pool, [...new Set(ids)])) {
-      if ((await pushDropReasonOf(this.pool, event, at)) !== null) continue;
-      const shown = event.bot_id === null ? content.generalChat : content.bots;
-      checked.set(event.id, { id: event.id, valid: true, ...(shown ? await pushContentOf(this.pool, event) : null) });
+      // Evento antigo do Chat geral (sem agente): não há tela para abrir, então não vale mais.
+      if (event.bot_id === null || (await pushDropReasonOf(this.pool, event, at)) !== null) continue;
+      checked.set(event.id, { id: event.id, valid: true, ...(content.enabled ? await pushContentOf(this.pool, event) : null) });
     }
     return { events: ids.map((id) => checked.get(id) ?? { id, valid: false }) };
   }
 
-  /** Estado dos interruptores "Mostrar conteúdo" (ligados por padrão, migration 0054). */
+  /**
+   * Estado do interruptor "Mostrar conteúdo" dos agentes (ligado por padrão, migration 0054). A coluna `push_content_general_chat` fica no banco até a limpeza C4 e não é mais lida.
+   */
   async contentSettings(): Promise<PushContentSettings> {
-    const found = await this.pool.query<{ push_content_bots: boolean; push_content_general_chat: boolean }>('SELECT push_content_bots, push_content_general_chat FROM app_settings');
-    const row = found.rows[0];
-    return { bots: row?.push_content_bots ?? true, generalChat: row?.push_content_general_chat ?? true };
+    const found = await this.pool.query<{ push_content_bots: boolean }>('SELECT push_content_bots FROM app_settings');
+    return { enabled: found.rows[0]?.push_content_bots ?? true };
   }
 
   /**
-   * Liga ou desliga "Mostrar conteúdo" de UMA origem. Idempotente: o corpo é o estado final, então repetir não erra nem audita. Só uma mudança real vai para a auditoria, e junto
-   * da mudança (transação): `push.content_set`, com a origem como alvo e só o booleano nos detalhes (nenhum texto). Devolve o estado dos dois interruptores.
+   * Liga ou desliga "Mostrar conteúdo". Idempotente: o corpo é o estado final, então repetir não erra nem audita. Só uma mudança real vai para a auditoria, e junto
+   * da mudança (transação): `push.content_set`, com `bots` como alvo e só o booleano nos detalhes (nenhum texto). Devolve o estado do interruptor.
    */
-  async setContent(target: PushContentOrigin, enabled: boolean, origin: RequestOrigin): Promise<PushContentSettings> {
+  async setContent(enabled: boolean, origin: RequestOrigin): Promise<PushContentSettings> {
     const at = this.now();
-    const column = CONTENT_COLUMN[target];
     await withTransaction(this.pool, async (tx) => {
-      const changed = await tx.query(`UPDATE app_settings SET ${column} = $1 WHERE ${column} IS DISTINCT FROM $1`, [enabled]);
+      const changed = await tx.query('UPDATE app_settings SET push_content_bots = $1 WHERE push_content_bots IS DISTINCT FROM $1', [enabled]);
       if ((changed.rowCount ?? 0) > 0) {
-        await recordAudit(tx, { action: 'push.content_set', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target, details: { enabled } }, at);
+        await recordAudit(tx, { action: 'push.content_set', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: 'bots', details: { enabled } }, at);
       }
     });
     return this.contentSettings();
@@ -211,52 +206,44 @@ export class PushService {
   }
 
   /**
-   * A matriz de silenciar (F14 passo 4): um bot ativo por linha, em ordem alfabética, mais o Chat geral por último, cada um com os tipos
+   * A matriz de silenciar (F14 passo 4): um agente ativo por linha, em ordem alfabética, cada um com os tipos
    * silenciados. Bot arquivado não aparece (não roda nada novo), mas o que foi silenciado nele volta com ele ao ser desarquivado.
    */
   async listPreferences(): Promise<PushPreferences> {
     const [bots, mutes] = await Promise.all([
       this.pool.query<{ id: string; name: string }>('SELECT id, name FROM bots WHERE archived_at IS NULL ORDER BY name_key, created_at, id'),
-      this.pool.query<{ bot_id: string | null; kind: PushEventKind }>('SELECT bot_id, kind FROM push_mutes'),
+      this.pool.query<{ bot_id: string; kind: PushEventKind }>('SELECT bot_id, kind FROM push_mutes WHERE bot_id IS NOT NULL'),
     ]);
-    const mutedBy = (botId: string | null): PushEventKind[] => inKindOrder(mutes.rows.filter((row) => row.bot_id === botId).map((row) => row.kind));
-    return {
-      targets: [
-        ...bots.rows.map((bot) => ({ botId: bot.id, name: bot.name, muted: mutedBy(bot.id) })),
-        { botId: null, name: GENERAL_CHAT_PUSH_TITLE, muted: mutedBy(null) },
-      ],
-    };
+    const mutedBy = (botId: string): PushEventKind[] => inKindOrder(mutes.rows.filter((row) => row.bot_id === botId).map((row) => row.kind));
+    return { targets: bots.rows.map((bot) => ({ botId: bot.id, name: bot.name, muted: mutedBy(bot.id) })) };
   }
 
   /**
-   * Silencia (`muted: true`) ou volta a receber (`false`) UM tipo de aviso de um bot (`botId`) ou do Chat geral (`null`). Idempotente: o
+   * Silencia (`muted: true`) ou volta a receber (`false`) UM tipo de aviso de um agente. Idempotente: o
    * corpo é o estado final, então repetir não erra. Só uma mudança real vai para a auditoria (silenciar "Aprovação pendente" decide o
    * que o dono deixa de ver no aparelho). Devolve a linha da matriz já atualizada. BOT_NOT_FOUND se o bot não existe.
    */
-  async setMute(botId: string | null, kind: PushEventKind, muted: boolean, origin: RequestOrigin): Promise<PushMuteTarget> {
+  async setMute(botId: string, kind: PushEventKind, muted: boolean, origin: RequestOrigin): Promise<PushMuteTarget> {
     const at = this.now();
-    let name = GENERAL_CHAT_PUSH_TITLE;
-    if (botId !== null) {
-      const bot = await this.pool.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [botId]);
-      if (!bot.rows[0]) throw new DomainError('BOT_NOT_FOUND');
-      name = bot.rows[0].name;
-    }
+    const bot = await this.pool.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [botId]);
+    if (!bot.rows[0]) throw new DomainError('BOT_NOT_FOUND');
+    const name = bot.rows[0].name;
 
     // A mudança e a auditoria saem juntas: se a trilha falhar, o silêncio também não fica gravado sem rastro (R22).
     await withTransaction(this.pool, async (tx) => {
       const changed = muted
         ? await tx.query('INSERT INTO push_mutes (bot_id, kind, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING', [botId, kind, at])
-        : await tx.query('DELETE FROM push_mutes WHERE kind = $1 AND bot_id IS NOT DISTINCT FROM $2::uuid', [kind, botId]);
+        : await tx.query('DELETE FROM push_mutes WHERE kind = $1 AND bot_id = $2::uuid', [kind, botId]);
       if ((changed.rowCount ?? 0) > 0) {
         await recordAudit(
           tx,
-          { action: 'push.mute_set', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: botId ?? 'general_chat', details: { kind, muted } },
+          { action: 'push.mute_set', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: botId, details: { kind, muted } },
           at,
         );
       }
     });
 
-    const now = await this.pool.query<{ kind: PushEventKind }>('SELECT kind FROM push_mutes WHERE bot_id IS NOT DISTINCT FROM $1::uuid', [botId]);
+    const now = await this.pool.query<{ kind: PushEventKind }>('SELECT kind FROM push_mutes WHERE bot_id = $1::uuid', [botId]);
     return { botId, name, muted: inKindOrder(now.rows.map((row) => row.kind)) };
   }
 

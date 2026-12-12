@@ -1,12 +1,11 @@
 // Modelo e effort em uso numa conversa (spec decisão 14). Fonte única da regra, usada pela API (recusar o envio sem
 // modelo e mostrar a escolha no composer) e pelo motor de execução (chamar o modelo a cada etapa).
 //
-// Precedência numa conversa de BOT: preferência da conversa (a troca feita no composer) > padrão do bot > primeiro favorito (o mais antigo) que NÃO esteja oculto (A7: oculto sai das escolhas novas; a
+// Precedência na conversa do agente: preferência da conversa (a troca feita no composer) > padrão do bot > primeiro favorito (o mais antigo) que NÃO esteja oculto (A7: oculto sai das escolhas novas; a
 // preferência e o padrão do bot, que o dono já fez, valem mesmo ocultos, A9).
 // A preferência da conversa vale INTEIRA, inclusive o effort: escolher um modelo e deixar o effort em "padrão" não
 // herda o effort do bot. Sem nada disso, não há modelo (`model: null`) e o envio é recusado com MODEL_UNAVAILABLE.
-// Numa SESSÃO do chat geral (T23): preferência da conversa > modelo padrão do Chat geral (obrigatório, definido em Configurações) > nenhum.
-// O primeiro favorito NÃO vale para sessões: o chat geral só conversa com um padrão que o dono escolheu de propósito.
+// Conversa sem agente (sessão do antigo Chat geral, ainda no banco até a limpeza C4): nada a resolver aqui, ninguém mais a abre.
 import { effortLevelSchema, type EffortLevel, type ModelChoiceView } from '@aion/shared';
 import type { Queryable } from '../db/pool';
 import { DomainError } from '../errors';
@@ -28,31 +27,22 @@ async function withEffortLevels(db: Queryable, choice: ModelChoiceView): Promise
   return { ...choice, effort: choice.effort !== null && effortLevels.includes(choice.effort) ? choice.effort : null, effortLevels };
 }
 
-/** O modelo e o effort padrão do Chat geral (T23); `model` nulo enquanto o dono não definiu. Fonte única, lida pela resolução e pela API. */
-export async function readSessionDefault(db: Queryable): Promise<ModelChoiceView> {
-  const found = await db.query<{ model: string; effort: string | null }>('SELECT model, effort FROM general_chat_settings');
-  const row = found.rows[0];
-  return withEffortLevels(db, row ? { model: row.model, effort: toEffort(row.effort) } : { model: null, effort: null });
-}
-
-/** Escolha resolvida da conversa (de um bot ou de uma sessão). Lança NOT_FOUND se a conversa não existe. */
+/** Escolha resolvida da conversa do agente. Lança NOT_FOUND se a conversa não existe (ou não é de um agente). */
 export async function resolveModelChoice(db: Queryable, conversationId: string): Promise<ModelChoiceView> {
   const found = await db.query<{
     preferred_model: string | null;
     preferred_effort: string | null;
-    is_session: boolean;
     model: string | null;
     effort: string | null;
   }>(
-    `SELECT c.preferred_model, c.preferred_effort, c.bot_id IS NULL AS is_session, b.model, b.effort
-     FROM conversations c LEFT JOIN bots b ON b.id = c.bot_id
+    `SELECT c.preferred_model, c.preferred_effort, b.model, b.effort
+     FROM conversations c JOIN bots b ON b.id = c.bot_id
      WHERE c.id = $1`,
     [conversationId],
   );
   const row = found.rows[0];
   if (!row) throw new DomainError('NOT_FOUND');
   if (row.preferred_model !== null) return withEffortLevels(db, { model: row.preferred_model, effort: toEffort(row.preferred_effort) });
-  if (row.is_session) return readSessionDefault(db);
   if (row.model !== null) return withEffortLevels(db, { model: row.model, effort: toEffort(row.effort) });
 
   const favorite = await db.query<{ model_id: string }>(

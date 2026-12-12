@@ -1,6 +1,6 @@
 'use client';
 
-// Histórico de uma rotina (F12 passo 5; design: Histórico da rotina): tabela com Previsto, Real, Estado e Ação ("Ver na conversa", que leva
+// Histórico de uma tarefa do agente (rotina; F12 passo 5; design: Histórico da rotina), em `/bots/:id/tarefas/:routineId/historico`: tabela com Previsto, Real, Estado e Ação ("Ver na conversa", que leva
 // ao cartão da execução na conversa do bot). Cada linha é um horário previsto já tratado: executado (com o estado da execução), perdido
 // (serviço parado há mais de 60 minutos), pulado (a anterior ainda esperava na fila, ou a rotina foi pausada antes de começar) ou manual
 // ("Executar agora"). Em 375 px cada linha vira um bloco empilhado. Paginação por "Carregar mais".
@@ -18,6 +18,7 @@ import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { formatDateTimeInZone } from '@/lib/format';
 import { fetchRoutine, fetchRoutineHistory } from './routines-api';
 import { RoutineNotFound } from './routine-states';
+import { taskHref } from './task-href';
 
 /** Tom do selo: o dos estados de execução (fonte única em Atividades) mais os dois que só existem no histórico da rotina. */
 const TONE: Record<RoutineHistoryState, BadgeTone> = { ...STATUS_TONE, missed: 'warning', skipped: 'neutral' };
@@ -28,7 +29,8 @@ type Load =
   | { status: 'error'; message: string }
   | { status: 'ready'; routine: RoutineView; items: RoutineHistoryItem[]; nextCursor: string | null };
 
-export function RoutineHistoryView({ routineId }: { routineId: string }) {
+/** Histórico completo da rotina `routineId` do agente `agentId`; a rotina de outro agente não existe ali. */
+export function RoutineHistoryView({ routineId, agentId }: { routineId: string; agentId: string }) {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -64,7 +66,7 @@ export function RoutineHistoryView({ routineId }: { routineId: string }) {
   }, [load, routineId]);
 
   if (load.status === 'loading') return <BotLoading label="Carregando histórico" />;
-  if (load.status === 'not-found') return <RoutineNotFound />;
+  if (load.status === 'not-found' || (load.status === 'ready' && load.routine.bot.id !== agentId)) return <RoutineNotFound agentId={agentId} />;
   if (load.status === 'error') {
     return (
       <BotLoadError
@@ -81,10 +83,10 @@ export function RoutineHistoryView({ routineId }: { routineId: string }) {
   return (
     <div className="mx-auto w-full max-w-[920px]">
       <header className="flex min-h-[52px] items-center gap-2 px-4 md:gap-3 md:px-6">
-        {/* No celular o "Voltar" é o do pai fixo (Rotinas, `BackLink`); no desktop segue o atalho para o editor da rotina. */}
+        {/* No celular o "Voltar" é o do pai fixo (a tarefa, `BackLink`); no desktop segue o atalho para o editor da tarefa. */}
         <BackLink />
         <Button asChild variant="ghost" size="icon" className="max-md:hidden">
-          <Link href={`/rotinas/${routine.id}`} aria-label="Voltar para a rotina">
+          <Link href={taskHref(agentId, routine.id)} aria-label="Voltar para a tarefa">
             <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
           </Link>
         </Button>
@@ -147,3 +149,62 @@ export function RoutineHistoryView({ routineId }: { routineId: string }) {
     </div>
   );
 }
+
+/** Quantas execuções a coluna da tarefa do agente mostra. */
+const RECENT_RUNS = 5;
+
+/**
+ * As execuções mais recentes da rotina, compactas, ao lado do editor da tarefa do agente (`/bots/:id/tarefas/:routineId`), com o link para o histórico inteiro.
+ * Falha de leitura vira uma linha de aviso: o editor ao lado continua usável.
+ */
+export function RoutineRecentRuns({ routine }: { routine: RoutineView }) {
+  const [load, setLoad] = useState<{ status: 'loading' } | { status: 'error' } | { status: 'ready'; items: RoutineHistoryItem[] }>({ status: 'loading' });
+  useEffect(() => {
+    let cancelled = false;
+    fetchRoutineHistory(routine.id, null).then(
+      (page) => {
+        if (!cancelled) setLoad({ status: 'ready', items: page.items.slice(0, RECENT_RUNS) });
+      },
+      () => {
+        if (!cancelled) setLoad({ status: 'error' });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [routine.id]);
+
+  return (
+    <section aria-labelledby="tarefa-historico" className="flex flex-col gap-2">
+      <h2 id="tarefa-historico" className="text-xs font-medium uppercase tracking-wide text-subtle">
+        Últimas execuções
+      </h2>
+      {load.status === 'loading' ? (
+        <p role="status" className="text-sm text-muted">Carregando…</p>
+      ) : load.status === 'error' ? (
+        <p className="text-sm text-danger">Não foi possível carregar as execuções.</p>
+      ) : load.items.length === 0 ? (
+        <p className="text-sm text-muted">Ainda não executou.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-line">
+          {load.items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+              <span className="tabular-nums text-muted">{formatDateTimeInZone(item.scheduledFor, routine.timezone)}</span>
+              {item.messageId ? (
+                <Link href={`/bots/${routine.bot.id}?mensagem=${item.messageId}`} aria-label={`${ROUTINE_HISTORY_LABELS[item.state]}: ver na conversa`}>
+                  <StatusBadge tone={TONE[item.state]}>{ROUTINE_HISTORY_LABELS[item.state]}</StatusBadge>
+                </Link>
+              ) : (
+                <StatusBadge tone={TONE[item.state]}>{ROUTINE_HISTORY_LABELS[item.state]}</StatusBadge>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Link href={taskHref(routine.bot.id, routine.id, 'historico')} className="text-sm text-fg underline underline-offset-4">
+        Ver o histórico inteiro
+      </Link>
+    </section>
+  );
+}
+

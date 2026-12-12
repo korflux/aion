@@ -1,5 +1,5 @@
 // Prova do conteúdo do aviso (phase 16, passo 4; NOTIF-02, SEC-07; A3, A4, A5) contra PostgreSQL real, o motor de execução real, o provedor falso e o FCM falso:
-// o texto só sai pela conferência do service worker (`PushService.checkEvents`), para evento VÁLIDO e com a chave "Mostrar conteúdo" da origem ligada, e nunca vai ao
+// o texto só sai pela conferência do service worker (`PushService.checkEvents`), para evento VÁLIDO e com a chave "Mostrar conteúdo" ligada, e nunca vai ao
 // FCM, ao log nem à auditoria. Cada tipo de evento tem título e corpo em texto puro de até 160 caracteres; chave desligada, evento inválido e conteúdo que não se monta
 // ficam no genérico (sem título, corpo nem id de aprovação). Os casos de borda do corte em palavra são de `clipAtWord`, sem banco.
 import { randomUUID } from 'node:crypto';
@@ -8,8 +8,7 @@ import { ERROR_CODES, PUSH_CONTENT_MAX, PUSH_EVENT_LABELS, type PushEventCheck }
 import type { FcmServiceAccount } from '../config';
 import { createLogger } from '../logging';
 import { ORIGIN, createRunsWorld, type RunsWorld } from '../runs/test-support';
-import { GeneralChatService } from '../general-chat/service';
-import { seedLegacyChatApproval } from '../testing/legacy-chat-approval';
+import { createLegacyChatSession, seedLegacyChatApproval } from '../testing/legacy-chat-approval';
 import { generateKeyPairSync } from 'node:crypto';
 import { clipAtWord } from './content';
 import { createFcmClient } from './fcm';
@@ -153,7 +152,7 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     const failed = await checkOne(await eventOf(failedRun, 'run_failed'));
     expectPlain(failed.body);
     expect(failed.title).toBe('Bot da rotina');
-    expect(failed.body.startsWith('Rotina “Resumo” falhou: ')).toBe(true);
+    expect(failed.body.startsWith('Tarefa “Resumo” falhou: ')).toBe(true);
 
     const good = await world.routines.create(
       { name: 'Bom dia', botId: bot.id, instruction: 'diga ok', schedule: { type: 'daily', times: ['07:00'] }, timezone: 'America/Sao_Paulo', startsAt: null, endsAt: null, maxRuns: null },
@@ -161,7 +160,7 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     );
     const doneRun = (await world.routines.runNow(good.id, ORIGIN)).id;
     await world.waitForStatus(doneRun, 'completed');
-    expect((await checkOne(await eventOf(doneRun, 'run_completed'))).body).toBe('Rotina “Bom dia” concluída');
+    expect((await checkOne(await eventOf(doneRun, 'run_completed'))).body).toBe('Tarefa “Bom dia” concluída');
   });
 
   it('approval_pending e approval_expired: o corpo é a ação e o nome da conta como no cartão, e só o pendente válido leva o id da aprovação', async () => {
@@ -188,46 +187,27 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     expect(stale).toEqual({ id: stale.id, valid: false });
   });
 
-  it('Chat geral: o título é "Chat geral" (nunca o da sessão) e o corpo segue o mesmo tipo', async () => {
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    const done = (await world.conversations.send({ sessionId: session.id }, 'assunto-sigiloso-do-titulo-999')).id;
-    await world.waitForStatus(done, 'completed');
-    await setReply(done, 'Resposta do chat geral.');
-    const asking = (await seedLegacyChatApproval({ pool: world.pool, approvals: world.approvals, sessionId: session.id, input: '[gmail] enviar', queuePush: true })).runId;
-
-    const completed = await checkOne(await eventOf(done, 'run_completed'));
-    expect(completed).toMatchObject({ valid: true, title: 'Chat geral', body: 'Resposta do chat geral.' });
-    const pending = await checkOne(await eventOf(asking, 'approval_pending'));
-    expect(pending.title).toBe('Chat geral');
-    expect(pending.body?.startsWith('Aprovação pendente: ')).toBe(true);
-    expect(pending.approvalId).toBe(String((await world.approvalOf(asking))!.id));
-    await world.conversations.stop({ sessionId: session.id });
+  it('evento antigo do Chat geral (sem agente, sem tela para abrir) é inválido: sem título, corpo nem id de aprovação', async () => {
+    const session = await createLegacyChatSession(world.pool);
+    const asking = (await seedLegacyChatApproval({ pool: world.pool, sessionId: session, input: '[gmail] enviar', queuePush: true })).runId;
+    const pending = await eventOf(asking, 'approval_pending');
+    expect(await checkOne(pending)).toEqual({ id: pending, valid: false });
   });
 });
 
 describe('A4: com a chave desligada, ou com o evento inválido, a conferência não devolve conteúdo', () => {
-  it('cada chave vale só para a sua origem: bots desligada deixa o Chat geral com conteúdo, e vice-versa; desligada não leva título, corpo nem id de aprovação', async () => {
+  it('a chave desligada não leva título, corpo nem id de aprovação, e religada volta a levar', async () => {
     const bot = await world.createBot({ name: 'Bot das chaves' });
     await world.releaseConnectorAccounts(bot);
     const runId = await world.send(bot, '[gmail] enviar');
     await world.waitForStatus(runId, 'waiting_approval');
-    const session = await new GeneralChatService({ pool: world.pool }).create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    const chatRun = (await world.conversations.send({ sessionId: session.id }, 'oi')).id;
-    await world.waitForStatus(chatRun, 'completed');
     const botEvent = await eventOf(runId, 'approval_pending');
-    const chatEvent = await eventOf(chatRun, 'run_completed');
 
-    await push.setContent('bots', false, ORIGIN);
-    const botOff = await checkOne(botEvent);
-    expect(botOff).toEqual({ id: botEvent, valid: true });
-    expect((await checkOne(chatEvent)).title).toBe('Chat geral');
+    await push.setContent(false, ORIGIN);
+    expect(await checkOne(botEvent)).toEqual({ id: botEvent, valid: true });
 
-    await push.setContent('bots', true, ORIGIN);
-    await push.setContent('general_chat', false, ORIGIN);
+    await push.setContent(true, ORIGIN);
     expect((await checkOne(botEvent)).approvalId).toBeTruthy();
-    expect(await checkOne(chatEvent)).toEqual({ id: chatEvent, valid: true });
   });
 
   it('o evento que não vale mais (conversa lida, silenciado) e o id desconhecido voltam só { id, valid: false }, sem conteúdo', async () => {
@@ -262,8 +242,8 @@ describe('A5: o texto da conversa entregue num aviso não aparece no payload do 
     // A conferência (o único canal do texto) o traz de fato: a prova abaixo não é vazia.
     const check = await checkOne(await eventOf(runId, 'run_completed'));
     expect(check.body).toBe(`${marker} e o resto da resposta`);
-    await push.setContent('bots', false, ORIGIN);
-    await push.setContent('bots', true, ORIGIN);
+    await push.setContent(false, ORIGIN);
+    await push.setContent(true, ORIGIN);
 
     const fcmPayload = JSON.stringify(world.upstreams.fcmMessages.map((message) => message.message));
     const audit = JSON.stringify((await world.pool.query('SELECT * FROM audit_log')).rows);
@@ -277,23 +257,22 @@ describe('A5: o texto da conversa entregue num aviso não aparece no payload do 
   });
 });
 
-describe('interruptores "Mostrar conteúdo"', () => {
-  it('nascem ligados, mudam por origem, são idempotentes e só uma mudança real vai para a auditoria (com o booleano e a origem, nada mais)', async () => {
-    expect(await push.contentSettings()).toEqual({ bots: true, generalChat: true });
+describe('interruptor "Mostrar conteúdo"', () => {
+  it('nasce ligado, é idempotente e só uma mudança real vai para a auditoria (com o booleano, nada mais)', async () => {
+    expect(await push.contentSettings()).toEqual({ enabled: true });
     const audits = async () => (await world.pool.query<{ target: string; details: unknown; actor: string }>("SELECT target, details, actor FROM audit_log WHERE action = 'push.content_set' ORDER BY id")).rows;
     const before = (await audits()).length;
 
-    expect(await push.setContent('bots', false, ORIGIN)).toEqual({ bots: false, generalChat: true });
-    expect(await push.setContent('bots', false, ORIGIN)).toEqual({ bots: false, generalChat: true }); // repetir não muda nem audita de novo
-    expect(await push.setContent('general_chat', false, ORIGIN)).toEqual({ bots: false, generalChat: false });
-    expect(await push.setContent('bots', true, ORIGIN)).toEqual({ bots: true, generalChat: false });
+    expect(await push.setContent(false, ORIGIN)).toEqual({ enabled: false });
+    expect(await push.setContent(false, ORIGIN)).toEqual({ enabled: false }); // repetir não muda nem audita de novo
+    expect(await push.setContent(true, ORIGIN)).toEqual({ enabled: true });
 
     const rows = (await audits()).slice(before);
     expect(rows).toEqual([
       { target: 'bots', details: { enabled: false }, actor: 'owner' },
-      { target: 'general_chat', details: { enabled: false }, actor: 'owner' },
       { target: 'bots', details: { enabled: true }, actor: 'owner' },
     ]);
-    expect(await push.contentSettings()).toEqual({ bots: true, generalChat: false });
+    // A coluna do antigo Chat geral fica no banco até a limpeza C4 e o interruptor nunca a toca.
+    expect((await world.pool.query('SELECT push_content_general_chat FROM app_settings')).rows).toEqual([{ push_content_general_chat: true }]);
   });
 });

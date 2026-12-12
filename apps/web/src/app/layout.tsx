@@ -13,7 +13,7 @@ import appIcons from '@/lib/app-icons.json';
 
 export const metadata: Metadata = {
   title: { default: 'Aion', template: '%s · Aion' },
-  description: 'Bots autônomos para uso pessoal.',
+  description: 'Agentes autônomos para uso pessoal.',
   robots: { index: false, follow: false },
   // O manifesto vem de `manifest.ts`; os arquivos ficam em `public/icons` e saem dos SVG de `docs/identidade/assets/Icones` por
   // `tests/support/generate-app-icons.mjs`. O ícone do app (apple-touch, manifesto) e o favicon são a estrela chapada da marca sobre tinta (ID-03, desde

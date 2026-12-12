@@ -31,9 +31,6 @@ export function botAccountsLoadOf(response: BotConnectorAccountsResponse): BotAc
   return response.configured ? { status: 'ready', accounts: response.accounts } : { status: 'not-configured' };
 }
 
-/** Caminho da única tela onde a liberação se edita. */
-const CONNECTIONS_HREF = '/configuracoes/conexoes';
-
 /** Uma conta: o nome (ou o rótulo, que já traz o app) e, quando há nome do dono, o app logo abaixo; o estado à direita no desktop e abaixo no celular (o selo é o da tela de Conexões). */
 function AccountRow({ account }: { account: Account }) {
   return (
@@ -54,14 +51,15 @@ export function BotConnectorAccountsView({ load, onRetry }: { load: BotAccountsL
   return (
     <>
       <p className="text-sm text-muted">
-        Contas do Composio que este bot pode usar. Para liberar, revogar ou dar nome a uma conta, use{' '}
-        <Link href={CONNECTIONS_HREF} className="underline">
+        Contas do Composio que este agente pode usar. Para liberar, revogar ou dar nome a uma conta, use{' '}
+        {/* Só a query: a seção Conexões do modal abre sobre a tela atual (a vista é pura, sem ler a URL). */}
+        <Link href="?config=conexoes" scroll={false} className="underline">
           Configurações → Conexões
         </Link>
         .
       </p>
-      {load.status === 'loading' ? <div role="status" aria-busy="true" aria-label="Carregando contas do bot" className="h-11 animate-pulse rounded-md bg-surface" /> : null}
-      {load.status === 'not-configured' ? <p className="text-sm text-muted">Conecte o Composio para poder liberar contas a este bot.</p> : null}
+      {load.status === 'loading' ? <div role="status" aria-busy="true" aria-label="Carregando contas do agente" className="h-11 animate-pulse rounded-md bg-surface" /> : null}
+      {load.status === 'not-configured' ? <p className="text-sm text-muted">Conecte o Composio para poder liberar contas a este agente.</p> : null}
       {load.status === 'error' ? (
         <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
           <p>{load.message}</p>
@@ -71,7 +69,7 @@ export function BotConnectorAccountsView({ load, onRetry }: { load: BotAccountsL
         </div>
       ) : null}
       {load.status === 'ready' && load.accounts.length === 0 ? (
-        <p className="text-sm text-muted">Nenhuma conta liberada a este bot. Sem conta liberada, ele não usa o Composio.</p>
+        <p className="text-sm text-muted">Nenhuma conta liberada a este agente. Sem conta liberada, ele não usa o Composio.</p>
       ) : null}
       {load.status === 'ready' && load.accounts.length > 0 ? (
         <ul className="flex flex-col">

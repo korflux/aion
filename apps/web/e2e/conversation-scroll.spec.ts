@@ -1,6 +1,5 @@
 // Rolagem única da conversa (phase 9, T13): com a conversa maior que a tela, só o log ("Conversa") rola; o <main> do shell não ganha uma segunda barra
-// de rolagem. Vale para o bot e para o Chat geral, que usam o mesmo `Thread`. A regressão vinha dos elementos absolutos das mensagens (os `sr-only` das
-// ações) escapando do recorte do log (ver `thread.tsx`).
+// de rolagem. A regressão vinha dos elementos absolutos das mensagens (os `sr-only` das ações) escapando do recorte do log (ver `thread.tsx`).
 import type { Page, TestInfo } from '@playwright/test';
 import { apiHeaders, ensureCredential, expect, ORIGIN, test, uniqueBotName } from './support/fixtures';
 
@@ -39,20 +38,8 @@ test('conversa longa do bot rola só no log, sem rolagem no <main>, no desktop e
   test.setTimeout(120_000);
   await ensureCredential(page, 'provider', 'valid-e2e-scroll-1111');
   const headers = await apiHeaders(page);
-  const created = await page.context().request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Rolagem'), color: '#60A5FA', instructions: '', model: 'opencode/deepseek-v4.1-flash', effort: null, stepLimit: 25 } });
+  const created = await page.context().request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Rolagem'), color: '#60A5FA', model: 'opencode/deepseek-v4.1-flash', effort: null, stepLimit: 25 } });
   expect(created.status(), await created.text()).toBe(201);
   const { id } = await created.json();
   await expectSingleScroll(page, info, `/bots/${id}`, 'bot');
-});
-
-test('conversa longa do Chat geral rola só no log, sem rolagem no <main>, no desktop e no celular', async ({ page }, info) => {
-  test.setTimeout(120_000);
-  await ensureCredential(page, 'provider', 'valid-e2e-scroll-1111');
-  const headers = await apiHeaders(page); const request = page.context().request;
-  const created = await request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-  expect(created.status(), await created.text()).toBe(201);
-  const { id } = await created.json();
-  // Modelo da própria sessão: o teste não depende do padrão do Chat geral configurado por outros specs.
-  expect((await request.patch(`${ORIGIN}/api/chat/sessions/${id}/conversation`, { headers, data: { model: 'opencode/deepseek-v4.1-flash', effort: null } })).status()).toBe(200);
-  await expectSingleScroll(page, info, `/chat/${id}`, 'chat');
 });

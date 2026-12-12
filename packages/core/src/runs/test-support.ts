@@ -1,7 +1,7 @@
 // Apoio dos testes das execuções (T6): um mundo completo e descartável com PostgreSQL real, o provedor falso e os serviços de
 // verdade (bots, modelos, conversa e motor de execução), com tempos curtos no motor para provar cada limite sem esperar.
 // Só testes importam este arquivo; ele não sai no bundle de produção (nada em `src/index.ts` o exporta).
-import type { Bot, BotCreate, ContextWindowTokens } from '@aion/shared';
+import { providerOfModel, type Bot, type BotCreate, type ContextWindowTokens } from '@aion/shared';
 import { inject } from 'vitest';
 import { ApprovalService } from '../approvals/service';
 import { BotService } from '../bots/service';
@@ -10,7 +10,7 @@ import { ConnectorAccountService } from '../credentials/accounts';
 import { DomainError } from '../errors';
 import { createComposioClient } from '../credentials/composio';
 import { createParallelClient } from '../credentials/parallel';
-import { createAnthropicClient } from '../credentials/anthropic';
+import { createAnthropicClient, type AnthropicClient } from '../credentials/anthropic';
 import { createCreditsState } from '../credentials/credits-state';
 import { createOpenCodeGoClient, type ProviderClient } from '../credentials/opencode-go';
 import { CredentialService } from '../credentials/service';
@@ -57,6 +57,8 @@ export async function waitFor<T>(description: string, probe: () => Promise<T | n
  * Provedor REAL no mundo de teste (phase 15, passo 3): o cliente já montado pelo chamador (com o prazo de chamada que ele escolher e, no banco de testes com modelo real, o
  * guarda de gasto por cima), a chave e o modelo. A chave é gravada cifrada SEM a validação do serviço de credenciais (que faria uma chamada de chat paga por mundo) e o
  * perfil do modelo é gravado como testado no protocolo `chat_completions`, o que o `deepseek-v4.1-flash` usa; a listagem de modelos (GET /models) continua real e gratuita.
+ * Modelo `anthropic/...` (o Haiku 5.5 do banco de testes, `--model`): o cliente é o da Anthropic, a chave entra como a credencial `anthropic`, o perfil nasce no protocolo `messages` e o
+ * OpenCode Go segue o falso, com a chave falsa de sempre.
  */
 export interface RealModelOptions {
   provider: ProviderClient;
@@ -84,13 +86,13 @@ export interface RunsWorldOptions {
    */
   python?: { url: string; token: string; requestTimeoutMs?: number; maxTotalBytes?: number };
   /**
-   * Catálogo fixo (`RunEngineOptions.coreCatalog`): as mais usadas na lista do bot (`DEFAULT_MOST_USED`) e as core do Chat geral. O PADRÃO É FALSO nos testes (o bot publica só as portas): com ele o catálogo base passa de 20k bytes e, na janela
+   * Catálogo fixo (`RunEngineOptions.coreCatalog`): as mais usadas na lista do bot (`DEFAULT_MOST_USED`). O PADRÃO É FALSO nos testes (o bot publica só as portas): com ele o catálogo base passa de 20k bytes e, na janela
    * pequena (64k) sem calibração dos mundos de teste, as provas de pressão de contexto deixariam de medir o que se propõem. Quem testa o catálogo core liga aqui
    * (e escolhe a janela do bot).
    */
   coreCatalog?: boolean;
   /**
-   * Janela de contexto global (bots e Chat geral) do mundo. O PADRÃO DO MUNDO DE TESTE É 64k (`TEST_WORLD_CONTEXT_WINDOW`), NÃO o do produto (256k desde a migration
+   * Janela de contexto global dos agentes do mundo. O PADRÃO DO MUNDO DE TESTE É 64k (`TEST_WORLD_CONTEXT_WINDOW`), NÃO o do produto (256k desde a migration
    * 0046, `DEFAULT_CONTEXT_WINDOW`): as provas de pressão de contexto (compactação, resumo, orçamento) foram calibradas para uma janela pequena, onde o limiar de
    * 90% se alcança com poucos KB de histórico sintético, e o padrão do produto já mudou mais de uma vez. Quem precisa de outra janela a fixa aqui;
    * `'product'` não grava nada e deixa o padrão real do banco (a prova do próprio padrão e da migration). 64k é a menor opção do produto (o 32k saiu na phase 11).
@@ -124,12 +126,14 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
   const database: TestDatabase = await createTestDatabase(adminDatabaseUrl ?? inject('adminDatabaseUrl'));
   const pool: Pool = createPool(database.url, { applicationName: 'runs-test', max: 20 });
   await migrateTestDatabase(pool);
-  if (contextWindow !== 'product') await pool.query('UPDATE app_settings SET bot_context_window_tokens = $1, general_chat_context_window_tokens = $1', [contextWindow]);
+  if (contextWindow !== 'product') await pool.query('UPDATE app_settings SET bot_context_window_tokens = $1', [contextWindow]);
   const upstreams: FakeUpstreams = await startFakeUpstreams();
   const logger = customLogger ?? createLogger({ level: 'silent', name: 'runs-test' });
-  // O cliente de chat é o roteador por provedor (como no worker): `opencode/...` vai ao OpenCode Go (o falso, ou o real do `realModel`) e `anthropic/...` à Anthropic falsa.
-  const opencode: ProviderClient = realModel?.provider ?? createOpenCodeGoClient({ baseUrl: upstreams.opencodeGoBaseUrl, chatTimeoutMs: 15_000 });
-  const anthropic = createAnthropicClient({ baseUrl: upstreams.anthropicBaseUrl, chatTimeoutMs: 15_000 });
+  // O cliente de chat é o roteador por provedor (como no worker): `opencode/...` vai ao OpenCode Go e `anthropic/...` à Anthropic, cada um falso ou o real do `realModel`, pelo prefixo do modelo dele.
+  const realAnthropic = realModel !== undefined && providerOfModel(realModel.model) === 'anthropic';
+  const opencode: ProviderClient = (!realAnthropic ? realModel?.provider : undefined) ?? createOpenCodeGoClient({ baseUrl: upstreams.opencodeGoBaseUrl, chatTimeoutMs: 15_000 });
+  // O cliente real da Anthropic chega embrulhado (o guarda de gasto do banco), que repassa a listagem dele: os itens trazem `max_input_tokens` e `max_tokens` como o catálogo da Anthropic exige.
+  const anthropic: AnthropicClient = (realAnthropic ? (realModel.provider as AnthropicClient) : undefined) ?? createAnthropicClient({ baseUrl: upstreams.anthropicBaseUrl, chatTimeoutMs: 15_000 });
   const provider: ProviderClient = createProviderRouter({ opencode, anthropic, creditsState: createCreditsState(pool, logger) });
   const connector = createComposioClient({ baseUrl: upstreams.composioBaseUrl });
   const webSearch = createParallelClient({ baseUrl: upstreams.parallelBaseUrl, ...(typeof withWebSearch === 'object' ? withWebSearch : {}) });
@@ -154,19 +158,33 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
   const scheduler = new RoutineScheduler({ pool, logger, now });
   if (realModel) {
     // Sem `credentials.save`: a validação do serviço faz uma chamada de chat paga por mundo. A chave entra cifrada como o serviço a gravaria, e o perfil nasce testado.
+    const [kind, purpose, protocol] = realAnthropic ? ['anthropic', 'anthropic-key', 'messages'] : ['provider', 'provider-key', 'chat_completions'];
     await pool.query(
-      `INSERT INTO credentials (kind, secret_sealed, masked, created_at, updated_at) VALUES ('provider', $1, $2, now(), now())`,
-      [sealSecret(MASTER_KEY, 'provider-key', realModel.apiKey), `••••${realModel.apiKey.slice(-4)}`],
+      `INSERT INTO credentials (kind, secret_sealed, masked, created_at, updated_at) VALUES ($1, $2, $3, now(), now())`,
+      [kind, sealSecret(MASTER_KEY, purpose, realModel.apiKey), `••••${realModel.apiKey.slice(-4)}`],
     );
+    if (realAnthropic) await credentials.save('provider', 'valid-key-1111', ORIGIN);
     await pool.query(
-      `INSERT INTO model_profiles (model_id, test_status, test_protocol, effort_levels, tested_at, created_at, updated_at) VALUES ($1, 'ok', 'chat_completions', '{}', now(), now(), now())`,
-      [realModel.model],
+      `INSERT INTO model_profiles (model_id, test_status, test_protocol, effort_levels, tested_at, created_at, updated_at) VALUES ($1, 'ok', $2, '{}', now(), now(), now())`,
+      [realModel.model, protocol],
     );
   } else {
     await credentials.save('provider', 'valid-key-1111', ORIGIN);
   }
 
   let created = 0;
+  /** Troca o texto da Alma do bot pelo banco, subindo a versão e registrando-a no histórico, como uma gravação do dono. */
+  async function writeSoul(botId: string, content: string): Promise<void> {
+    const updated = await pool.query<{ version: number }>(
+      "UPDATE bot_souls SET content = $2, version = version + 1, updated_at = now(), updated_by = 'owner' WHERE bot_id = $1 RETURNING version",
+      [botId, content],
+    );
+    await pool.query(
+      "INSERT INTO memory_versions (bot_id, document, version, content, author, added, removed, created_at) VALUES ($1, 'soul', $2, $3, 'owner', $4, 0, now())",
+      [botId, updated.rows[0]!.version, content, content.split('\n').length],
+    );
+  }
+
   return {
     pool,
     upstreams,
@@ -207,14 +225,18 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
       return upstreams.requests.filter((request) => request.service === 'parallel' && request.body !== undefined);
     },
 
-    /** Bot novo com o modelo `opencode/glm-5.1` (chat/completions, com ferramenta) por padrão; `overrides` sobrescreve qualquer campo. */
-    async createBot(overrides: Partial<BotCreate> = {}): Promise<Bot> {
+    /**
+     * Bot novo com o modelo `opencode/glm-5.1` (chat/completions, com ferramenta) por padrão; `overrides` sobrescreve qualquer campo. `soul` grava o texto da Alma
+     * como versão 1 do dono, como o dono a escreveria na tela (o bloco "Regras do agente" do pedido); sem ele a Alma nasce vazia.
+     */
+    async createBot({ soul, ...overrides }: Partial<BotCreate> & { soul?: string } = {}): Promise<Bot> {
       created += 1;
-      return bots.create(
-        { name: `Bot ${created}`, color: '#60A5FA', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25, ...overrides },
-        ORIGIN,
-      );
+      const bot = await bots.create({ name: `Bot ${created}`, color: '#60A5FA', model: 'opencode/glm-5.1', effort: null, stepLimit: 25, ...overrides }, ORIGIN);
+      if (soul !== undefined && soul !== '') await writeSoul(bot.id, soul);
+      return bot;
     },
+
+    writeSoul,
 
     /** A linha do tempo completa do bot (inclusive descartadas), em ordem. */
     async timeline(bot: Bot): Promise<TimelineEntry[]> {
@@ -295,10 +317,9 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
      * phase 4 o envio de verdade, com execução ativa, vira complemento (CONV-03); a fila atrás da ativa continua existindo (rotinas, mensagens
      * enviadas antes de a anterior começar), e os testes da fila a montam por aqui sem depender do instante em que o motor reivindica a anterior.
      */
-    async enqueue(owner: Bot | { sessionId: string }, text: string): Promise<string> {
-      const botId = 'sessionId' in owner ? null : owner.id;
-      const conversationId = 'sessionId' in owner ? owner.sessionId : await conversations.conversationIdOf(owner.id);
-      return (await withTransaction(pool, (tx) => queueRun(tx, { botId, conversationId, input: text, at: (now ?? (() => new Date()))(), enforceLimit: true }))).id;
+    async enqueue(owner: Bot, text: string): Promise<string> {
+      const conversationId = await conversations.conversationIdOf(owner.id);
+      return (await withTransaction(pool, (tx) => queueRun(tx, { botId: owner.id, conversationId, input: text, at: (now ?? (() => new Date()))(), enforceLimit: true }))).id;
     },
 
     /** Corpos das chamadas de chat do motor (as que trazem instruções de sistema), na ordem em que chegaram. */

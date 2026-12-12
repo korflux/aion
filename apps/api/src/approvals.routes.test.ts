@@ -89,7 +89,6 @@ async function createBot(): Promise<string> {
   const created = await call('POST', '/api/bots', {
     name: `Bot ${Math.random().toString(36).slice(2, 8)}`,
     color: '#60A5FA',
-    instructions: '',
     model: 'opencode/glm-5.1',
     effort: null,
     stepLimit: 25,
@@ -488,6 +487,41 @@ describe('resposta pela notificação (phase 16)', () => {
     expect(race.map((response) => response.statusCode).sort()).toEqual([200, 409]);
     expect(await auditOf(opposite.card.approvalId as string)).toHaveLength(1);
     await idle(oppositeBot);
+  });
+});
+
+describe('histórico de aprovações do agente (A7)', () => {
+  it('lista só as resolvidas do agente, mais recentes primeiro, sem argumentos da ação; a borda recusa agente ausente, id inválido e campo extra', async () => {
+    expect((await call('POST', '/api/credentials/provider', { key: PROVIDER_KEY })).statusCode).toBe(200);
+    expect((await call('POST', '/api/credentials/connector', { key: CONNECTOR_KEY })).statusCode).toBe(200);
+    const botId = await createBot();
+    const otherId = await createBot();
+    const first = await askAndWaitForCard(botId, '[gmail] envie o relatório');
+    expect(json<{ items: unknown[]; nextCursor: string | null }>(await call('GET', `/api/approvals?botId=${botId}`))).toEqual({ items: [], nextCursor: null });
+    expect((await call('POST', `/api/approvals/${first.card.approvalId}/respond`, { decision: 'deny' })).statusCode).toBe(200);
+    expect((await call('POST', `/api/bots/${botId}/messages`, { content: '[gmail] envie de novo' })).statusCode).toBe(201);
+    const second = { card: await waitFor('segundo cartão pendente', async () => (await snapshotOf(botId)).items.find((item) => item.card?.type === 'approval' && item.card.status === 'pending')?.card ?? null) };
+    expect((await call('POST', `/api/approvals/${second.card.approvalId}/respond`, { decision: 'allow_once' })).statusCode).toBe(200);
+
+    const history = json<{ items: { id: string; status: string; decision: string | null; actionLabel: string; decidedAt: string; messageId: string | null }[]; nextCursor: string | null }>(
+      await call('GET', `/api/approvals?botId=${botId}`),
+    );
+    expect(history.items.map((item) => [item.id, item.status, item.decision])).toEqual([[second.card.approvalId, 'approved', 'allow_once'], [first.card.approvalId, 'denied', 'deny']]);
+    expect(history.items[0]).toMatchObject({ actionLabel: 'Send Email · Gmail', messageId: expect.any(String) });
+    expect(JSON.stringify(history)).not.toContain('dono@example.com');
+    expect(history.nextCursor).toBeNull();
+    // O cursor desloca a página: depois da mais recente, só a primeira.
+    expect(json<{ items: { id: string }[] }>(await call('GET', `/api/approvals?botId=${botId}&cursor=${second.card.approvalId}`)).items.map((item) => item.id)).toEqual([first.card.approvalId]);
+    // Outro agente não vê o histórico deste; o cursor de outro agente não serve de âncora.
+    expect(json<{ items: unknown[] }>(await call('GET', `/api/approvals?botId=${otherId}`)).items).toEqual([]);
+    expect(json<{ items: unknown[] }>(await call('GET', `/api/approvals?botId=${otherId}&cursor=${second.card.approvalId}`)).items).toEqual([]);
+
+    for (const query of ['', '?botId=nao-e-uuid', `?botId=${botId}&cursor=abc`, `?botId=${botId}&status=pending`]) {
+      const bad = await call('GET', `/api/approvals${query}`);
+      expect([query, bad.statusCode, errorOf(bad).code]).toEqual([query, 422, 'VALIDATION_FAILED']);
+    }
+    const anonymous = await api.app.inject({ method: 'GET', url: `/api/approvals?botId=${botId}`, headers: { origin: ORIGIN }, remoteAddress: CLIENT_IP });
+    expect(anonymous.statusCode).toBe(401);
   });
 });
 

@@ -1,8 +1,8 @@
 'use client';
 
-// "Execuções recentes" de Configurações → Atividade e arquivos (F15, A14; phase 5, T4): as execuções de todos os bots e do chat geral, com origem, estado
-// e horário. É um ÍNDICE: cada item leva ao cartão na conversa do dono (bot ou sessão do chat geral). As aprovações pendentes ("Aguardando você") saíram
-// daqui na phase 5 e vivem no topo de Aprovações (`approvals/pending-section.tsx`); a aprovação é respondida na conversa, nunca aqui.
+// "Execuções recentes" de Configurações → Atividade e armazenamento (F15, A14; phase 5, T4): as execuções de todos os agentes, com origem, estado
+// e horário. É um ÍNDICE: cada item leva ao cartão na conversa do agente. As aprovações pendentes ("Aguardando você") não ficam
+// aqui: estão no Início e na aba Aprovações do perfil de cada agente; a aprovação é respondida na conversa, nunca aqui.
 // A única ação direta é "Parar" numa execução ativa (a mesma de F7).
 //
 // Dados: `GET /api/activities` (a primeira página traz também as pendências, que esta tela ignora; "Carregar mais" traz as execuções seguintes por cursor). A tela

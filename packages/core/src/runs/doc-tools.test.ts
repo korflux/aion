@@ -4,7 +4,7 @@
 //   A13, A14      bot sem acesso recebe a resposta de um id inexistente (sem aprovação, cartão nem título gravado); excluir pede aprovação e o resultado não leva o título;
 //   A35           o cartão da aprovação de exclusão grava o título lido no servidor (nunca o do argumento), antes e depois da resposta;
 //   A21           leitura paginada: cada página cabe nos 12.000 do pedido, na moldura não confiável, e as páginas em sequência devolvem o texto inteiro;
-//   A22, A23, A24 catálogo opcional (nenhuma doc_* sem carregar, entram no fim da lista), Chat geral sem doc_* nem table_*, turno de sistema igual (a linha do guia: `context.test.ts`);
+//   A22, A23, A24 catálogo opcional (nenhuma doc_* sem carregar, entram no fim da lista), turno de sistema igual (a linha do guia: `context.test.ts`);
 //   A32           listar versões e restaurar, pelo bot, com versão esperada;
 //   A33, A34      revogar o compartilhamento tira do pedido a leitura anterior; `search_history` e `read_activity` tratam doc_* como qualquer ferramenta.
 // Mais a retomada: a exclusão repetida devolve o resultado gravado (recibo) e a evidência da atividade de exclusão sai sem o doc excluído.
@@ -12,7 +12,6 @@ import { randomUUID } from 'node:crypto';
 import { DOC_ACTIONS, DOC_READ_PAGE_CHARS, approvalCardSchema, countChars, type Bot } from '@aion/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { DocService } from '../docs';
-import { GeneralChatService } from '../general-chat/service';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
 import { tableMarker } from '../testing/fake-upstreams';
 import { activityReadTool } from './activity-read';
@@ -20,7 +19,6 @@ import { RESULT_PROMPT_MAX_CHARS, resultForModel, type ContextRow } from './cont
 import { DOC_DELETE_TOOL, DOC_READ_TOOL, DOC_RESULT_MAX_CHARS, docTools } from './doc-tools';
 import { searchHistoryTool } from './search-history';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from './test-support';
-import { CORE_TOOLS } from './tool-discovery';
 import { ToolFailure, type ToolContext, type ToolHandler } from './tools';
 
 const owner = { kind: 'owner' } as const;
@@ -508,23 +506,6 @@ describe('catálogo (A22, A23, TOOL-01)', () => {
     for (const schema of opened) expect(schema).toEqual(docTools.find((tool) => tool.definition.name === schema.name)!.definition);
   });
 
-  it('o Chat geral não recebe doc_* nem table_*: nem no pedido, nem no índice de discover_tools, e carregar ou chamar uma delas é recusado', async () => {
-    const ref = { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id };
-    await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
-    const seen = script((index) => (index === 0 ? callOf('discover_tools', { names: ['doc_list'] }) : index === 1 ? callOf('doc_list', {}) : textOf('Pronto.')));
-    const run = (await world.conversations.send(ref, 'oi')).id;
-    await world.waitForStatus(run, 'completed');
-    for (const request of seen) {
-      expect(names(request).filter((name) => /^(doc|table)_/u.test(name))).toEqual([]);
-      expect(request.tools!.find((tool) => tool.name === 'discover_tools')!.description).not.toMatch(/\b(doc|table)_[a-z]/u);
-    }
-    const activities = (await world.pool.query<{ status: string; content: string }>("SELECT status, content FROM messages WHERE run_id = $1 AND kind = 'activity' ORDER BY id", [run])).rows;
-    // A21: as duas falhas chegam no envelope único {code, message}; a segunda cita o nome e o caminho certo (A16).
-    expect(activities.map((activity) => [activity.status, JSON.parse(activity.content) as { code: string; message: string }])).toEqual([
-      ['failed', { code: 'TOOL_FAILED', message: 'Ferramenta não disponível neste catálogo. A seleção anterior foi preservada.' }],
-      ['failed', { code: 'TOOL_NOT_FOUND', message: expect.stringContaining('doc_list') }],
-    ]);
-  });
 });
 
 describe('proveniência e retomada (A33, A34)', () => {
@@ -688,11 +669,11 @@ describe('definições das ferramentas', () => {
     doc_delete: { docId: randomUUID(), operationId: randomUUID() },
   };
 
-  it('nove ferramentas só de bot e opcionais (fora das core); só a exclusão pede aprovação, na categoria aion_doc_delete', () => {
+  it('nove ferramentas internas; só a exclusão pede aprovação, na categoria aion_doc_delete', () => {
     expect(docTools.map((tool) => tool.definition.name)).toEqual(Object.keys(sampleArguments));
     for (const tool of docTools) {
       const { name } = tool.definition;
-      expect([name, tool.botOnly, tool.core, tool.external, CORE_TOOLS.has(name)]).toEqual([name, true, undefined, false, false]);
+      expect([name, tool.external]).toEqual([name, false]);
       expect([name, tool.approvalRequired === true]).toEqual([name, name === DOC_DELETE_TOOL]);
       // O modelo nunca escolhe o bot (nem os bots do doc): o servidor os lê da execução.
       const properties = Object.keys((tool.definition.parameters as { properties?: Record<string, unknown> }).properties ?? {});
@@ -707,7 +688,7 @@ describe('definições das ferramentas', () => {
     for (const tool of docTools) {
       const { name, description } = tool.definition;
       const first = description.split(/\.\s/u)[0]!;
-      expect(first.length).toBeLessThanOrEqual(140); // o índice de discover_tools corta a frase em 140
+      expect(first.length).toBeLessThanOrEqual(140); // frase curta: vira o rótulo da atividade
       expect(first).not.toMatch(/\b(etc|ex|p\. ex|i\.e|e\.g)$/iu);
       expect(first.length).toBeGreaterThan(20);
       // A exclusão, como as destrutivas de tabela, mostra o rótulo da AÇÃO (o mesmo do cartão de aprovação); as demais, a primeira frase da descrição.

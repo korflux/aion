@@ -35,12 +35,12 @@ const ERASED = [
   'A conversa e todas as mensagens',
   'As execuções e as aprovações',
   'A memória e o histórico de versões',
-  'As rotinas e o histórico delas',
-  'As regras de aprovação deste bot',
+  'As tarefas e o histórico delas',
+  'As regras de aprovação deste agente',
 ] as const;
 
 /** Mensagem para qualquer falha sem texto próprio (inclui rede e prazo): a exclusão é uma transação, então nada ficou pela metade. */
-const DELETE_FAILED = 'Não foi possível excluir o bot. Nada foi apagado.';
+const DELETE_FAILED = 'Não foi possível excluir o agente. Nada foi apagado.';
 
 /**
  * Texto do popup para cada falha da exclusão. As recusas conhecidas já chegam do servidor com a frase segura do registro de erros
@@ -111,7 +111,7 @@ export function DeleteBotDialog({ botId, botName, color }: DeleteBotDialogProps)
     }
     // Sucesso: `busy` fica ligado até a navegação desmontar o editor, para o botão não poder ser acionado de novo.
     setOpen(false);
-    toast('Bot excluído');
+    toast('Agente excluído');
     router.push('/bots');
   }
 
@@ -138,13 +138,13 @@ export function DeleteBotDialog({ botId, botName, color }: DeleteBotDialogProps)
             ))}
           </ul>
           <p id={`${ids}-aviso`} className="mt-3 text-xs text-danger">
-            Não há como desfazer. O registro de auditoria permanece, sem o nome do bot.
+            Não há como desfazer. O registro de auditoria permanece, sem o nome do agente.
           </p>
-          <p className="mt-3 text-sm text-muted">As tabelas serão mantidas, e os docs também. Continuarão disponíveis em Artefatos.</p>
+          <p className="mt-3 text-sm text-muted">As tabelas serão mantidas, e os docs também. Os que ficarem sem agente aparecem em Configurações → Atividade e armazenamento.</p>
 
           <div className="mt-5">
             <Label htmlFor={`${ids}-nome`}>
-              Digite o nome do bot para confirmar{' '}
+              Digite o nome do agente para confirmar{' '}
               <span className="font-mono text-[13px]/5 font-normal whitespace-pre-wrap">{botName}</span>
             </Label>
             <Input

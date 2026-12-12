@@ -87,7 +87,7 @@ export function BotsPanel() {
 
   if (status === 'idle' || (status === 'loading' && bots.length === 0)) {
     return (
-      <div role="status" aria-busy="true" aria-label="Carregando bots" className="flex flex-col gap-0.5">
+      <div role="status" aria-busy="true" aria-label="Carregando agentes" className="flex flex-col gap-0.5">
         {[0, 1, 2].map((row) => (
           <BotRowSkeleton key={row} />
         ))}
@@ -98,7 +98,7 @@ export function BotsPanel() {
   if (status === 'error' && bots.length === 0) {
     return (
       <div className="flex flex-col items-start gap-2 px-3 py-2">
-        <p className="text-sm text-danger">Não foi possível carregar os bots.</p>
+        <p className="text-sm text-danger">Não foi possível carregar os agentes.</p>
         <button
           type="button"
           onClick={() => void refreshBots()}
@@ -110,18 +110,18 @@ export function BotsPanel() {
     );
   }
 
-  if (bots.length === 0) return <p className="px-3 py-2 text-sm text-subtle">Nenhum bot ainda.</p>;
+  if (bots.length === 0) return <p className="px-3 py-2 text-sm text-subtle">Nenhum agente ainda.</p>;
 
   return (
     <>
       {active.length > 0 ? (
-        <ul aria-label="Bots" className="flex flex-col gap-0.5">
+        <ul aria-label="Agentes" className="flex flex-col gap-0.5">
           {active.map((bot) => (
             <BotLink key={bot.id} bot={bot} current={isCurrent(bot)} />
           ))}
         </ul>
       ) : (
-        <p className="px-3 py-2 text-sm text-subtle">Nenhum bot ativo.</p>
+        <p className="px-3 py-2 text-sm text-subtle">Nenhum agente ativo.</p>
       )}
 
       {archived.length > 0 ? (
@@ -137,7 +137,7 @@ export function BotsPanel() {
             Arquivados
             <span className="ml-auto font-normal normal-case">{archived.length}</span>
           </button>
-          <ul id="bots-arquivados" hidden={!archivedOpen} aria-label="Bots arquivados" className="mt-0.5 flex flex-col gap-0.5">
+          <ul id="bots-arquivados" hidden={!archivedOpen} aria-label="Agentes arquivados" className="mt-0.5 flex flex-col gap-0.5">
             {archived.map((bot) => (
               <BotLink key={bot.id} bot={bot} current={isCurrent(bot)} />
             ))}

@@ -55,7 +55,7 @@ async function newBot(name: string): Promise<{ botId: string; conversationId: st
   return { botId, conversationId: conversation.rows[0]!.id };
 }
 
-/** Sessão do Chat geral (conversa sem bot); o id é o mesmo para a web e para o core. */
+/** Sessão antiga do Chat geral (conversa sem bot, no banco até a limpeza C4): a presença não a aceita mais. */
 async function newChat(): Promise<string> {
   return (await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES ($1) RETURNING id', [now])).rows[0]!.id;
 }
@@ -70,8 +70,7 @@ async function addMessages(conversationId: string, count: number): Promise<strin
   return created.rows.map((row) => row.id).sort((a, b) => Number(a) - Number(b));
 }
 
-const bot = (botId: string, extra: Partial<PresenceUpdate> = {}): PresenceUpdate => ({ conversationKind: 'bot', conversationId: botId, present: true, ...extra });
-const chat = (id: string, extra: Partial<PresenceUpdate> = {}): PresenceUpdate => ({ conversationKind: 'chat', conversationId: id, present: true, ...extra });
+const bot = (botId: string, extra: Partial<PresenceUpdate> = {}): PresenceUpdate => ({ botId, present: true, ...extra });
 
 beforeAll(async () => {
   database = await createTestDatabase(inject('adminDatabaseUrl'));
@@ -90,7 +89,7 @@ describe('presença por sessão', () => {
     const session = await newSession();
     const other = await newSession();
     const { botId, conversationId } = await newBot('Presença');
-    const chatId = await newChat();
+    const { botId: nextId, conversationId: nextConversation } = await newBot('Presença seguinte');
 
     expect(await hasLivePresence(pool, conversationId, now)).toBe(false);
     await presence.update(session, bot(botId));
@@ -105,17 +104,17 @@ describe('presença por sessão', () => {
     expect(await hasLivePresence(pool, conversationId, now)).toBe(true);
 
     // Trocar de conversa no mesmo aparelho move a presença; o término atrasado da anterior não apaga a atual.
-    await presence.update(session, chat(chatId));
+    await presence.update(session, bot(nextId));
     expect(await hasLivePresence(pool, conversationId, now)).toBe(false);
     await presence.update(session, bot(botId, { present: false }));
-    expect(await hasLivePresence(pool, chatId, now)).toBe(true);
+    expect(await hasLivePresence(pool, nextConversation, now)).toBe(true);
 
     // Outro aparelho na mesma conversa: o término de um não encerra o do outro.
-    await presence.update(other, chat(chatId));
-    await presence.update(session, chat(chatId, { present: false }));
-    expect(await hasLivePresence(pool, chatId, now)).toBe(true);
-    await presence.update(other, chat(chatId, { present: false }));
-    expect(await hasLivePresence(pool, chatId, now)).toBe(false);
+    await presence.update(other, bot(nextId));
+    await presence.update(session, bot(nextId, { present: false }));
+    expect(await hasLivePresence(pool, nextConversation, now)).toBe(true);
+    await presence.update(other, bot(nextId, { present: false }));
+    expect(await hasLivePresence(pool, nextConversation, now)).toBe(false);
   });
 
   it('revogar a sessão apaga a presença dela, sessão vencida não conta e apagar a conversa leva a presença junto', async () => {
@@ -136,10 +135,10 @@ describe('presença por sessão', () => {
     await pool.query('UPDATE sessions SET expires_at = $2 WHERE id = $1', [expiring, new Date(now.getTime() - 1)]);
     expect(await hasLivePresence(pool, conversationId, now)).toBe(false);
 
-    const chatId = await newChat();
+    const doomed = await newBot('Conversa apagada');
     const session = await newSession();
-    await presence.update(session, chat(chatId));
-    await pool.query('DELETE FROM conversations WHERE id = $1', [chatId]);
+    await presence.update(session, bot(doomed.botId));
+    await pool.query('DELETE FROM conversations WHERE id = $1', [doomed.conversationId]);
     expect((await pool.query('SELECT 1 FROM conversation_presence WHERE session_id = $1', [session])).rowCount).toBe(0);
   });
 });
@@ -149,9 +148,10 @@ describe('leitura por conversa', () => {
     const presence = new PresenceService({ pool, now: clock });
     const session = await newSession();
     const { botId, conversationId } = await newBot('Leitura');
-    const chatId = await newChat();
+    const neighbor = await newBot('Vizinho');
+    const legacyChat = await newChat();
     const [first, second, third] = await addMessages(conversationId, 3);
-    const [foreign] = await addMessages(chatId, 1);
+    const [foreign] = await addMessages(neighbor.conversationId, 1);
 
     expect(await readThroughOf(pool, conversationId)).toBeNull();
     expect(await isReadThrough(pool, conversationId, first!)).toBe(false);
@@ -167,14 +167,14 @@ describe('leitura por conversa', () => {
     await presence.update(session, bot(botId, { readThrough: null }));
     expect(await readThroughOf(pool, conversationId)).toBe(second);
 
-    // Mensagem de outra conversa (anti-IDOR), conversa inexistente e o tipo errado para o id: nada muda.
+    // Mensagem de outra conversa (anti-IDOR), bot inexistente e o id de uma sessão antiga do Chat geral: nada muda.
     expect(await codeOf(presence.update(session, bot(botId, { readThrough: foreign })))).toBe('VALIDATION_FAILED');
     expect(await codeOf(presence.update(session, bot(botId, { readThrough: '999999999' })))).toBe('VALIDATION_FAILED');
     expect(await codeOf(presence.update(session, bot(GHOST)))).toBe('NOT_FOUND');
-    expect(await codeOf(presence.update(session, chat(botId)))).toBe('NOT_FOUND');
-    expect(await codeOf(presence.update(session, bot(chatId)))).toBe('NOT_FOUND');
+    expect(await codeOf(presence.update(session, bot(legacyChat)))).toBe('NOT_FOUND');
     expect(await readThroughOf(pool, conversationId)).toBe(second);
-    expect(await readThroughOf(pool, chatId)).toBeNull();
+    expect(await readThroughOf(pool, neighbor.conversationId)).toBeNull();
+    expect(await readThroughOf(pool, legacyChat)).toBeNull();
   });
 });
 

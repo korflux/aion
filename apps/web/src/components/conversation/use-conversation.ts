@@ -1,30 +1,22 @@
 'use client';
 
-// Hook da conversa (do bot ou de uma sessão do chat geral): carrega o snapshot, acompanha o SSE, informa presença e leitura (`usePresence`)
+// Hook da conversa do agente: carrega o snapshot, acompanha o SSE, informa presença e leitura (`usePresence`)
 // e expõe as ações (enviar, parar, repetir, trocar modelo, carregar mensagens antigas e, na phase 4, cancelar complemento e receber o rascunho
 // devolvido). Quem o usa deve receber `key={id}`: o estado reinicia sozinho ao trocar de conversa.
 //
 // Como o tempo real funciona: depois do snapshot abre-se um EventSource em `?after=<último evento do snapshot>`. Cada evento
 // traz o estado atual de uma mensagem ou execução, e `conversation-state` o aplica como upsert, então duplicatas e reconexões
 // são inofensivas. Ao reconectar sozinho, o navegador manda `Last-Event-ID` e a API retoma de lá. Se o servidor recusa a
-// conexão (sessão vencida, bot removido, sessão apagada) o EventSource fecha de vez: aí o snapshot é pedido de novo, que trata o erro
+// conexão (sessão vencida, bot removido) o EventSource fecha de vez: aí o snapshot é pedido de novo, que trata o erro
 // (redireciona ao login ou mostra "não encontrado"). A queda de rede só vira aviso se durar mais que `OFFLINE_GRACE_MS`, para
 // a reciclagem normal da conexão (a API a renova a cada poucos minutos) não piscar aviso.
-//
-// Versões do Chat geral (phase 4, F1 a F4): o evento `path` do SSE (o caminho ativo mudou em algum aparelho) pede um snapshot novo, que traz as
-// rodadas e as versões já resolvidas pelo servidor; retroceder, restaurar e trocar de versão devolvem esse snapshot na resposta e ele substitui o
-// estado na hora. Editar e gerar devolvem a execução criada, e a releitura vem pelo mesmo `path`. Toda recusa (CONVERSATION_BUSY,
-// VERSION_NOT_FOUND...) vira toast de erro persistente, e VERSION_NOT_FOUND também relê o estado (a versão sumiu ou a tela estava atrasada).
 import {
-  objectiveViewSchema,
   contextStateSchema,
   type ContextState,
   draftEventSchema,
   messageViewSchema,
   runViewSchema,
-  type ChooseVersionRequest,
   type ComplementView,
-  type ConversationSnapshot,
   type DraftView,
   type EffortLevel,
   type ModelChoiceView,
@@ -49,18 +41,12 @@ import {
   type ConversationState,
 } from './conversation-state';
 import {
-  NOT_FOUND_CODE,
   cancelComplement as requestCancelComplement,
-  chooseVersion,
   consumeDraft,
-  editMessage,
   eventsUrl,
   fetchConversation,
   fetchOlderMessages,
-  regenerateRun,
-  restorePath,
   retryRun,
-  rewindTo,
   saveModelPreference,
   sendMessage,
   stopRun,
@@ -84,10 +70,10 @@ export type ActionResult = { ok: true } | { ok: false; message: string };
 /** Resultado de carregar a página anterior: se ainda há mais para trás, ou a mensagem segura do erro (a lista a mostra no topo, sem toast). */
 export type OlderResult = { ok: true; hasMore: boolean } | { ok: false; message: string };
 
-export function useConversation(kind: ConversationSource['kind'], id: string) {
+export function useConversation(botId: string) {
   const { csrfToken } = useSession();
-  // Objeto estável enquanto o dono da conversa não muda: as funções e efeitos abaixo dependem dele sem se refazer a cada render.
-  const source = useMemo<ConversationSource>(() => ({ kind, id }), [kind, id]);
+  // Objeto estável enquanto o agente não muda: as funções e efeitos abaixo dependem dele sem se refazer a cada render.
+  const source = useMemo<ConversationSource>(() => ({ botId }), [botId]);
   const [load, setLoad] = useState<ConversationLoad>({ status: 'loading' });
   // Incrementar pede um novo snapshot (tentar de novo depois de erro, ou reconexão que o navegador desistiu de fazer).
   const [attempt, setAttempt] = useState(0);
@@ -115,7 +101,7 @@ export function useConversation(kind: ConversationSource['kind'], id: string) {
       },
       (error: unknown) => {
         if (cancelled) return;
-        if (error instanceof ApiError && error.code === NOT_FOUND_CODE[source.kind]) setLoad({ status: 'not-found' });
+        if (error instanceof ApiError && error.code === 'BOT_NOT_FOUND') setLoad({ status: 'not-found' });
         else setLoad({ status: 'error', message: apiErrorMessage(error) });
       },
     );
@@ -145,11 +131,6 @@ export function useConversation(kind: ConversationSource['kind'], id: string) {
       // Um cartão de aprovação novo ou atualizado muda o número de pendências do badge.
       if (parsed.data.kind === 'card' && parsed.data.card.type === 'approval') notifyApprovalsChanged();
     });
-    stream.addEventListener('objective', (event) => {
-      const value = parse((event as MessageEvent<string>).data);
-      const parsed = objectiveViewSchema.nullable().safeParse(value);
-      if (parsed.success) update((state) => ({ ...state, objective: parsed.data }));
-    });
     // Contexto usa o mesmo canal da conversa: manutenção em outro aparelho e preparo automático chegam sem consulta paralela.
     stream.addEventListener('context', (event) => {
       const parsed = contextStateSchema.safeParse(parse((event as MessageEvent<string>).data));
@@ -160,12 +141,9 @@ export function useConversation(kind: ConversationSource['kind'], id: string) {
       if (!parsed.success) return;
       update((state) => applyRun(state, parsed.data));
       // O estado ao vivo do bot (Faísca do cabeçalho e da lista) é derivado do status da execução: a cada evento de execução, inclusive o terminal,
-      // relê a lista na hora em vez de esperar o próximo ciclo de 5 ou 15 s. O Chat geral não tem bot, então não há estado a atualizar.
-      if (source.kind === 'bot') void refreshBots({ background: true });
+      // relê a lista na hora em vez de esperar o próximo ciclo de 5 ou 15 s.
+      void refreshBots({ background: true });
     });
-    // Caminho ativo mudou (phase 4, F1 a F4; só na sessão do Chat geral): relê o snapshot, que traz as rodadas e as versões resolvidas. A tela atual
-    // continua visível até ele chegar.
-    stream.addEventListener('path', () => setAttempt((value) => value + 1));
     // Rascunho devolvido (phase 4, F5): chega aos aparelhos abertos, e `draft: null` o tira de quem ainda o mostrava.
     stream.addEventListener('draft', (event) => {
       const parsed = draftEventSchema.safeParse(parse((event as MessageEvent<string>).data));
@@ -276,90 +254,6 @@ export function useConversation(kind: ConversationSource['kind'], id: string) {
     [source, csrfToken, update],
   );
 
-  // ---------------------------------------------------------------------------------------------
-  // Versões da sessão do Chat geral (phase 4, F1 a F4). Só a origem `session` as chama (a tela do bot nem mostra os controles).
-  // ---------------------------------------------------------------------------------------------
-
-  /** Aplica o snapshot devolvido por retroceder, restaurar ou escolher: substitui o estado e retoma o SSE do ponto dele. */
-  const applySnapshot = useCallback((snapshot: ConversationSnapshot) => {
-    setLoad({ status: 'ready', state: fromSnapshot(snapshot), cursor: snapshot.lastEventId });
-  }, []);
-
-  /** Recusa de um comando de versão: toast de erro persistente; a versão que sumiu (VERSION_NOT_FOUND) também relê o estado. */
-  const versionFailed = useCallback((error: unknown) => {
-    toast.error(apiErrorMessage(error), { duration: Infinity });
-    if (error instanceof ApiError && error.code === 'VERSION_NOT_FOUND') setAttempt((value) => value + 1);
-  }, []);
-
-  /**
-   * Editar (F1): a versão nova entra na fila e o snapshot é relido já (o `path` do SSE faria o mesmo, um pouco depois). A falha volta como
-   * resultado, sem toast: a caixa de edição mostra o motivo no próprio campo e preserva o texto.
-   */
-  const edit = useCallback(
-    async (messageId: string, content: string, attachmentIds: string[]): Promise<ActionResult> => {
-      try {
-        const run = await editMessage(source.id, messageId, content, attachmentIds, csrfToken);
-        update((state) => applyRun(state, run));
-        setAttempt((value) => value + 1);
-        return { ok: true };
-      } catch (error) {
-        return { ok: false, message: apiErrorMessage(error) };
-      }
-    },
-    [source, csrfToken, update],
-  );
-
-  /** Gerar outra resposta (F2): a execução nova entra na tela e o snapshot relido tira as rodadas que pendiam da versão anterior. */
-  const regenerate = useCallback(
-    async (runId: string): Promise<void> => {
-      try {
-        const run = await regenerateRun(source.id, runId, csrfToken);
-        update((state) => applyRun(state, run));
-        setAttempt((value) => value + 1);
-      } catch (error) {
-        versionFailed(error);
-      }
-    },
-    [source, csrfToken, update, versionFailed],
-  );
-
-  /** Retroceder até a resposta `runId` (F3); devolve se deu certo (o popup fecha nos dois casos, e a falha vira toast). */
-  const rewind = useCallback(
-    async (runId: string): Promise<boolean> => {
-      try {
-        applySnapshot(await rewindTo(source.id, runId, csrfToken));
-        return true;
-      } catch (error) {
-        versionFailed(error);
-        return false;
-      }
-    },
-    [source, csrfToken, applySnapshot, versionFailed],
-  );
-
-  /** "Restaurar" (F3): volta o caminho de antes do retrocesso. */
-  const restore = useCallback(async (): Promise<void> => {
-    try {
-      applySnapshot(await restorePath(source.id, csrfToken));
-    } catch (error) {
-      versionFailed(error);
-    }
-  }, [source, csrfToken, applySnapshot, versionFailed]);
-
-  /** Trocar de versão (F4); devolve se deu certo, para a tela anunciar "Versão k de n" e devolver o foco ao seletor. */
-  const choose = useCallback(
-    async (target: ChooseVersionRequest): Promise<boolean> => {
-      try {
-        applySnapshot(await chooseVersion(source.id, target, csrfToken));
-        return true;
-      } catch (error) {
-        versionFailed(error);
-        return false;
-      }
-    },
-    [source, csrfToken, applySnapshot, versionFailed],
-  );
-
   /** Troca de modelo e effort no composer: aparece na hora e volta atrás se o servidor recusar. */
   const setModel = useCallback(
     async (model: string, effort: EffortLevel | null): Promise<void> => {
@@ -414,5 +308,5 @@ export function useConversation(kind: ConversationSource['kind'], id: string) {
 
   /** Aplica leitura/resposta de manutenção no mesmo estado consumido pelo snapshot e SSE. */
   const setContext = useCallback((context: ContextState) => update((state) => ({ ...state, context })), [update]);
-  return { load, retry, send, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft, edit, regenerate, rewind, restore, choose };
+  return { load, retry, send, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft };
 }

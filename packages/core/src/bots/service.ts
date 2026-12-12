@@ -15,7 +15,7 @@
 // - Modelo e effort: o formato é do schema; "o modelo consta na lista atual do provedor" e "o effort é um dos níveis
 //   gravados para o modelo" dependem de estado e são conferidos aqui, via `ModelSelectionValidator` (ModelService), ANTES
 //   da transação (a conferência pode chamar o provedor e não deve segurar o banco). Só se confere o que MUDOU: um modelo
-//   que saiu do catálogo depois não impede editar o nome ou as instruções do bot.
+//   que saiu do catálogo depois não impede editar o nome ou a cor do bot.
 // - O bot não tem personagem: a identidade visual é a Faísca na cor do bot (phase 5; a coluna `bots.mascot` saiu na migration 0028). `mascot` em criar ou
 //   editar é recusado na borda como campo desconhecido (`strictObject` dos schemas de @aion/shared).
 // - A lista (`list`) devolve também o estado ao vivo de cada bot (`runState`, F10): uma consulta só traz os fatos (execução ativa, última execução
@@ -27,7 +27,7 @@
 //   mas a leitura e a escrita nunca confiam no id vindo do cliente sem consultar o registro.
 // - Só as colunas de `COLUMN_BY_FIELD` são atualizáveis: o SQL dinâmico do UPDATE monta nomes a partir dessa
 //   allowlist fixa, nunca das chaves recebidas (sem injeção e sem mass assignment), e os valores vão parametrizados.
-import { ACTIVE_RUN_STATUSES, OPEN_RUN_STATUSES, botRunStateOf, type Bot, type BotCreate, type BotRunFacts, type BotSummary, type BotUpdate, type EffortLevel, type RunStatus, type SystemCard } from '@aion/shared';
+import { ACTIVE_RUN_STATUSES, BOT_STEP_LIMIT_DEFAULT, OPEN_RUN_STATUSES, botRunStateOf, type AgentNamedCard, type AgentNamingCard, type Bot, type BotCreate, type BotRunFacts, type BotSummary, type BotUpdate, type EffortLevel, type RunStatus, type SystemCard } from '@aion/shared';
 import pg from 'pg';
 import type { AuditEvent } from '../audit';
 import { recordAudit } from '../audit';
@@ -36,8 +36,9 @@ import type { RequestOrigin } from '../auth/service';
 import { SlidingWindowLimiter } from '../credentials/rate-limit';
 import { withTransaction, type Pool, type PoolClient } from '../db/pool';
 import { DomainError } from '../errors';
+import { recordConversationEvent } from '../conversation/events';
 import { resolveBotModelChoice } from '../conversation/model-choice';
-import { readBotObjective } from './objectives';
+import { queueRun, summarizeBlocker } from '../conversation/run-queue';
 import { readModelContextCapacity } from '../models/context-capacity';
 import { VISIBLE_NEWS_SQL, hasUnreadSql } from '../presence/service';
 import { lockRoutinesOfBot, pauseRoutinesOfBot } from '../routines/queue';
@@ -49,6 +50,18 @@ import { TABLE_MUTATION_LOCK } from '../tables/service';
 /** Nome do índice único parcial (migration 0004); identifica a violação de "nome já usado". */
 const ACTIVE_NAME_INDEX = 'bots_active_name_key';
 
+/** Nome provisório do agente que ainda não recebeu nome no primeiro contato (AGENT-01); os seguintes ganham número ("Novo agente 2"). */
+export const UNNAMED_NAME = 'Novo agente';
+/** Chave da trava de transação que serializa a escolha do nome provisório. */
+const UNNAMED_LOCK = 'bots.unnamed_name';
+
+/**
+ * O aviso que abre a primeira rodada depois do nome (o modelo o lê como `[Sistema] ...`): pede que o agente se apresente e pergunte em que vai ajudar (A9). Texto
+ * do pedido ao modelo, medido no `aion-bench` (CTX-01).
+ */
+export const namedNotice = (name: string): string =>
+  `O dono acabou de te dar o nome "${name}". Este é o primeiro contato: apresente-se em uma frase com esse nome e pergunte em que você vai ajudar no dia a dia.`;
+
 /** Teto de exclusões definitivas por minuto (F6, "Rate limit"): freia uma sessão sequestrada ou um laço que apagaria vários bots. */
 export const BOT_DELETES_PER_MINUTE = 5;
 
@@ -56,7 +69,6 @@ export const BOT_DELETES_PER_MINUTE = 5;
 const COLUMN_BY_FIELD = {
   name: 'name',
   color: 'color',
-  instructions: 'instructions',
   model: 'model',
   effort: 'effort',
   stepLimit: 'step_limit',
@@ -70,11 +82,11 @@ interface BotRow {
   id: string;
   name: string;
   color: string;
-  instructions: string;
   model: string | null;
   effort: string | null;
   step_limit: number;
   context_window_tokens: Bot['contextWindowTokens'];
+  named_at: Date | null;
   archived_at: Date | null;
   created_at: Date;
   updated_at: Date;
@@ -100,7 +112,7 @@ interface BotListRow extends Pick<BotRow, 'id' | 'name' | 'color' | 'archived_at
 /** Quantos caracteres do texto da última resposta o SQL entrega: a prévia usa a primeira linha, então o resto da resposta nem sai do banco. */
 const PREVIEW_TEXT_SCAN = 2000;
 
-const BOT_COLUMNS = 'id, name, color, instructions, model, effort, step_limit, context_window_tokens, archived_at, created_at, updated_at';
+const BOT_COLUMNS = 'id, name, color, model, effort, step_limit, context_window_tokens, named_at, archived_at, created_at, updated_at';
 
 /** Chave de comparação do nome: NFC e minúsculas (independente do locale do banco), sem distinguir maiúsculas. */
 export function nameKeyOf(name: string): string {
@@ -111,11 +123,11 @@ const toBot = (row: BotRow): Bot => ({
   id: row.id,
   name: row.name,
   color: row.color,
-  instructions: row.instructions,
   model: row.model,
   effort: row.effort,
   stepLimit: row.step_limit,
   contextWindowTokens: row.context_window_tokens,
+  namedAt: row.named_at?.toISOString() ?? null,
   archivedAt: row.archived_at?.toISOString() ?? null,
   createdAt: row.created_at.toISOString(),
   updatedAt: row.updated_at.toISOString(),
@@ -165,7 +177,7 @@ export class BotService {
    * com as pausadas. O relógio é o do serviço (`now`), para a janela de 60 s do "concluído" ser provada com tempo simulado.
    * As duas primeiras junções ignoram as execuções de manutenção de contexto (`context_operation_id IS NOT NULL`: "Compactar agora" e a compactação fria do worker, phase 11):
    * elas não são trabalho do bot, então não o põem em "Trabalhando" nem em "Concluiu agora" e não escondem o último desfecho verdadeiro (um erro some se uma manutenção
-   * concluir depois dele). É a mesma regra de `conversation/views.ts`, `activities/service.ts` e `general-chat/service.ts`.
+   * concluir depois dele). É a mesma regra de `conversation/views.ts` e `activities/service.ts`.
    * `unread` (T5, F4) vem da conversa única do bot pela regra única `hasUnreadSql`; o bot arquivado também a traz (a web decide que ele não acende Bots).
    * `preview` (phase 5 T5) vem da última novidade visível da conversa (`VISIBLE_NEWS_SQL`), uma quarta junção lateral da MESMA consulta (sem uma chamada por bot):
    * só o texto (cortado em `PREVIEW_TEXT_SCAN`) ou o `data` do cartão saem do banco, e `previewOf` o reduz à linha da tela.
@@ -230,28 +242,111 @@ export class BotService {
     if (!row) throw new DomainError('BOT_NOT_FOUND');
     const choice = await resolveBotModelChoice(this.pool, id);
     const preference = await this.pool.query<{ preferred_model: string | null }>('SELECT preferred_model FROM conversations WHERE bot_id = $1', [id]);
-    return { ...toBot(row), objective: await readBotObjective(this.pool, id), contextModel: { model: choice.model, fromConversation: preference.rows[0]?.preferred_model != null, capacity: readModelContextCapacity(choice.model) } };
+    return { ...toBot(row), contextModel: { model: choice.model, fromConversation: preference.rows[0]?.preferred_model != null, capacity: readModelContextCapacity(choice.model) } };
   }
 
-  /** Cria o bot com a conversa única e a memória vazia, tudo ou nada. Lança BOT_NAME_TAKEN. */
+  /** Linhas que todo bot tem desde o nascimento, na mesma transação do INSERT: a conversa única, a memória e a Alma, vazias. Devolve o id da conversa. */
+  private async seedBot(tx: PoolClient, botId: string, now: Date): Promise<string> {
+    const conversation = await tx.query<{ id: string }>('INSERT INTO conversations (bot_id, created_at) VALUES ($1, $2) RETURNING id', [botId, now]);
+    await tx.query('INSERT INTO bot_memories (bot_id, created_at) VALUES ($1, $2)', [botId, now]);
+    await tx.query('INSERT INTO bot_souls (bot_id, created_at) VALUES ($1, $2)', [botId, now]);
+    return (conversation.rows[0] as { id: string }).id;
+  }
+
+  /**
+   * Novo agente (AGENT-01), tudo ou nada. Sem `name` (o fluxo da tela, só a cor): nasce com um nome provisório livre ("Novo agente", "Novo agente 2"...), `named_at`
+   * nulo e o cartão da pergunta do nome na conversa; a escolha do nome provisório é serializada por uma trava da transação, então dois cadastros simultâneos não
+   * disputam o mesmo nome. Com `name` (testes, banco de testes): nasce já nomeado, sem o cartão. Modelo, effort, limite de etapas e contexto ausentes assumem o
+   * padrão; a Alma nasce vazia. Lança BOT_NAME_TAKEN.
+   */
   async create(input: BotCreate, origin: RequestOrigin): Promise<Bot> {
-    if (input.model !== null || input.effort !== null) await this.models.validateSelection(input.model, input.effort);
+    const model = input.model ?? null;
+    const effort = input.effort ?? null;
+    if (model !== null || effort !== null) await this.models.validateSelection(model, effort);
     const now = this.now();
     try {
       return await withTransaction(this.pool, async (tx) => {
+        let name = input.name;
+        if (name === undefined) {
+          await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [UNNAMED_LOCK]);
+          const taken = await tx.query<{ name_key: string }>('SELECT name_key FROM bots WHERE archived_at IS NULL AND name_key LIKE $1', [`${nameKeyOf(UNNAMED_NAME)}%`]);
+          const used = new Set(taken.rows.map((row) => row.name_key));
+          name = UNNAMED_NAME;
+          for (let index = 2; used.has(nameKeyOf(name)); index += 1) name = `${UNNAMED_NAME} ${index}`;
+        }
+        const named = input.name !== undefined;
         const inserted = await tx.query<BotRow>(
-          `INSERT INTO bots (name, name_key, color, instructions, model, effort, step_limit, context_window_tokens, created_at, updated_at)
+          `INSERT INTO bots (name, name_key, color, model, effort, step_limit, context_window_tokens, named_at, created_at, updated_at)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
            RETURNING ${BOT_COLUMNS}`,
-          [input.name, nameKeyOf(input.name), input.color, input.instructions, input.model, input.effort, input.stepLimit, input.contextWindowTokens ?? null, now],
+          [name, nameKeyOf(name), input.color, model, effort, input.stepLimit ?? BOT_STEP_LIMIT_DEFAULT, input.contextWindowTokens ?? null, named ? now : null, now],
         );
         const row = inserted.rows[0];
         if (!row) throw new Error('bot não foi criado');
-        await tx.query('INSERT INTO conversations (bot_id, created_at) VALUES ($1, $2)', [row.id, now]);
-        await tx.query('INSERT INTO bot_memories (bot_id, created_at) VALUES ($1, $2)', [row.id, now]);
-        await tx.query('INSERT INTO bot_objectives(bot_id) VALUES($1)', [row.id]);
-        await recordAudit(tx, this.auditOf('bot.create', origin, row.id, { name: row.name }), now);
+        const conversationId = await this.seedBot(tx, row.id, now);
+        if (!named) {
+          const card: AgentNamingCard = { type: 'agent_naming', status: 'pending' };
+          const message = await tx.query<{ id: string }>(
+            "INSERT INTO messages (conversation_id, role, kind, status, content, data, created_at) VALUES ($1, 'system', 'card', 'done', '', $2, $3) RETURNING id::text AS id",
+            [conversationId, JSON.stringify(card), now],
+          );
+          await recordConversationEvent(tx, conversationId, 'message', (message.rows[0] as { id: string }).id, now);
+        }
+        await recordAudit(tx, this.auditOf('bot.create', origin, row.id, named ? { name: row.name } : { name: row.name, unnamed: true }), now);
         return toBot(row);
+      });
+    } catch (error) {
+      throw translateNameConflict(error);
+    }
+  }
+
+  /**
+   * O dono responde ao cartão da pergunta do nome (AGENT-01): grava o nome e `named_at`, marca o cartão como respondido e abre a primeira rodada com o aviso
+   * "Nome definido", que o modelo lê e responde se apresentando e perguntando o objetivo (A9). A execução só é enfileirada com modelo e chave disponíveis
+   * (`summarizeBlocker`, a mesma conferência de quem enfileira uma chamada paga); sem eles o nome fica gravado e a conversa espera a primeira mensagem do dono.
+   * Repetir o mesmo nome é inofensivo; outro nome num cartão já respondido é AGENT_ALREADY_NAMED (a troca é pelos ajustes do agente). Lança NOT_FOUND
+   * (cartão de outro bot ou inexistente), BOT_NOT_FOUND e BOT_NAME_TAKEN.
+   */
+  async nameAgent(botId: string, cardId: string, name: string, origin: RequestOrigin): Promise<Bot> {
+    const now = this.now();
+    try {
+      return await withTransaction(this.pool, async (tx) => {
+        const bot = await tx.query<BotRow>(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = $1 FOR UPDATE`, [botId]);
+        const current = bot.rows[0];
+        if (!current) throw new DomainError('BOT_NOT_FOUND');
+        const found = await tx.query<{ conversation_id: string; data: AgentNamingCard }>(
+          `SELECT m.conversation_id, m.data FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           WHERE m.id = $1 AND c.bot_id = $2 AND m.kind = 'card' AND m.data->>'type' = 'agent_naming' FOR UPDATE OF m`,
+          [cardId, botId],
+        );
+        const card = found.rows[0];
+        if (!card) throw new DomainError('NOT_FOUND');
+        if (card.data.status === 'answered') {
+          if (card.data.name === name) return toBot(current);
+          throw new DomainError('AGENT_ALREADY_NAMED');
+        }
+        const renamed = await tx.query<BotRow>(
+          `UPDATE bots SET name = $2, name_key = $3, named_at = $4, updated_at = $4 WHERE id = $1 RETURNING ${BOT_COLUMNS}`,
+          [botId, name, nameKeyOf(name), now],
+        );
+        const answered: AgentNamingCard = { type: 'agent_naming', status: 'answered', name };
+        await tx.query('UPDATE messages SET data = $2 WHERE id = $1', [cardId, JSON.stringify(answered)]);
+        await recordConversationEvent(tx, card.conversation_id, 'message', cardId, now);
+
+        const notice: AgentNamedCard = { type: 'agent_named', name };
+        const content = namedNotice(name);
+        const opened = await tx.query<{ id: string }>(
+          "INSERT INTO messages (conversation_id, role, kind, status, opens_round, content, data, created_at) VALUES ($1, 'system', 'card', 'done', true, $2, $3, $4) RETURNING id::text AS id",
+          [card.conversation_id, content, JSON.stringify(notice), now],
+        );
+        const noticeId = (opened.rows[0] as { id: string }).id;
+        if ((await summarizeBlocker(tx, card.conversation_id)) === null) {
+          const run = await queueRun(tx, { botId, conversationId: card.conversation_id, input: content, triggerMessageId: noticeId, at: now, enforceLimit: true });
+          await tx.query('UPDATE messages SET run_id = $2 WHERE id = $1', [noticeId, run.id]);
+        }
+        await recordConversationEvent(tx, card.conversation_id, 'message', noticeId, now);
+        await recordAudit(tx, this.auditOf('bot.name', origin, botId, { name }), now);
+        return toBot(renamed.rows[0] as BotRow);
       });
     } catch (error) {
       throw translateNameConflict(error);
@@ -368,7 +463,7 @@ export class BotService {
    * consulta o catálogo do banco e reprova se uma tabela nova que dependa do bot ficar de fora daqui. Devolve quantas linhas saíram de
    * cada tabela (vão para a auditoria).
    *
-   * Ordem (as chaves entre as tabelas ditam, igual a `GeneralChatService.purgeOne`):
+   * Ordem (as chaves entre as tabelas ditam):
    *  1. aprovações e avisos de push: apontam para execuções e mensagens;
    *  2. ocorrências das rotinas: apontam para rotinas, execuções e mensagens;
    *  3. a referência `runs.trigger_message_id` é zerada (a execução aponta para a mensagem que a abriu e a mensagem para a execução);
@@ -397,10 +492,13 @@ export class BotService {
     const routines = await erase('DELETE FROM routines WHERE bot_id = $1');
     const events = await erase(`DELETE FROM conversation_events WHERE conversation_id IN ${ofConversation}`);
     await erase('DELETE FROM conversations WHERE bot_id = $1');
+    // Linhas do objetivo antigo (virou a Alma; as tabelas saem na limpeza destrutiva C4, quando o dono pedir).
     const objectiveVersions = await erase('DELETE FROM objective_versions WHERE bot_id = $1');
     const objectives = await erase('DELETE FROM bot_objectives WHERE bot_id = $1');
+    // As versões da memória e da Alma ficam na mesma tabela (`memory_versions.document`, migration 0056).
     const memoryVersions = await erase('DELETE FROM memory_versions WHERE bot_id = $1');
     await erase('DELETE FROM bot_memories WHERE bot_id = $1');
+    await erase('DELETE FROM bot_souls WHERE bot_id = $1');
     const rules = await erase('DELETE FROM bot_approval_rules WHERE bot_id = $1');
     const mutes = await erase('DELETE FROM push_mutes WHERE bot_id = $1');
     await tx.query('UPDATE data_tables SET version = version + 1 WHERE id IN (SELECT table_id FROM table_bot_access WHERE bot_id = $1)', [id]);

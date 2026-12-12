@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { pythonMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import { E2E_CHART_CODE, E2E_CHART_CSV, E2E_PORTS, E2E_TIMEOUT_CODE } from '../../../tests/support/e2e-env';
-import { ORIGIN, apiHeaders, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage, openWorkLine } from './support/fixtures';
+import { ORIGIN, apiHeaders, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, openSettings, test, uniqueBotName, watchPage, openWorkLine } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -46,7 +46,7 @@ test('resposta com gráfico e CSV: prévia, lightbox, download, atividade expand
   await ensureCredential(page, 'provider', 'valid-e2e-python-1111');
   const headers = await apiHeaders(page);
   const request = page.context().request;
-  const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(BOT), color: '#60A5FA', instructions: '', model: 'opencode/vision-model', effort: null, stepLimit: 25 } });
+  const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName(BOT), color: '#60A5FA', model: 'opencode/vision-model', effort: null, stepLimit: 25 } });
   expect(created.status()).toBe(201);
   botId = ((await created.json()) as { id: string }).id;
 
@@ -150,19 +150,19 @@ test('Configurações → Python: disponível, indisponível agora (com Verifica
   const problems = watchPage(page);
   await apiHeaders(page);
   try {
-    await page.goto('/configuracoes/conta-e-seguranca');
-    // O Python não tem mais item próprio na navegação: é o ÚLTIMO cartão da área Conexões (phase 5, T4), depois da pesquisa na web.
-    const nav = page.getByRole('complementary');
+    const dialog = await openSettings(page, 'seguranca');
+    // O Python não tem item próprio na navegação do modal: é o ÚLTIMO cartão da seção Conexões (phase 5, T4), depois da pesquisa na web.
+    const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
     expect(await nav.getByRole('link').allTextContents()).not.toContain('Python');
     await nav.getByRole('link', { name: 'Conexões', exact: true }).click();
-    await expect(page.getByRole('heading', { name: 'Conexões', level: 1 })).toBeVisible();
-    const card = page.getByRole('region', { name: 'Execução de Python' });
+    await expect(dialog.getByRole('heading', { name: 'Conexões', level: 2, exact: true })).toBeVisible();
+    const card = dialog.getByRole('region', { name: 'Execução de Python' });
     await expect(card.getByText('Disponível', { exact: true })).toBeVisible();
-    const cards = await page.locator('#conteudo section[aria-labelledby]').evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-labelledby') ?? ''));
+    const cards = await dialog.locator('section[aria-labelledby]').evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-labelledby') ?? ''));
     expect(cards.at(-1), 'o cartão do Python vem por último').toBe(await card.getAttribute('aria-labelledby'));
-    // A rota antiga de Python redireciona para Conexões.
+    // A rota antiga de Python leva à seção Conexões do modal.
     await page.goto('/configuracoes/python');
-    await expect(page).toHaveURL(/\/configuracoes\/conexoes$/);
+    await expect(page).toHaveURL(/\/\?config=conexoes$/);
     await expect(card.getByText('Disponível', { exact: true })).toBeVisible();
     await expect(card).toContainText('sem acesso à internet');
     await evidence(page, info, 'config-disponivel');
@@ -180,7 +180,7 @@ test('Configurações → Python: disponível, indisponível agora (com Verifica
     await page.route('**/api/settings/python', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'not_installed' }) }));
     await page.reload();
     await expect(card.getByText('Não instalado', { exact: true })).toBeVisible();
-    await expect(card).toContainText('Os bots funcionam normalmente sem Python.');
+    await expect(card).toContainText('Os agentes funcionam normalmente sem Python.');
     await evidence(page, info, 'config-nao-instalado');
   } finally {
     await sandboxHealth(200);

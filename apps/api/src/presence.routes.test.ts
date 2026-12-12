@@ -39,7 +39,7 @@ const presenceRows = async () =>
   (await api.pool.query<{ session_id: string; conversation_id: string }>('SELECT session_id, conversation_id FROM conversation_presence ORDER BY session_id')).rows;
 
 async function createBot(name: string): Promise<string> {
-  const created = await call('POST', '/api/bots', { name, color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 25 });
+  const created = await call('POST', '/api/bots', { name, color: '#60A5FA', model: null, effort: null, stepLimit: 25 });
   expect(created.statusCode).toBe(201);
   return (created.json() as { id: string }).id;
 }
@@ -47,7 +47,7 @@ async function createBot(name: string): Promise<string> {
 describe('segurança da borda', () => {
   it('exige sessão, Origin e token CSRF, e recusa corpo fora do contrato ou acima de 1 KB sem gravar nada', async () => {
     const botId = await createBot('Presença borda');
-    const body = { conversationKind: 'bot', conversationId: botId, present: true };
+    const body = { botId, present: true };
 
     const anonymous = await api.app.inject({ method: 'PUT', url: '/api/presence', payload: body, headers: { origin: ORIGIN }, remoteAddress: CLIENT_IP });
     expect(anonymous.statusCode).toBe(401);
@@ -57,11 +57,11 @@ describe('segurança da borda', () => {
 
     for (const invalid of [
       { ...body, sessionId: session.sessionId }, // campo extra: a sessão nunca vem do navegador
-      { ...body, conversationKind: 'routine' },
-      { ...body, conversationId: 'nao-e-uuid' },
+      { ...body, conversationKind: 'bot' }, // o contrato antigo (bot ou Chat geral) não é mais aceito
+      { ...body, botId: 'nao-e-uuid' },
       { ...body, readThrough: 12 },
       { ...body, readThrough: '-1' },
-      { conversationKind: 'bot', conversationId: botId },
+      { botId },
     ]) {
       const response = await put(invalid);
       expect(response.statusCode, JSON.stringify(invalid)).toBe(422);
@@ -77,9 +77,8 @@ describe('segurança da borda', () => {
 describe('presença e leitura', () => {
   it('grava por sessão do cookie, avança a leitura, recusa conversa inexistente e mensagem alheia, e a revogação apaga a presença', async () => {
     const botId = await createBot('Presença fluxo');
-    const chat = await call('POST', '/api/chat/sessions');
-    expect(chat.statusCode).toBe(201);
-    const chatId = (chat.json() as { id: string }).id;
+    const otherId = await createBot('Presença outro');
+    const otherConversationId = (await api.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id = $1', [otherId])).rows[0]!.id;
     const conversationId = (await api.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id = $1', [botId])).rows[0]!.id;
     const message = await api.pool.query<{ id: string }>(
       `INSERT INTO messages (conversation_id, role, kind, status, opens_round, content, created_at) VALUES ($1, 'user', 'text', 'done', true, 'oi', now()) RETURNING id::text`,
@@ -88,17 +87,16 @@ describe('presença e leitura', () => {
     const messageId = message.rows[0]!.id;
 
     const phone = await api.login(CLIENT_IP);
-    expect((await put({ conversationKind: 'bot', conversationId: botId, readThrough: messageId, present: true })).statusCode).toBe(204);
-    expect((await put({ conversationKind: 'chat', conversationId: chatId, present: true }, {}, phone)).statusCode).toBe(204);
+    expect((await put({ botId, readThrough: messageId, present: true })).statusCode).toBe(204);
+    expect((await put({ botId: otherId, present: true }, {}, phone)).statusCode).toBe(204);
     const rows = await presenceRows();
     expect(rows).toHaveLength(2);
     expect(rows.find((row) => row.session_id === session.sessionId)?.conversation_id).toBe(conversationId);
-    expect(rows.find((row) => row.session_id === phone.sessionId)?.conversation_id).toBe(chatId);
+    expect(rows.find((row) => row.session_id === phone.sessionId)?.conversation_id).toBe(otherConversationId);
     expect((await api.pool.query('SELECT read_through_message_id::text AS r FROM conversations WHERE id = $1', [conversationId])).rows[0].r).toBe(messageId);
 
-    expect(codeOf(await put({ conversationKind: 'bot', conversationId: GHOST, present: true }))).toBe('NOT_FOUND');
-    expect(codeOf(await put({ conversationKind: 'chat', conversationId: botId, present: true }))).toBe('NOT_FOUND');
-    const foreign = await put({ conversationKind: 'chat', conversationId: chatId, readThrough: messageId, present: true });
+    expect(codeOf(await put({ botId: GHOST, present: true }))).toBe('NOT_FOUND');
+    const foreign = await put({ botId: otherId, readThrough: messageId, present: true });
     expect(foreign.statusCode).toBe(422);
     expect(codeOf(foreign)).toBe('VALIDATION_FAILED');
 
@@ -107,14 +105,14 @@ describe('presença e leitura', () => {
     expect((await presenceRows()).map((row) => row.session_id)).toEqual([session.sessionId]);
 
     // Término: a presença desta sessão some.
-    expect((await put({ conversationKind: 'bot', conversationId: botId, present: false })).statusCode).toBe(204);
+    expect((await put({ botId, present: false })).statusCode).toBe(204);
     expect(await presenceRows()).toEqual([]);
   });
 
   it('acima de 30 escritas por minuto na mesma sessão devolve RATE_LIMITED com Retry-After, sem afetar outra sessão', async () => {
     const botId = await createBot('Presença limite');
     const busy = await api.login(CLIENT_IP);
-    const body = { conversationKind: 'bot', conversationId: botId, present: true };
+    const body = { botId, present: true };
     for (let index = 0; index < 30; index += 1) expect((await put(body, {}, busy)).statusCode).toBe(204);
     const limited = await put(body, {}, busy);
     expect(limited.statusCode).toBe(429);

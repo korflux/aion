@@ -33,13 +33,16 @@ export function groupByApp(actions: readonly ActionRuleView[]): AppGroup[] {
   return [...groups.values()];
 }
 
-/** Tempo até a aprovação expirar, como o cartão mostra ("23 h", "45 min"); passado o prazo, "expirada". */
-export function formatTimeLeft(expiresAt: string, nowMs: number): string {
+/**
+ * Frase do prazo da aprovação pendente, a mesma no cartão da conversa, em Atividades e no perfil do agente: "Expira em 23 h", "Expira em 45 min"; passado o prazo
+ * (ou com data inválida), "Expirou". A frase inteira sai daqui para o estado vencido não virar "Expira em expirada".
+ */
+export function formatExpiry(expiresAt: string, nowMs: number): string {
   const remaining = new Date(expiresAt).getTime() - nowMs;
-  if (!(remaining > 0)) return 'expirada';
+  if (!(remaining > 0)) return 'Expirou';
   const minutes = Math.ceil(remaining / 60_000);
   const hours = Math.floor(minutes / 60);
-  return hours >= 1 ? `${hours} h` : `${Math.max(1, minutes)} min`;
+  return `Expira em ${hours >= 1 ? `${hours} h` : `${Math.max(1, minutes)} min`}`;
 }
 
 /** Número do badge da barra: oculto em zero e "9+" acima de 9 (design). */

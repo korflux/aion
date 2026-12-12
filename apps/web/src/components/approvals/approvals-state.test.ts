@@ -3,7 +3,7 @@
 import type { ActionRuleView } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
 import { describeWork } from '../conversation/timeline';
-import { badgeText, filterActions, formatTimeLeft, groupByApp } from './approvals-state';
+import { badgeText, filterActions, formatExpiry, groupByApp } from './approvals-state';
 
 const action = (slug: string, label: string, appSlug: string, appName: string): ActionRuleView => ({
   action: slug,
@@ -44,16 +44,16 @@ describe('tempo restante e badge', () => {
   const NOW = Date.parse('2026-10-01T12:00:00.000Z');
   const inMs = (ms: number) => new Date(NOW + ms).toISOString();
 
-  it('mostra horas cheias, depois minutos, e "expirada" passado o prazo', () => {
-    expect(formatTimeLeft(inMs(24 * 3_600_000), NOW)).toBe('24 h');
-    expect(formatTimeLeft(inMs(23 * 3_600_000 + 59 * 60_000), NOW)).toBe('23 h');
-    expect(formatTimeLeft(inMs(60 * 60_000), NOW)).toBe('1 h');
-    expect(formatTimeLeft(inMs(59 * 60_000 + 1), NOW)).toBe('1 h'); // 59 min e 1 ms arredonda para 60 min
-    expect(formatTimeLeft(inMs(45 * 60_000), NOW)).toBe('45 min');
-    expect(formatTimeLeft(inMs(5_000), NOW)).toBe('1 min');
-    expect(formatTimeLeft(inMs(0), NOW)).toBe('expirada');
-    expect(formatTimeLeft(inMs(-1), NOW)).toBe('expirada');
-    expect(formatTimeLeft('data inválida', NOW)).toBe('expirada');
+  it('monta "Expira em" com horas cheias, depois minutos, e "Expirou" passado o prazo', () => {
+    expect(formatExpiry(inMs(24 * 3_600_000), NOW)).toBe('Expira em 24 h');
+    expect(formatExpiry(inMs(23 * 3_600_000 + 59 * 60_000), NOW)).toBe('Expira em 23 h');
+    expect(formatExpiry(inMs(60 * 60_000), NOW)).toBe('Expira em 1 h');
+    expect(formatExpiry(inMs(59 * 60_000 + 1), NOW)).toBe('Expira em 1 h'); // 59 min e 1 ms arredonda para 60 min
+    expect(formatExpiry(inMs(45 * 60_000), NOW)).toBe('Expira em 45 min');
+    expect(formatExpiry(inMs(5_000), NOW)).toBe('Expira em 1 min');
+    expect(formatExpiry(inMs(0), NOW)).toBe('Expirou');
+    expect(formatExpiry(inMs(-1), NOW)).toBe('Expirou');
+    expect(formatExpiry('data inválida', NOW)).toBe('Expirou');
   });
 
   it('o badge some em zero e vira "9+" acima de 9', () => {

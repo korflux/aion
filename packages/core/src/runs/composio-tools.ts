@@ -418,7 +418,6 @@ export class ComposioToolSource {
         // A busca também confere a conta no servidor (A3): mesma regra e mesma auditoria da execução, e o Composio nem é consultado quando ela recusa.
         let chosen: ChosenAccount;
         try {
-          if (context.botId === null) throw new ToolFailure('O Chat geral não usa conectores.');
           const state = await currentState();
           if (!state) throw toolFailure('CONNECTOR_NOT_CONFIGURED', NOT_CONNECTED);
           chosen = await resolveAccount(state, context.botId, app, args.account === undefined ? {} : { accountName: args.account });
@@ -512,7 +511,6 @@ export class ComposioToolSource {
   async resolveTarget(slug: string, request: ToolTargetRequest): Promise<ToolHandler> {
     const { credentials, connector } = this.options;
     try {
-      if (request.botId === null) throw new ToolFailure('O Chat geral não usa conectores.');
       const state = await this.state();
       if (!state) throw toolFailure('CONNECTOR_NOT_CONFIGURED', NOT_CONNECTED);
       let tool = state.actions.get(slug);

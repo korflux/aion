@@ -9,8 +9,8 @@ import { generateKeyPairSync } from 'node:crypto';
 import { cpSync, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { ApprovalService, GeneralChatService, createPool } from '@aion/core';
-import { createTestDatabase, seedLegacyChatApproval, startFakeUpstreams, startTestPostgres, type FakeSandbox, type FakeUpstreams } from '@aion/core/testing';
+import { createPool } from '@aion/core';
+import { createTestDatabase, startFakeUpstreams, startTestPostgres, type FakeSandbox } from '@aion/core/testing';
 import {
   E2E_CLIENT_IP_HEADER,
   E2E_FIREBASE_WEB_CONFIG,
@@ -63,13 +63,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * Controle de teste, só desta pilha descartável (escuta só em 127.0.0.1):
- * - `POST /chat-retention` roda a retenção do chat geral com o relógio 8 dias adiante e devolve quantas sessões apagou. É a MESMA função
- *   que o job diário do worker chama (`GeneralChatService.purgeExpired`); o E2E não tem como esperar 7 dias nem o horário do job, e o
- *   agendamento do job é provado em `apps/worker`.
  * - `POST /reset-bots` apaga TODOS os bots e tudo o que depende deles (conversas, execuções, aprovações, rotinas, memórias, avisos). O
  *   produto já tem exclusão definitiva, provada pelos próprios testes; este reset prepara o cenário sem atravessar autenticação ou limites
  *   de exclusão da API. Permite repetir o spec que parte da lista vazia com `--repeat-each` no mesmo banco (E29). O `TRUNCATE ... CASCADE` leva junto, por inteiro, o que
- *   referencia bots (inclusive as sessões do chat geral e as versões da memória global), por isso só se chama NO COMEÇO do spec de bots, que
+ *   referencia bots (inclusive as versões da memória global), por isso só se chama NO COMEÇO do spec de bots, que
  *   roda antes dos demais que criam esse estado e quando nada está em execução no worker.
  *   ponytail: reset amplo exclusivo de testes, isolar por banco ou cenário se os specs passarem a compartilhar esta pilha em paralelo.
  * - `GET /push-events?botId=<uuid>` (phase 3, T4) lê, para o spec de notificações, o desfecho dos avisos do bot na caixa de saída (`push_events`:
@@ -82,20 +79,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * - `POST /sandbox-health?status=200|503` (phase 4, T8) troca a resposta da saúde do sandbox falso do Python: 503 é o sandbox configurado que não
  *   respondeu pronto ("Indisponível agora" em Configurações → Python), 200 o devolve a "Disponível". É a única forma de o E2E ver o estado sem
  *   derrubar o sandbox, que o worker da pilha usa nos outros specs. O spec sempre o devolve a 200.
- * - `POST /seed-legacy-connector-approval?sessionId=<uuid>[&input=<texto>]` (phase 13, A6 e A7) deixa numa sessão do Chat geral uma aprovação PENDENTE de ação do conector, como a phase 12 a
- *   gravava: a execução espera, a atividade está "aguardando" e o pedido e o cartão nascem pelo `ApprovalService`, o mesmo código de produção. A semeadura é `seedLegacyChatApproval`
- *   (`@aion/core/testing`), a MESMA fonte dos testes do núcleo e da API: os specs rodam no navegador e não a importam, então a chamam por esta rota. O conector saiu do Chat geral, então nenhuma
- *   mensagem a cria mais; o E2E não tem outro jeito de ter a pendência antiga (a que o dono ainda pode responder depois do deploy). Não enfileira aviso push (o que o E2E prova não depende
- *   dele). Devolve `{ runId, approvalId }`.
- * - `GET /composio-executions` (phase 13, A7) devolve quantas execuções de ação o Composio falso recebeu desde o início da pilha: é o que prova, de fora do processo, que a recusa da pendência
- *   antiga do Chat geral não chegou ao Composio. Só um número: nada dos argumentos nem da chave.
  */
-function startControl(databaseUrl: string, sandbox: FakeSandbox, upstreams: FakeUpstreams): Promise<{ stop: () => Promise<void> }> {
+function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<{ stop: () => Promise<void> }> {
   const pool = createPool(databaseUrl, { applicationName: 'e2e-control', max: 2 });
-  const chat = new GeneralChatService({ pool, now: () => new Date(Date.now() + 8 * 86_400_000) });
-  const approvals = new ApprovalService({ pool });
   const actions: Record<string, (query: URLSearchParams) => Promise<unknown>> = {
-    'POST /chat-retention': async () => ({ removed: await chat.purgeExpired() }),
     'POST /reset-bots': async () => {
       await pool.query('TRUNCATE bots CASCADE');
       return { reset: true };
@@ -114,16 +101,6 @@ function startControl(databaseUrl: string, sandbox: FakeSandbox, upstreams: Fake
       sandbox.healthStatus = status;
       return { healthStatus: status };
     },
-    'POST /seed-legacy-connector-approval': async (query) => {
-      const sessionId = query.get('sessionId') ?? '';
-      if (!UUID.test(sessionId)) throw new Error('sessionId inválido');
-      const input = query.get('input') ?? '[gmail] envie o relatório';
-      if (input.length < 1 || input.length > 200) throw new Error('input inválido');
-      return seedLegacyChatApproval({ pool, approvals, sessionId, input });
-    },
-    'GET /composio-executions': async () => ({
-      executions: upstreams.requests.filter((recorded) => recorded.service === 'composio' && recorded.path.includes('/tools/execute/')).length,
-    }),
     'GET /push-events': async (query) => {
       const botId = query.get('botId') ?? '';
       if (!UUID.test(botId)) throw new Error('botId inválido');
@@ -269,7 +246,7 @@ async function main(): Promise<void> {
   await api.waitForOutput(/api no ar/, 60_000);
   await worker.waitForOutput(/worker conectado à fila/, 60_000);
   await startProxy();
-  stopControl = (await startControl(database.url, sandbox, upstreams)).stop;
+  stopControl = (await startControl(database.url, sandbox)).stop;
   await waitUntil(async () => (await fetch(`http://127.0.0.1:${E2E_PORTS.proxy}/login`)).ok, {
     description: 'a web responder em /login',
     timeoutMs: 60_000,

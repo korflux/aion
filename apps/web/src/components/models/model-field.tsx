@@ -1,8 +1,7 @@
 'use client';
 
-// Campo "Modelo padrão" do editor do bot (F5) e da configuração do Chat geral (T23): o botão que mostra "<modelo> · <effort>" e abre o
-// seletor de modelo (F8). No bot o modelo é opcional ("Sem modelo padrão" usa o primeiro favorito); com `required` (Chat geral) a opção
-// de limpar não existe, porque o padrão é obrigatório.
+// Campo "Modelo padrão" do editor do agente (F5): o botão que mostra "<modelo> · <effort>" e abre o seletor de modelo (F8). O modelo é opcional
+// ("Sem modelo padrão" usa o primeiro favorito).
 // Enquanto o provedor não está configurado o campo fica desabilitado com a orientação "Configure um provedor" (não há
 // lista de modelos para escolher); enquanto o estado do provedor carrega, fica desabilitado sem orientação.
 // O estado do provedor vem do endpoint de credenciais (sem chamada externa); a lista de modelos só é buscada ao abrir. O nome do modelo no botão é o completo (`provedor/nome`, A28):
@@ -26,10 +25,10 @@ const triggerClass =
 
 /**
  * Texto do botão: o modelo (nome completo `provedor/nome`, A28; o `entry` traz o nome do provedor da Anthropic e se o modelo está oculto, A9) com o effort quando há um, ou "Sem modelo padrão"
- * (opcional) / "Escolher modelo" (obrigatório). Sem a entrada (a lista ainda não chegou) o nome é o id local depois do prefixo.
+ * Sem a entrada (a lista ainda não chegou) o nome é o id local depois do prefixo.
  */
-export const valueText = (model: string | null, effort: EffortLevel | null, required: boolean, entry?: Pick<ModelEntry, 'displayName' | 'hidden'> | null): string => {
-  if (model === null) return required ? 'Escolher modelo' : 'Sem modelo padrão';
+export const valueText = (model: string | null, effort: EffortLevel | null, entry?: Pick<ModelEntry, 'displayName' | 'hidden'> | null): string => {
+  if (model === null) return 'Sem modelo padrão';
   const name = `${modelFullName(model, entry)}${entry?.hidden === true ? ' (oculto)' : ''}`;
   return effort === null ? name : `${name} · ${EFFORT_LABELS[effort]}`;
 };
@@ -38,13 +37,11 @@ export interface ModelFieldProps extends ModelChoice {
   onChange: (choice: ModelChoice) => void;
   /** Erro de validação (servidor) do modelo ou do effort. */
   error?: string;
-  /** O modelo é obrigatório: sem a opção de limpar. Padrão: opcional (o bot usa o primeiro favorito). */
-  required?: boolean;
-  /** Texto de ajuda sob o campo; o padrão é o do bot ("Sem modelo padrão, o bot usa o primeiro favorito."). */
+  /** Texto de ajuda sob o campo; o padrão é o do bot ("Sem modelo padrão, o agente usa o primeiro favorito."). */
   help?: string;
 }
 
-export function ModelField({ model, effort, onChange, error, required = false, help }: ModelFieldProps) {
+export function ModelField({ model, effort, onChange, error, help }: ModelFieldProps) {
   const [provider, setProvider] = useState<ProviderState>('loading');
   const entry = useModelEntry(model);
 
@@ -65,12 +62,12 @@ export function ModelField({ model, effort, onChange, error, required = false, h
   }, []);
 
   const disabled = provider !== 'configured';
-  const text = provider === 'missing' ? 'Configure um provedor' : provider === 'loading' ? 'Carregando…' : valueText(model, effort, required, entry);
+  const text = provider === 'missing' ? 'Configure um provedor' : provider === 'loading' ? 'Carregando…' : valueText(model, effort, entry);
   const helpText =
     help ??
     (provider === 'missing'
-      ? 'O modelo e o effort padrão ficam disponíveis depois que o provedor estiver configurado. Sem modelo padrão, o bot usa o primeiro favorito.'
-      : 'Sem modelo padrão, o bot usa o primeiro favorito.');
+      ? 'O modelo e o effort padrão ficam disponíveis depois que o provedor estiver configurado. Sem modelo padrão, o agente usa o primeiro favorito.'
+      : 'Sem modelo padrão, o agente usa o primeiro favorito.');
 
   // Rótulo e valor compõem o nome do botão ("Modelo padrão glm-5.1 · Alto"): um <label for> o reduziria ao rótulo.
   const trigger = (
@@ -96,7 +93,7 @@ export function ModelField({ model, effort, onChange, error, required = false, h
       {disabled ? (
         trigger
       ) : (
-        <ModelSelector value={{ model, effort }} onChange={onChange} noneLabel={required ? undefined : 'Sem modelo padrão'} side="bottom">
+        <ModelSelector value={{ model, effort }} onChange={onChange} noneLabel="Sem modelo padrão" side="bottom">
           {trigger}
         </ModelSelector>
       )}

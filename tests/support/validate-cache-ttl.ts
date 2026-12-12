@@ -190,7 +190,7 @@ export async function runTtlProbe({ provider, apiKey, emit, sleep = defaultSleep
   async function runChain(intervalMinutes: number): Promise<IntervalResult> {
     const sessionId = randomUUID();
     // O marcador na primeira linha do sistema faz o prefixo divergir de qualquer outra cadeia logo no começo: nada do que ela escreve ou renova no cache serve a outra.
-    const system: ChatTurn = { role: 'system', text: `Sonda de TTL ${randomUUID()}\n\n${buildSystemText({ botName: 'Validação de TTL do cache', botInstructions: 'Responda em uma palavra.', botMemory: SYNTHETIC_MEMORY, globalMemory: '', ...SETTINGS })}` };
+    const system: ChatTurn = { role: 'system', text: `Sonda de TTL ${randomUUID()}\n\n${buildSystemText({ botName: 'Validação de TTL do cache', botSoul: 'Responda em uma palavra.', botMemory: SYNTHETIC_MEMORY, globalMemory: '', ...SETTINGS })}` };
     const opening = (round: number, content: string): ContextRow => ({ id: String(round), run_id: String(round), role: 'user', kind: 'text', status: 'done', opens_round: true, step: null, content, data: {}, request_data: currentDataBlock({ model: MODEL, now: new Date(now()), ...SETTINGS }) });
     const answer: ContextRow = { run_id: '1', role: 'assistant', kind: 'text', status: 'done', opens_round: false, step: 1, content: 'ok', data: {} };
 

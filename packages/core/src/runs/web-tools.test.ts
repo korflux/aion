@@ -7,7 +7,6 @@ import { conversationSnapshotSchema } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createParallelClient } from '../credentials/parallel';
 import type { Pool } from '../db/pool';
-import { GeneralChatService } from '../general-chat/service';
 import { createLogger } from '../logging';
 import { SettingsService } from '../settings/service';
 import { startFakeUpstreams, type FakeUpstreams } from '../testing/fake-upstreams';
@@ -60,7 +59,7 @@ describe('ferramentas da web: nível da ferramenta, com a Parallel falsa', () =>
   const contextOf = (overrides: Partial<ToolContext> = {}): ToolContext => ({
     pool: undefined as unknown as Pool,
     conversationId: '1',
-    botId: null,
+    botId: '00000000-0000-4000-8000-000000000001',
     runId: '10',
     signal: new AbortController().signal,
     now: () => new Date(),
@@ -103,7 +102,6 @@ describe('ferramentas da web: nível da ferramenta, com a Parallel falsa', () =>
     for (const handler of handlers) {
       expect(handler).toMatchObject({ external: false });
       expect(handler.action).toBeUndefined(); // sem `action`: não passa pelo portão de aprovação (SEC-03 e SEC-04)
-      expect(handler.botOnly).toBeUndefined(); // o Chat geral também as tem
       expect(handler.definition.parameters).toMatchObject({ type: 'object', additionalProperties: false });
     }
     const off = new WebToolSource({ pool: poolWithSwitch(false), credentials: { revealKey: async () => null }, parallel: createParallelClient({ baseUrl: upstreams.parallelBaseUrl }), logger });
@@ -487,7 +485,6 @@ describe('ferramentas da web: nível da ferramenta, com a Parallel falsa', () =>
 describe('pesquisa na web no motor: bot e Chat geral', () => {
   let world: RunsWorld;
   let settings: SettingsService;
-  let chat: GeneralChatService;
   const toolNames = (request: { body?: Record<string, unknown> } | undefined): string[] =>
     ((request?.body?.tools as { function: { name: string } }[] | undefined) ?? []).map((tool) => tool.function.name);
   const systemOf = (request: { body?: Record<string, unknown> } | undefined): string => (request?.body?.messages as { content: string }[])[0]?.content ?? '';
@@ -510,19 +507,11 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     world = await createRunsWorld({ webSearch: true });
     world.engine.start();
     settings = new SettingsService({ pool: world.pool });
-    chat = new GeneralChatService({ pool: world.pool });
   });
   afterAll(async () => {
     await world.cleanup();
   });
 
-  /** Sessão do chat geral já com o modelo escolhido. */
-  async function openSession() {
-    const session = await chat.create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-    return session;
-  }
-  const sendToSession = async (sessionId: string, text: string) => (await world.conversations.send({ sessionId }, text)).id;
   const activitiesOf = (runId: string) =>
     world.pool.query<{ status: string; content: string; data: { tool: string; detail: unknown; label: string } }>(
       "SELECT status, content, data FROM messages WHERE run_id = $1 AND kind = 'activity' ORDER BY id",
@@ -552,41 +541,24 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     expect((await world.timeline(bot)).some((entry) => entry.kind === 'text' && entry.role === 'assistant' && entry.content.startsWith('Encontrei: '))).toBe(true);
   });
 
-  it('o Chat geral (conversa sem bot) também pesquisa e lê páginas', async () => {
-    const session = await openSession();
-    const run = await sendToSession(session.id, '[web-pesquisar-e-ler:mozilla|https://exemplo.com/b]');
-    await world.waitForStatus(run, 'completed');
-    const activities = (await activitiesOf(run)).rows;
-    expect(activities.map((row) => [row.data.tool, row.status])).toEqual([
-      [WEB_SEARCH_TOOL, 'completed'],
-      [WEB_FETCH_TOOL, 'completed'],
-    ]);
-    const snapshot = conversationSnapshotSchema.parse(await world.conversations.snapshot({ sessionId: session.id }));
-    expect(snapshot.items.flatMap((item) => (item.kind === 'activity' ? [item.detail?.type] : []))).toEqual(['web_search', 'web_fetch']);
-  });
-
-  it('a lista de ferramentas e a regra do prompt dependem do interruptor, lido a cada execução, no bot e no Chat geral', async () => {
+  it('a lista de ferramentas e a regra do prompt dependem do interruptor, lido a cada execução', async () => {
     // Cada estado do interruptor usa um bot NOVO: o esquema que o bot abriu num estado fica no histórico dele (a conversa é contínua), e a prova de que a regra some com o interruptor precisa de um histórico limpo.
-    const session = await openSession();
-    // O índice respeita o interruptor; schemas completos da web chegam depois de abrir o grupo (bot, abrir_grupo) ou de selecionar (Chat geral, discover_tools).
+    // O índice respeita o interruptor; schemas completos da web chegam depois de abrir o grupo (abrir_grupo).
     const original = world.provider.streamChat.bind(world.provider);
     const indexes: string[] = [];
     const webSchemaOpened = (request: { turns: { role: string; text: string }[] }): boolean => request.turns.some((turn) => turn.role === 'tool' && turn.text.includes('"name":"web_search"'));
     const spy = vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (key, protocol, request, signal) {
-      // O índice do bot vive no turno de sistema (phase 15, passo 12); o do Chat geral, na descrição de discover_tools. A linha do grupo da web (`- ferramentas/web: `) só existe com a pesquisa ligada, ao contrário do guia, que cita o caminho sempre.
-      const index = request.tools?.some((tool) => tool.name === 'abrir_grupo') ? (request.turns[0]?.text ?? '') : (request.tools?.find((tool) => tool.name === 'discover_tools')?.description ?? '');
+      // O índice do bot vive no turno de sistema (phase 15, passo 12). A linha do grupo da web (`- ferramentas/web: `) só existe com a pesquisa ligada, ao contrário do guia, que cita o caminho sempre.
+      const index = request.turns[0]?.text ?? '';
       indexes.push(index);
       if (request.tools?.some((tool) => tool.name === 'abrir_grupo') && index.includes('\n- ferramentas/web: ') && !webSchemaOpened(request)) {
         yield { type: 'tool_call', id: 'open-web', name: 'abrir_grupo', arguments: JSON.stringify({ path: 'ferramentas/web' }) };
-        yield { type: 'done', reason: 'stop' };
-      } else if (index.includes('web_search:') && !request.tools?.some((tool) => tool.name === 'web_search')) {
-        yield { type: 'tool_call', id: 'select-web', name: 'discover_tools', arguments: JSON.stringify({ names: ['web_search', 'web_fetch'] }) };
         yield { type: 'done', reason: 'stop' };
       } else yield* original(key, protocol, request, signal);
     });
     const botPorts = ['abrir_grupo', 'use_tool', 'read_activity'];
     try {
-    // Ligada (o padrão): o bot tem as portas e o grupo ferramentas/web na árvore (esquemas abertos no histórico); o Chat geral, as duas da web depois de selecionar. A regra do conteúdo não confiável vai
+    // Ligada (o padrão): o bot tem as portas e o grupo ferramentas/web na árvore (esquemas abertos no histórico). A regra do conteúdo não confiável vai
     // junto, na descrição de cada uma (fora do sistema).
     const first = await world.createBot();
     await world.waitForStatus(await world.send(first, 'oi'), 'completed');
@@ -600,9 +572,6 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     expect(systemOf(lastRequest())).not.toMatch(/NÃO CONFIÁVEL/);
     expect(systemOf(lastRequest())).not.toContain(WEB_USAGE_RULES);
     expect(systemOf(lastRequest())).toMatch(/\n- ferramentas\/web: [^\n]*\(web_search, web_fetch\)/);
-    await world.waitForStatus(await sendToSession(session.id, 'olá'), 'completed');
-    expect(toolNames(lastRequest())).toEqual(['discover_tools', 'read_activity', WEB_SEARCH_TOOL, WEB_FETCH_TOOL]); // sem as ferramentas só de bot
-    expect(descriptionOf(lastRequest(), WEB_SEARCH_TOOL)).toContain(WEB_USAGE_RULES);
 
     // Desligada: o grupo some da árvore (e a regra com ele), na execução seguinte à mudança.
     await settings.setWebSearchEnabled(false, ORIGIN);
@@ -614,9 +583,6 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     // Desligada, o sistema não cita a pesquisa em lugar nenhum (o índice só lista o que o registry da execução tem): nada manda o bot atrás de uma ferramenta que não existe.
     expect(systemOf(lastRequest())).not.toMatch(/conteúdo NÃO CONFIÁVEL/);
     expect(systemOf(lastRequest())).not.toMatch(/web_search|web_fetch/);
-    await world.waitForStatus(await sendToSession(session.id, 'e agora'), 'completed');
-    expect(toolNames(lastRequest())).toEqual(['discover_tools', 'read_activity']);
-    expect(JSON.stringify(lastRequest()?.body)).not.toContain(WEB_USAGE_RULES);
     // Uma chamada a `web_search` nesse estado (um modelo que insiste na ferramenta que sumiu) falha como ferramenta desconhecida, e a Parallel não é chamada.
     const calls = world.parallelCalls().length;
     const insisting = await world.send(off, '[web-pesquisar:mozilla]');
@@ -631,7 +597,6 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     expect(toolNames(lastRequest())).toEqual(botPorts);
     expect(descriptionOf(lastRequest(), WEB_FETCH_TOOL)).toContain(WEB_USAGE_RULES);
     expect(indexes.some((index) => index.includes('table_list'))).toBe(true);
-    expect(indexes.some((index) => !index.includes('table_list') && index.includes('read_attachment:'))).toBe(true);
     expect(indexes.some((index) => !index.includes('web_search'))).toBe(true);
     } finally { spy.mockRestore(); }
   });
@@ -656,7 +621,7 @@ describe('pesquisa na web no motor: bot e Chat geral', () => {
     try {
       const global = await world.memory.read({ scope: 'global' });
       await world.memory.save({ scope: 'global' }, 'SEGREDO-GLOBAL-456', global.version, ORIGIN);
-      const bot = await world.createBot({ instructions: 'SEGREDO-REGRAS-123' });
+      const bot = await world.createBot({ soul: 'SEGREDO-REGRAS-123' });
       const mark = world.parallelCalls().length;
       const run = await world.send(bot, '[web-pesquisar:mozilla] SEGREDO-CONVERSA-789');
       await world.waitForStatus(run, 'completed');

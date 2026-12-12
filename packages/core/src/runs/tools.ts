@@ -65,12 +65,12 @@ export interface ToolAccount {
 }
 
 /**
- * O que a "porta" de um conector precisa para reencontrar o destino (`ToolHandler.target`): o bot dono da execução (nulo no Chat geral, que não tem conector) e a conta. Na execução a
+ * O que a "porta" de um conector precisa para reencontrar o destino (`ToolHandler.target`): o bot dono da execução e a conta. Na execução a
  * conta chega pelo NOME que o modelo escreveu (`accountName`, opcional com uma conta liberada no app); na retomada de uma aprovação chega pelo ID gravado na chamada pendente
  * (`accountId`), então a conta trocada entre o pedido e a aprovação nunca é reinterpretada por nome (A5).
  */
 export interface ToolTargetRequest {
-  botId: string | null;
+  botId: string;
   accountName?: string;
   accountId?: string;
 }
@@ -102,8 +102,8 @@ export interface ToolContext {
   resultPageBytes?: number;
   pool: Pool;
   conversationId: string;
-  /** Bot dono da conversa; nulo numa sessão do chat geral (as ferramentas `botOnly` nem são oferecidas lá). */
-  botId: string | null;
+  /** Agente dono da conversa. */
+  botId: string;
   runId: string;
   /** Identidade da posse atual; guards locais impedem commit de um worker cuja posse expirou. */
   leaseOwner?: string;
@@ -168,18 +168,8 @@ export interface ToolHandler {
   approvalRequired?: boolean;
   /** Operação local com recibo durável: retomada pode reaplicar a chamada sem duplicar o efeito. */
   replayable?: boolean;
-  /**
-   * Ferramenta CORE DO CHAT GERAL: sempre publicada no catálogo do modelo, sem depender de `discover_tools` (ver `CORE_TOOLS` em `tool-discovery.ts`). O bot ignora a marca: a lista fixa dele é `botCatalogNames`. Quem marca é o
-   * motor, na montagem do registry, e só entra no catálogo; aprovação, `botOnly` e validação não mudam.
-   */
-  core?: boolean;
   /** Envelope íntegro já limitado pela ferramenta; impede corte textual que destruiria JSON/células. */
   resultLimitBytes?: number;
-  /**
-   * Só faz sentido numa conversa de bot (grava na memória do bot, propõe rotina do bot). O motor não a oferece ao modelo numa sessão do
-   * chat geral, e se ela for chamada assim mesmo (nome inventado pelo modelo) a chamada falha como "ferramenta desconhecida".
-   */
-  botOnly?: boolean;
   /** Categoria identificada da operação, externa ou destrutiva local. */
   action?: ActionInfo;
   /**
@@ -211,8 +201,6 @@ export interface ToolHandler {
  */
 export type ToolSpec<Schema extends z.ZodType> = {
   definition: ChatTool;
-  /** Ver `ToolHandler.botOnly`. Padrão: falso (a ferramenta vale em qualquer conversa). */
-  botOnly?: boolean;
   replayable?: boolean;
   resultLimitBytes?: number;
   argsSchema: Schema;
@@ -223,7 +211,7 @@ export type ToolSpec<Schema extends z.ZodType> = {
 
 /**
  * Monta um `ToolHandler` com a validação de argumentos por um schema Zod (campos extras e tipos errados são recusados). A leitura dos
- * argumentos é a de `parseToolArguments`, a mesma que a "porta" do conector e a releitura de `discover_tools` usam.
+ * argumentos é a de `parseToolArguments`, a mesma que a "porta" do conector e a `use_tool` usam.
  */
 export function defineTool<Schema extends z.ZodType>(spec: ToolSpec<Schema>): ToolHandler {
   return {
@@ -232,7 +220,6 @@ export function defineTool<Schema extends z.ZodType>(spec: ToolSpec<Schema>): To
     approvalRequired: spec.external === true || spec.approvalRequired === true,
     ...(spec.replayable ? { replayable: true } : {}),
     ...(spec.resultLimitBytes ? { resultLimitBytes: spec.resultLimitBytes } : {}),
-    ...(spec.botOnly ? { botOnly: true } : {}),
     ...(spec.action ? { action: spec.action } : {}),
     prepare(rawArguments) {
       /** Toda recusa de argumentos de toda ferramenta é o mesmo envelope (A21), sem expor o valor inválido. */

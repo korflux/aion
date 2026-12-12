@@ -10,7 +10,6 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AttachmentService } from '../attachments/service';
 import { withTransaction } from '../db/pool';
 import { DomainError } from '../errors';
-import { GeneralChatService } from '../general-chat/service';
 import { createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
 import type { ToolHandler } from '../runs/tools';
 import { purgeExpiredDrafts, readDraft } from './complements';
@@ -99,7 +98,7 @@ describe('complemento durante ferramenta lenta e streaming (A8, A9)', () => {
     // O modelo respondeu ao complemento, e só a abertura da rodada levou o bloco `# Dados` (o gravado pela execução, igual nas duas etapas, PERF-01 da phase 10).
     expect(timeline[3]?.content).toBe('Resposta: e considere o anexo de ontem');
     type Body = { messages: { role: string; content: unknown }[] };
-    const ownerTurns = (body: Body) => body.messages.filter((message) => message.role === 'user' && !(typeof message.content === 'string' && message.content.startsWith('# Objetivo do bot ('))).map((message) => JSON.stringify(typeof message.content === 'string' ? message.content.replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, '') : message.content));
+    const ownerTurns = (body: Body) => body.messages.filter((message) => message.role === 'user').map((message) => JSON.stringify(message.content));
     const [firstRequest, second] = world.conversationRequests().slice(-2).map((request) => request.body as Body);
     const users = ownerTurns(second!);
     expect(users).toHaveLength(2);
@@ -243,12 +242,10 @@ describe('parar e "Cancelar" devolvem o complemento (A11) e os tetos', () => {
   });
 
   it('"Cancelar" devolve texto e anexo como rascunho; dois aparelhos o pedem e só um o recebe; o arquivo volta a ser pendente', async () => {
-    const chat = new GeneralChatService({ pool: world.pool });
-    const session = await chat.create();
-    const ref = { sessionId: session.id };
-    await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
-    const sent = await world.conversations.send(ref, '[demorar] não termino');
-    await waitFor('rodando', async () => (await world.runRow(sent.id)).status === 'running');
+    const bot = await world.createBot();
+    const ref = bot.id;
+    const sentId = await world.send(bot, '[demorar] não termino');
+    await waitFor('rodando', async () => (await world.runRow(sentId)).status === 'running');
 
     const file = await files.upload(ref, 'nota.txt', Buffer.from('nota do complemento'));
     const complement = complementOf(await world.conversations.send(ref, 'complemento com anexo', [file.id]));
@@ -279,7 +276,7 @@ describe('parar e "Cancelar" devolvem o complemento (A11) e os tetos', () => {
     // Pendente de novo: o próximo envio pode levá-lo (aqui, de novo como complemento da execução que segue ativa).
     expect(complementOf(await world.conversations.send(ref, 'reenviado', [file.id])).attachments).toHaveLength(1);
     await world.conversations.stop(ref);
-    await world.waitForStatus(sent.id, 'interrupted');
+    await world.waitForStatus(sentId, 'interrupted');
   });
 
   it('parar devolve os pendentes sem executá-los e sem promover; o rascunho vence em 24 horas com os anexos', async () => {

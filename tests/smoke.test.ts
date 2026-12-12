@@ -289,38 +289,18 @@ describe('api e worker reais', () => {
     const csrf = JSON.parse((await http('GET', '/api/auth/session', undefined, { cookie: sessionCookie })).body).csrfToken as string;
     // Phase 8: bundle real migra e grava um escopo sem perder o outro ou as preferências anteriores.
     const contextHeaders = { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf };
-    expect(JSON.parse((await http('GET', '/api/settings/context', undefined, contextHeaders)).body)).toEqual({ bots: 262144, generalChat: 262144, summaryModel: null }); // padrão 256k (migration 0046); modelo do resumo nulo = o da conversa (phase 9, T4)
-    // Phase 11: 32k saiu das opções (o bundle real recusa com 422 e nada muda); 64k e 512k são aceitos, e a escolha de um escopo não mexe no outro.
+    expect(JSON.parse((await http('GET', '/api/settings/context', undefined, contextHeaders)).body)).toEqual({ bots: 262144, summaryModel: null }); // padrão 256k (migration 0046); modelo do resumo nulo = o da conversa (phase 9, T4)
+    // Phase 11: 32k saiu das opções (o bundle real recusa com 422 e nada muda); 64k é aceito. O escopo do antigo Chat geral não existe mais e é recusado.
     expect((await http('PUT', '/api/settings/context', { scope: 'bots', windowTokens: 32768 }, contextHeaders)).status).toBe(422);
+    expect((await http('PUT', '/api/settings/context', { scope: 'general_chat', windowTokens: 524288 }, contextHeaders)).status).toBe(422);
     expect((await http('PUT', '/api/settings/context', { scope: 'bots', windowTokens: 65536 }, contextHeaders)).status).toBe(200);
-    expect((await http('PUT', '/api/settings/context', { scope: 'general_chat', windowTokens: 524288 }, contextHeaders)).status).toBe(200);
-    expect(JSON.parse((await http('GET', '/api/settings/context', undefined, contextHeaders)).body)).toEqual({ bots: 65536, generalChat: 524288, summaryModel: null });
+    expect(JSON.parse((await http('GET', '/api/settings/context', undefined, contextHeaders)).body)).toEqual({ bots: 65536, summaryModel: null });
     expect((await http('PUT', '/api/settings/context', { scope: 'bots', windowTokens: 262144 }, contextHeaders)).status).toBe(200);
-    expect((await http('PUT', '/api/settings/context', { scope: 'general_chat', windowTokens: 262144 }, contextHeaders)).status).toBe(200);
     // T6: a API real aplica a migration de visão e publica a sonda sob sessão e CSRF.
     expect((await http('POST', '/api/credentials/provider', { key: 'valid-smoke-provider-image' }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf })).status).toBe(200);
     const vision = await http('POST', '/api/models/verify-image', { model: 'opencode/vision-model' }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf });
     expect(vision.status).toBe(200);
     expect(JSON.parse(vision.body).acceptsImages).toBe(true);
-    const attachmentSession = JSON.parse((await http('POST', '/api/chat/sessions', {}, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf })).body).id as string;
-    const attachmentIds: string[] = [];
-    for (const [name, document] of [['relatório-😀.pdf', pdfFixture()], ['relatório-😀.docx', docxFixture()]] as const) {
-      const response = await http('POST', `/api/chat/sessions/${attachmentSession}/attachments`, document, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/octet-stream', 'x-attachment-name': encodeURIComponent(name) });
-      expect(response.status).toBe(201);
-      const attachment = JSON.parse(response.body) as { id: string; kind: string };
-      attachmentIds.push(attachment.id);
-      expect(attachment.kind).toBe('document');
-      const content = await http('GET', `/api/chat/sessions/${attachmentSession}/attachments/${attachment.id}/content`, undefined, { cookie: sessionCookie });
-      expect(content.status).toBe(200); expect(content.body).toContain('Documento');
-      expect(content.headers['cache-control']).toBe('no-store');
-      expect(content.headers['content-disposition']).toContain('.txt');
-    }
-    // T7: a borda empacotada liga documentos à fila sem enviar o texto extraído na resposta.
-    expect((await http('PATCH', `/api/chat/sessions/${attachmentSession}/conversation`, { model: 'opencode/vision-model', effort: null }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf })).status).toBe(200);
-    const queued = await http('POST', `/api/chat/sessions/${attachmentSession}/messages`, { content: 'Confira os documentos', attachmentIds }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf });
-    expect(queued.status).toBe(201);
-    expect(JSON.parse(queued.body).attachments.map((file: { id: string }) => file.id)).toEqual(attachmentIds);
-    expect(queued.body).not.toContain('Documento PDF de teste');
 
     // Bot sem personagem (phase 5, T2): a migration 0028 já estava aplicada na subida (o smoke liga a permissão), então a coluna `bots.mascot` não existe e o
     // bot sai da API real sem o campo. Prévia da última novidade (phase 5, T5): a lista da API real traz a primeira linha da última resposta final, sem Markdown, e o
@@ -346,6 +326,26 @@ describe('api e worker reais', () => {
       await seedPool.query("DELETE FROM bots WHERE name_key = 'smoke bot'");
       await seedPool.end();
     }
+    // Anexos pela borda empacotada, na conversa de um agente criado depois da lista acima (que confere um bot só). O worker sobe no teste seguinte e liga os anexos à mensagem.
+    const attachmentBot = JSON.parse((await http('POST', '/api/bots', { name: 'Bot de anexos smoke', color: '#60A5FA', model: 'opencode/glm-5.1' }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf })).body) as { id: string };
+    const attachmentIds: string[] = [];
+    for (const [name, document] of [['relatório-😀.pdf', pdfFixture()], ['relatório-😀.docx', docxFixture()]] as const) {
+      const response = await http('POST', `/api/bots/${attachmentBot.id}/attachments`, document, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf, 'content-type': 'application/octet-stream', 'x-attachment-name': encodeURIComponent(name) });
+      expect(response.status).toBe(201);
+      const attachment = JSON.parse(response.body) as { id: string; kind: string };
+      attachmentIds.push(attachment.id);
+      expect(attachment.kind).toBe('document');
+      const content = await http('GET', `/api/bots/${attachmentBot.id}/attachments/${attachment.id}/content`, undefined, { cookie: sessionCookie });
+      expect(content.status).toBe(200); expect(content.body).toContain('Documento');
+      expect(content.headers['cache-control']).toBe('no-store');
+      expect(content.headers['content-disposition']).toContain('.txt');
+    }
+    // T7: a borda empacotada liga documentos à fila sem enviar o texto extraído na resposta.
+    expect((await http('PATCH', `/api/bots/${attachmentBot.id}/conversation`, { model: 'opencode/vision-model', effort: null }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf })).status).toBe(200);
+    const queued = await http('POST', `/api/bots/${attachmentBot.id}/messages`, { content: 'Confira os documentos', attachmentIds }, { cookie: sessionCookie, origin: ORIGIN, 'x-csrf-token': csrf });
+    expect(queued.status).toBe(201);
+    expect(JSON.parse(queued.body).attachments.map((file: { id: string }) => file.id)).toEqual(attachmentIds);
+    expect(queued.body).not.toContain('Documento PDF de teste');
 
     // Nada de segredo na saída (logs) do processo.
     const logs = api.output();
@@ -381,16 +381,17 @@ describe('api e worker reais', () => {
     const write = { cookie, origin: ORIGIN, 'x-csrf-token': csrf };
     // Tabelas pela API empacotada: a migration, composição de rotas e persistência não dependem de app.inject.
     const tableBot = JSON.parse((await http('POST', '/api/bots', { name: 'Bot de tabelas smoke', color: '#60A5FA', model: 'opencode/glm-5.1', effort: null }, write)).body) as { id: string };
-    // Phase 8: worker empacotado usa evidências materializadas, persiste cartão/objetivo e o dono desfaz pela borda real.
-    const objectiveBot = JSON.parse((await http('POST', '/api/bots', { name: 'Bot de objetivo smoke', color: '#60A5FA', model: 'opencode/glm-5.1' }, write)).body) as { id: string };
-    expect((await http('POST', `/api/bots/${objectiveBot.id}/messages`, { content: '[objetivo:Direção contínua sintética do smoke.]' }, write)).status).toBe(201);
-    await waitUntil(async () => JSON.parse((await http('GET', `/api/bots/${objectiveBot.id}/objective`, undefined, { cookie })).body).version === 1, { description: 'worker real grava objetivo', timeoutMs: 30000 });
-    const objectiveSnapshot = JSON.parse((await http('GET', `/api/bots/${objectiveBot.id}/conversation`, undefined, { cookie })).body) as { items: { id: string; kind: string; card?: { type: string } }[] };
-    const objectiveCard = objectiveSnapshot.items.find((item) => item.card?.type === 'objective_updated')!;
-    expect(objectiveCard).toBeDefined();
-    const undoObjective = `/api/bots/${objectiveBot.id}/objective/cards/${objectiveCard.id}/undo`;
-    expect(JSON.parse((await http('POST', undoObjective, { expectedVersion: 1 }, write)).body)).toMatchObject({ content: '', version: 2 });
-    expect(JSON.parse((await http('POST', undoObjective, { expectedVersion: 1 }, write)).body)).toMatchObject({ version: 2 });
+    // A Alma (SOUL-01): o worker empacotado grava a edição do agente, o cartão "Alma atualizada" chega pela borda real e o Desfazer pela API volta a Alma ao texto anterior.
+    const soulBot = JSON.parse((await http('POST', '/api/bots', { name: 'Bot da Alma smoke', color: '#60A5FA', model: 'opencode/glm-5.1' }, write)).body) as { id: string };
+    expect((await http('POST', `/api/bots/${soulBot.id}/messages`, { content: '[alma:Direção contínua sintética do smoke.]' }, write)).status).toBe(201);
+    const soulCardOf = async () => (JSON.parse((await http('GET', `/api/bots/${soulBot.id}/conversation`, undefined, { cookie })).body) as { items: { card?: { type: string; status?: string; version?: number } }[] }).items.find((item) => item.card?.type === 'soul_updated')?.card;
+    await waitUntil(async () => (await soulCardOf())?.version === 1, { description: 'worker real grava a Alma', timeoutMs: 30000 });
+    expect(await soulCardOf()).toMatchObject({ status: 'applied', version: 1 });
+    const soulCardId = (JSON.parse((await http('GET', `/api/bots/${soulBot.id}/conversation`, undefined, { cookie })).body) as { items: { id: string; card?: { type: string } }[] }).items.find((item) => item.card?.type === 'soul_updated')!.id;
+    const undoneSoul = await http('POST', `/api/bots/${soulBot.id}/soul/undo`, { cardId: soulCardId }, write);
+    expect(undoneSoul.status).toBe(200);
+    expect(JSON.parse(undoneSoul.body)).toMatchObject({ content: '', version: 2, updatedBy: 'owner' });
+    expect(await soulCardOf()).toMatchObject({ status: 'undone' });
     const tableResponse = await http('POST', `/api/bots/${tableBot.id}/tables`, { operationId: randomUUID(), name: 'Tabela smoke', columns: [{ name: 'Dinheiro', type: 'money', currency: 'BRL' }] }, write);
     expect(tableResponse.status).toBe(201);
     const table = JSON.parse(tableResponse.body) as { id: string; columns: { id: string }[] };
@@ -435,16 +436,15 @@ describe('api e worker reais', () => {
       expect((await http('GET', `/api/tables/${created.id}`, undefined, { cookie })).status).toBe(404);
       expect((await http('GET', `/api/tables/${table.id}`, undefined, { cookie })).status).toBe(200);
     } finally { await tablesPool.end(); }
-    const chat = JSON.parse((await http('POST', '/api/chat/sessions', {}, write)).body).id as string;
-    expect((await http('PATCH', `/api/chat/sessions/${chat}/conversation`, { model: 'opencode/glm-5.1', effort: null }, write)).status).toBe(200);
-    const snapshot = async () => JSON.parse((await http('GET', `/api/chat/sessions/${chat}/conversation`, undefined, { cookie })).body) as {
+    const chat = (JSON.parse((await http('POST', '/api/bots', { name: 'Bot de conversa smoke', color: '#60A5FA', model: 'opencode/glm-5.1' }, write)).body) as { id: string }).id;
+    const snapshot = async () => JSON.parse((await http('GET', `/api/bots/${chat}/conversation`, undefined, { cookie })).body) as {
       runs: { status: string; complements: { content: string }[] }[];
       items: { kind: string; role?: string; content?: string; complement?: boolean }[];
     };
-    const base = await http('POST', `/api/chat/sessions/${chat}/messages`, { content: '[lento] base do smoke' }, write);
+    const base = await http('POST', `/api/bots/${chat}/messages`, { content: '[lento] base do smoke' }, write);
     expect(JSON.parse(base.body)).toMatchObject({ kind: 'run', status: 'queued' });
     await waitUntil(async () => (await snapshot()).runs.some((run) => run.status === 'running'), { description: 'a execução base rodar', timeoutMs: 30_000 });
-    const complement = await http('POST', `/api/chat/sessions/${chat}/messages`, { content: 'complemento do smoke' }, write);
+    const complement = await http('POST', `/api/bots/${chat}/messages`, { content: 'complemento do smoke' }, write);
     expect([complement.status, JSON.parse(complement.body).kind]).toEqual([201, 'complement']);
     await waitUntil(
       async () => {
@@ -461,7 +461,7 @@ describe('api e worker reais', () => {
     // A planilha força o worker de produção a abrir o leitor isolado ao validar /out/; o bundle precisa incluir essa entrada.
     const workbook = xlsxFixture();
     sandbox!.handler = () => ({ output: 'saida do smoke', files: [{ name: 'produtos.xlsx', data: workbook }] });
-    expect((await http('POST', `/api/chat/sessions/${chat}/messages`, { content: pythonMarker({ code: 'print("smoke")' }) }, write)).status).toBe(201);
+    expect((await http('POST', `/api/bots/${chat}/messages`, { content: pythonMarker({ code: 'print("smoke")' }) }, write)).status).toBe(201);
     await waitUntil(async () => (await snapshot()).items.some((item) => item.role === 'assistant' && item.content?.startsWith('Encontrei: Desfecho: ok.')), {
       description: 'o run_python ser respondido', timeoutMs: 30_000,
     });
@@ -470,7 +470,7 @@ describe('api e worker reais', () => {
     try {
       const stored = await generatedPool.query<{ id: string }>("SELECT id::text AS id FROM attachments WHERE kind = 'generated' AND name = 'produtos.xlsx'");
       expect(stored.rows).toHaveLength(1);
-      const download = await http('GET', `/api/chat/sessions/${chat}/attachments/${stored.rows[0]!.id}/content`, undefined, { cookie });
+      const download = await http('GET', `/api/bots/${chat}/attachments/${stored.rows[0]!.id}/content`, undefined, { cookie });
       expect(download.status).toBe(200);
       expect(download.bytes).toEqual(workbook);
     } finally { await generatedPool.end(); }
@@ -483,11 +483,11 @@ describe('api e worker reais', () => {
     expect(catalog.filter((id) => id.startsWith('anthropic/'))).toHaveLength(8);
     expect(catalog.filter((id) => id.startsWith('opencode/')).length).toBeGreaterThan(0);
     expect(catalog.every((id) => id.startsWith('opencode/') || id.startsWith('anthropic/'))).toBe(true);
-    const claudeChat = JSON.parse((await http('POST', '/api/chat/sessions', {}, write)).body).id as string;
-    expect((await http('PATCH', `/api/chat/sessions/${claudeChat}/conversation`, { model: 'anthropic/claude-haiku-5-5', effort: null }, write)).status).toBe(200);
-    expect((await http('POST', `/api/chat/sessions/${claudeChat}/messages`, { content: 'olá, Claude do smoke' }, write)).status).toBe(201);
+    const claudeChat = (JSON.parse((await http('POST', '/api/bots', { name: 'Bot Claude smoke', color: '#60A5FA', model: 'opencode/glm-5.1' }, write)).body) as { id: string }).id;
+    expect((await http('PATCH', `/api/bots/${claudeChat}/conversation`, { model: 'anthropic/claude-haiku-5-5', effort: null }, write)).status).toBe(200);
+    expect((await http('POST', `/api/bots/${claudeChat}/messages`, { content: 'olá, Claude do smoke' }, write)).status).toBe(201);
     await waitUntil(
-      async () => (JSON.parse((await http('GET', `/api/chat/sessions/${claudeChat}/conversation`, undefined, { cookie })).body) as { items: { role?: string; content?: string }[] }).items.some((item) => item.role === 'assistant' && item.content === 'Resposta: olá, Claude do smoke'),
+      async () => (JSON.parse((await http('GET', `/api/bots/${claudeChat}/conversation`, undefined, { cookie })).body) as { items: { role?: string; content?: string }[] }).items.some((item) => item.role === 'assistant' && item.content === 'Resposta: olá, Claude do smoke'),
       { description: 'o modelo Claude ser respondido', timeoutMs: 30_000 },
     );
     const claudeCalls = upstreams.requests.filter((request) => request.service === 'anthropic' && request.method === 'POST' && Array.isArray(request.body?.system));

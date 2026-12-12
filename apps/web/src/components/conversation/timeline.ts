@@ -6,7 +6,7 @@
 // a etapa do modelo termina; enquanto isso a tela mostra a linha da Faísca acima do composer (`workingPhrase`) e as ferramentas, que continuam aparecendo ao vivo.
 import type { ActivityView, ArtifactRef, CardView, ConversationAttachment, MessageView, TextMessageView } from '@aion/shared';
 import { artifactKey } from '@/components/artifacts/artifact-card';
-import { activeRunOf, queuedRunsOf, type ConversationState } from './conversation-state';
+import { activeRunOf, type ConversationState } from './conversation-state';
 
 export type Block =
   | { type: 'user'; key: string; message: TextMessageView }
@@ -177,11 +177,10 @@ export function workingDocId(activities: readonly ActivityView[]): string | null
 }
 
 /**
- * A conversa está trabalhando (a linha da Faísca aparece): há execução ativa (rodando ou aguardando aprovação) ou, no Chat geral, uma execução na fila cuja mensagem já está no caminho
- * (edição ou outra resposta). A execução na fila de um bot, ou de uma rotina, não conta: ela aparece como bolha ou cartão "Na fila" e a linha esperaria o que ainda não começou.
+ * A conversa está trabalhando (a linha da Faísca aparece): há execução ativa (rodando ou aguardando aprovação). A execução na fila não conta: ela aparece como bolha ou
+ * cartão "Na fila" e a linha esperaria o que ainda não começou.
  */
-export const isWorking = (state: ConversationState): boolean =>
-  activeRunOf(state) !== null || queuedRunsOf(state).some((run) => state.rounds?.some((round) => round.runId === run.id) === true);
+export const isWorking = (state: ConversationState): boolean => activeRunOf(state) !== null;
 
 /**
  * Onde vai a barra de ações das respostas (phase 4, design "Barra de ações da mensagem"): só abaixo da ÚLTIMA bolha de texto de cada resposta (a
@@ -197,24 +196,6 @@ export function answerBarsOf(blocks: readonly Block[]): { withBar: ReadonlySet<s
   const withBar = new Set(lastOfRun.values());
   const pinned = blocks.findLast((block) => block.type === 'assistant' && withBar.has(block.key))?.key ?? null;
   return { withBar, pinned };
-}
-
-/**
- * Onde vão os controles de versão de uma resposta que não tem texto visível (phase 4, Chat geral): uma falha, uma parada ou só atividades. Sem isso
- * a resposta que falhou numa versão nova esconderia o seletor e o caminho de volta à versão anterior. Para cada execução do caminho (`runIds`) sem
- * bolha de texto, a barra vai no ÚLTIMO bloco dela (cartão ou grupo de atividades). Devolve chave do bloco -> execução; as respostas com texto
- * continuam com a barra de `answerBarsOf`.
- */
-export function bareAnswerAnchorsOf(blocks: readonly Block[], runIds: ReadonlySet<string>): Map<string, string> {
-  const withText = new Set<string>();
-  const last = new Map<string, string>();
-  for (const block of blocks) {
-    const runId = block.type === 'activities' ? (block.activities.at(-1)?.runId ?? null) : block.type === 'user' ? null : block.message.runId;
-    if (runId === null || !runIds.has(runId)) continue;
-    if (block.type === 'assistant') withText.add(runId);
-    else last.set(runId, block.key);
-  }
-  return new Map([...last].filter(([runId]) => !withText.has(runId)).map(([runId, key]) => [key, runId]));
 }
 
 /**

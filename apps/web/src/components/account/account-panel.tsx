@@ -2,7 +2,7 @@
 
 // Configurações → Conta e segurança: dono (somente leitura), autenticador TOTP (ativar e desativar), sessões por dispositivo
 // (encerrar cada uma) e Sair. Toda alteração vai à API com o token CSRF da sessão; a revogação acontece no servidor.
-// O título e a coluna são da moldura da área (`SettingsArea`, phase 5, T4); este painel só desenha as seções.
+// O título e a coluna são do modal de Configurações (`settings-modal.tsx`); este painel só desenha as seções.
 import type { SessionSummary } from '@aion/shared';
 import { LogOut } from 'lucide-react';
 import { useEffect, useState } from 'react';

@@ -366,9 +366,12 @@ export class RoutineService {
    * Todas as rotinas, por bot (ordem alfabética) e nome; a tela filtra por estado. ponytail: lista inteira sem paginação, paginar se
    * o dono passar de algumas centenas de rotinas.
    */
-  async list(): Promise<RoutineList> {
+  async list(botId?: string): Promise<RoutineList> {
+    // Com `botId`, só as tarefas daquele agente (aba Tarefas do perfil); agente inexistente devolve a lista vazia, como uma consulta sem resultado.
     const rows = await this.pool.query<RoutineRow>(
-      `SELECT ${ROUTINE_SELECT} FROM routines r JOIN bots b ON b.id = r.bot_id ORDER BY b.name_key, b.created_at, lower(r.name), r.created_at`,
+      `SELECT ${ROUTINE_SELECT} FROM routines r JOIN bots b ON b.id = r.bot_id WHERE ($1::uuid IS NULL OR r.bot_id = $1::uuid)
+       ORDER BY b.name_key, b.created_at, lower(r.name), r.created_at`,
+      [botId ?? null],
     );
     return { routines: rows.rows.map(toRoutineView) };
   }

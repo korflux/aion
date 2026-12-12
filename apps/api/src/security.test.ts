@@ -85,6 +85,22 @@ describe('negação por padrão e saúde pública', () => {
     expect(health.json()).toEqual({ status: 'ok' });
   });
 
+  it('as rotas do antigo Chat geral (/api/chat/*) saíram: com sessão, Origin e CSRF válidos respondem 404', async () => {
+    const { cookie, csrfToken } = await api.login();
+    const uuid = '3f0c8f6e-6a53-4b64-9b53-0d6d6c1a1111';
+    const removed: ['GET' | 'POST' | 'PATCH', string][] = [
+      ['GET', '/api/chat/sessions'],
+      ['POST', '/api/chat/sessions'],
+      ['GET', `/api/chat/sessions/${uuid}/conversation`],
+      ['PATCH', `/api/chat/sessions/${uuid}/conversation`],
+      ['POST', `/api/chat/sessions/${uuid}/messages`],
+    ];
+    for (const [method, url] of removed) {
+      const response = await api.app.inject({ method, url, headers: { origin: ORIGIN, cookie, 'x-csrf-token': csrfToken }, ...(method === 'GET' ? {} : { payload: {} }) });
+      expect(response.statusCode, `${method} ${url}`).toBe(404);
+    }
+  });
+
   it('a saúde devolve 503 no envelope padrão quando o banco não responde', async () => {
     const broken = await createTestApi();
     await broken.pool.end();

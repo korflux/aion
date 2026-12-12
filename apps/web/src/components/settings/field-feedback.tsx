@@ -2,7 +2,7 @@
 
 // Retorno de um campo que salva sozinho (phase 5, T4; spec F9 e Suposição 22; design "Salvo" com região `aria-live` e erro por campo): o estado
 // do último salvamento ("Salvo" por cerca de 2 s, ou o erro com a opção de tentar de novo), o "Salvo" ao lado do rótulo e o erro abaixo do campo.
-// Usado por todos os campos de Preferências (Como te chamar, Idioma, Fuso e Modelo do Chat geral), que gravam ao mudar e, se a gravação falha, MANTÊM o
+// Usado por todos os campos de Preferências (Como te chamar, Idioma, Fuso e Contexto), que gravam ao mudar e, se a gravação falha, MANTÊM o
 // valor escolhido na tela: sem uma ação para tentar de novo, um seletor cujo valor já é o escolhido não teria como reenviar.
 import { Check } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';

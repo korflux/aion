@@ -1,7 +1,8 @@
 'use client';
 
-// Preferências de contexto: campos independentes com feedback existente e retry explícito. O cartão tem três campos que gravam ao mudar, cada um alterando
-// SÓ a própria preferência: a janela dos bots, a janela do Chat geral e (phase 9, T4) o "Modelo do resumo", o modelo que compacta conversas longas.
+// Preferências de contexto: campos independentes com feedback existente e retry explícito. O cartão tem dois campos que gravam ao mudar, cada um alterando
+// SÓ a própria preferência: a janela padrão dos agentes e (phase 9, T4) o "Modelo do resumo", o modelo que compacta conversas longas. O limite efetivo de cada
+// agente, que depende do modelo dele, aparece no editor do agente (`ContextWindowHelp`).
 import { CONTEXT_WINDOW_PRESETS, contextWindowLabel, resolveContextWindow, type ContextPreferencesView, type ContextWindowTokens, type ModelEntry } from '@aion/shared';
 import { useEffect, useState } from 'react';
 import { useModels, type ModelsState } from '@/components/models/use-models';
@@ -20,24 +21,24 @@ export function ContextWindowHelp({ preferred, model, capacity }: { preferred: C
 }
 
 /** Uma escrita altera somente este campo; seleção local continua visível quando o servidor recusa. */
-function ContextPreferenceField({ scope, value, onSaved }: { scope: 'bots' | 'general_chat'; value: ContextWindowTokens; onSaved: (saved: ContextPreferencesView) => void }) {
+function ContextPreferenceField({ value, onSaved }: { value: ContextWindowTokens; onSaved: (saved: ContextPreferencesView) => void }) {
   const [selected, setSelected] = useState(value);
   const { csrfToken } = useSession();
   const { feedback, saved, failed, reset } = useFieldFeedback();
-  const id = `contexto-${scope}`;
+  const id = 'contexto-bots';
   /** Envia a escolha exata, preservando o rascunho em falha. */
   async function send(next: ContextWindowTokens) {
     reset();
-    try { onSaved(await saveContextPreference({ scope, windowTokens: next }, csrfToken)); saved(); }
+    try { onSaved(await saveContextPreference({ scope: 'bots', windowTokens: next }, csrfToken)); saved(); }
     catch { failed(SAVE_FAILED_MESSAGE); }
   }
   return <div>
-    <LabelRow htmlFor={id} feedback={feedback}>{scope === 'bots' ? 'Contexto dos bots' : 'Contexto do Chat geral'}</LabelRow>
+    <LabelRow htmlFor={id} feedback={feedback}>Contexto dos agentes</LabelRow>
     <Select id={id} value={selected} onChange={(event) => { const next = Number(event.target.value) as ContextWindowTokens; setSelected(next); void send(next); }}
       aria-invalid={feedback.kind === 'error' || undefined} aria-describedby={`${id}-ajuda ${feedback.kind === 'error' ? `${id}-erro` : ''}`.trim()}>
       {CONTEXT_WINDOW_PRESETS.map((tokens) => <option key={tokens} value={tokens}>{contextWindowLabel(tokens)}</option>)}
     </Select>
-    <p id={`${id}-ajuda`} className="mt-1.5 text-xs text-subtle">{scope === 'bots' ? 'Cada bot aplica seu modelo e pode ter uma escolha própria. Rotinas usam a escolha do bot.' : 'Todos os chats usam esta preferência; o modelo de cada conversa pode limitar a janela.'}</p>
+    <p id={`${id}-ajuda`} className="mt-1.5 text-xs text-subtle">Cada agente aplica seu modelo e pode ter uma escolha própria. Tarefas usam a escolha do agente.</p>
     <FieldError id={`${id}-erro`} feedback={feedback} onRetry={() => void send(selected)} />
   </div>;
 }
@@ -91,10 +92,10 @@ function SummaryModelField({ value, models, onSaved }: { value: string | null; m
 }
 
 /** Carrega o cartão sem criar conversa nem chamar inferência. */
-export function ContextPreferencesCard({ model }: { model: string | null }) {
+export function ContextPreferencesCard() {
   const [load, setLoad] = useState<{ saved: ContextPreferencesView } | { error: string } | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // Perfis persistidos (sem descobrir o catálogo no provedor): servem à capacidade do modelo do Chat geral e à lista do "Modelo do resumo".
+  // Perfis persistidos (sem descobrir o catálogo no provedor): a lista do "Modelo do resumo".
   const models = useModels(true, 'profiles');
   useEffect(() => {
     let cancelled = false;
@@ -106,11 +107,9 @@ export function ContextPreferencesCard({ model }: { model: string | null }) {
     <p className="mb-4 mt-1 text-sm text-muted">Escolha quanto contexto o Aion pode usar. Esse limite inclui a resposta.</p>
     {load === null ? <p aria-busy="true" className="text-sm text-muted">Carregando…</p> : 'error' in load ? <div><p role="alert" className="text-sm text-danger">{load.error}</p><Button onClick={() => { setLoad(null); setAttempt((value) => value + 1); }}>Tentar novamente</Button></div> : <>
       <div className="grid gap-4 md:grid-cols-2">
-        <ContextPreferenceField scope="bots" value={load.saved.bots} onSaved={(saved) => setLoad({ saved })} />
-        <ContextPreferenceField scope="general_chat" value={load.saved.generalChat} onSaved={(saved) => setLoad({ saved })} />
+        <ContextPreferenceField value={load.saved.bots} onSaved={(saved) => setLoad({ saved })} />
         <SummaryModelField value={load.saved.summaryModel} models={models.state} onSaved={(saved) => setLoad({ saved })} />
       </div>
-      <ContextWindowHelp preferred={load.saved.generalChat} model={model} capacity={models.state.status === 'ready' ? models.state.models.find((entry) => entry.id === model)?.contextCapacity ?? null : null} />
     </>}
   </section>;
 }

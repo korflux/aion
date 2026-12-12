@@ -2,9 +2,9 @@
 
 // Início (`/`; phase 5, T5; phase 18, A19 a A21; spec F4, A7 a A9): a tela em que o app abre, em qualquer largura. No celular o cabeçalho com o logotipo e a engrenagem (abre
 // o índice de Configurações; no desktop a marca é a estrela da barra de ícones, que abre esta tela). Depois, centrados na coluna, a Faísca do Aion, a saudação pelo fuso do dono
-// (o `<h1>`), a pergunta "Como posso ajudar?" e o campo "Pergunte ao Aion" (`home-composer.tsx`, grande, no meio da tela e não mais fixo no rodapé). Abaixo do campo, linhas
-// discretas: a aprovação que vence primeiro (só quando há pendência) e "Seus bots" com a prévia da última novidade de cada um. "Chats recentes" e o atalho de Artefatos saíram
-// do Início (continuam no painel e no menu). Sem bots, a saudação e a lista dão lugar ao estado vazio com "Criar bot", ainda com o campo logo abaixo.
+// (o `<h1>`), a pergunta "Como posso ajudar?" e o campo "Pergunte ao Aion" (`home-composer.tsx`, grande, no meio da tela, com "Para" escolhendo o agente). Abaixo do campo,
+// linhas discretas: a aprovação que vence primeiro (só quando há pendência, com "Ver todas" ali mesmo) e "Seus agentes" com a prévia da última novidade de cada um. Sem bots, a
+// saudação e a lista dão lugar ao estado vazio com "Criar agente"; sem agente ativo o campo não aparece, porque não há a quem escrever.
 //
 // Dados: tudo vem dos stores e das leituras que as outras telas já usam (nada novo no servidor além da prévia de `GET /api/bots`): `useLiveBots` (estado ao vivo, prévia
 // e não lido), `usePendingActivities` (as pendências, na ordem em que vencem) e as preferências do shell (fuso e nome). Nenhuma seção inventa
@@ -19,6 +19,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { PendingRow } from '@/components/activities/activity-rows';
 import { usePendingActivities } from '@/components/activities/use-pending-activities';
 import { BotAvatar } from '@/components/bots/bot-avatar';
+import { NewAgentButton } from '@/components/bots/new-agent';
 import { liveStateLine } from '@/components/bots/bot-display';
 import { activeBots, archivedBots, useLiveBots } from '@/components/bots/bots-store';
 import { Logo } from '@/components/brand/logo';
@@ -30,6 +31,7 @@ import { browserTimeZone } from '@/lib/format';
 import { useNow } from '@/lib/use-now';
 import { HomeComposer } from './home-composer';
 import { countWorking, greetingText, momentSummary, stateBadgeOf } from './home-state';
+import { useSettingsHref } from '@/components/settings/use-settings-href';
 
 /** A hidratação já aconteceu? Falso no servidor e no primeiro quadro do navegador, verdadeiro depois: o que depende de hora ou de fuso só é desenhado então. */
 function useHydrated(): boolean {
@@ -46,13 +48,14 @@ function useHydrated(): boolean {
  */
 let greetingEntered = false;
 
-/** Cabeçalho do celular: o logotipo e a engrenagem de Configurações (abre o índice das 6 áreas). Fora do celular a marca é a estrela da barra de ícones. */
+/** Cabeçalho do celular: o logotipo e a engrenagem de Configurações (abre a lista das seções do modal). Fora do celular a marca é a estrela da barra de ícones. */
 function HomeHeader() {
+  const settingsHref = useSettingsHref();
   return (
     <header className="flex h-[52px] shrink-0 items-center justify-between px-4 md:hidden">
       <Logo height={24} />
       <Button asChild variant="ghost" size="icon">
-        <Link href="/configuracoes" aria-label="Configurações">
+        <Link href={settingsHref()} scroll={false} aria-label="Configurações">
           <Settings className="size-[18px]" strokeWidth={1.5} aria-hidden />
         </Link>
       </Button>
@@ -90,39 +93,53 @@ function Greeting({ summary }: { summary: string | null }) {
   );
 }
 
-/** Estado vazio (nenhum bot, nem arquivado): a Faísca dormindo de 112 px com o halo, o convite e "Criar bot". É o `<h1>` da tela, em Fredoka. */
+/** Estado vazio (nenhum bot, nem arquivado): a Faísca dormindo de 112 px com o halo, o convite e "Criar agente". É o `<h1>` da tela, em Fredoka. */
 function FirstBotEmpty() {
   return (
     <div className="flex flex-col items-center gap-3 px-2 pt-6 text-center">
       <div className="faisca-halo w-fit">
         <BotAvatar owner={null} size={112} state="sleep" enter />
       </div>
-      <h1 className="font-display text-display-sm text-fg">Seus bots começam aqui</h1>
-      <p className="max-w-[30ch] text-sm text-muted">Cada bot tem nome, instruções e memória próprios, e trabalha mesmo com o app fechado.</p>
-      <Button asChild variant="primary" className="w-full md:w-auto">
-        <Link href="/bots/novo">Criar bot</Link>
-      </Button>
-      <p className="text-xs text-subtle">Ou pergunte direto ao Aion no campo abaixo.</p>
+      <h1 className="font-display text-display-sm text-fg">Seus agentes começam aqui</h1>
+      <p className="max-w-[30ch] text-sm text-muted">Cada agente tem nome, Alma e memória próprios, e trabalha mesmo com o app fechado.</p>
+      <NewAgentButton>
+        {(open) => (
+          <Button variant="primary" className="w-full md:w-auto" onClick={open}>
+            Criar agente
+          </Button>
+        )}
+      </NewAgentButton>
     </div>
   );
 }
 
 /**
- * O cartão da aprovação que vence primeiro (Suposição 11): a mesma linha de Aprovações (`PendingRow`, link para a conversa já no cartão, onde a aprovação é respondida)
- * e, com mais de uma pendência, "Ver todas (N)" para Aprovações. Sem pendência, a seção não existe.
+ * O cartão da aprovação que vence primeiro (Suposição 11): a linha de pendência (`PendingRow`, link para a conversa já no cartão, onde a aprovação é respondida)
+ * e, com mais de uma pendência, "Ver todas (N)", que abre as demais aqui mesmo (a tela Aprovações saiu: cada agente tem as dele na aba Aprovações do perfil, e o
+ * Início é o único lugar que reúne as de todos). Sem pendência, a seção não existe.
  */
 function PendingCard({ pending, now }: { pending: readonly PendingActivity[]; now: number }) {
+  const [expanded, setExpanded] = useState(false);
   const first = pending[0];
   if (first === undefined) return null;
+  const shown = expanded ? pending : [first];
   return (
     <section aria-label="Aguardando você" className="flex flex-col gap-2">
-      <ul>
-        <PendingRow item={first} now={now} />
+      <ul id="pendencias-inicio">
+        {shown.map((item) => (
+          <PendingRow key={item.approvalId} item={item} now={now} />
+        ))}
       </ul>
       {pending.length > 1 ? (
-        <Link href="/aprovacoes" className="self-end rounded-sm text-sm font-medium text-fg underline-offset-4 hover:underline">
-          Ver todas ({pending.length})
-        </Link>
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-controls="pendencias-inicio"
+          onClick={() => setExpanded((value) => !value)}
+          className="self-end rounded-sm text-sm font-medium text-fg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
+        >
+          {expanded ? 'Mostrar só a primeira' : `Ver todas (${pending.length})`}
+        </button>
       ) : null}
     </section>
   );
@@ -159,7 +176,7 @@ function BotRow({ bot }: { bot: BotSummary }) {
   );
 }
 
-/** "Seus bots": o título com "Novo bot", os bots ativos na ordem do painel do desktop e "Arquivados (N)" recolhido no fim (a bolinha de um arquivado só aparece dentro dele). */
+/** "Seus agentes": o título com "Novo agente", os agentes ativos na ordem do painel do desktop e "Arquivados (N)" recolhido no fim (a bolinha de um arquivado só aparece dentro dele). */
 function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
   const [archivedOpen, setArchivedOpen] = useState(false);
   const active = activeBots(bots);
@@ -168,14 +185,16 @@ function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
     <section aria-labelledby="inicio-bots" className="flex flex-col gap-1">
       <div className="flex items-center justify-between">
         <h2 id="inicio-bots" className="text-sm font-medium text-muted">
-          Seus bots
+          Seus agentes
         </h2>
-        <Button asChild variant="ghost" size="sm">
-          <Link href="/bots/novo">
-            <Plus className="size-4" strokeWidth={1.5} aria-hidden />
-            Novo bot
-          </Link>
-        </Button>
+        <NewAgentButton>
+          {(open) => (
+            <Button variant="ghost" size="sm" onClick={open}>
+              <Plus className="size-4" strokeWidth={1.5} aria-hidden />
+              Novo agente
+            </Button>
+          )}
+        </NewAgentButton>
       </div>
       {active.length > 0 ? (
         <ul aria-labelledby="inicio-bots" className="flex flex-col">
@@ -184,7 +203,7 @@ function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
           ))}
         </ul>
       ) : (
-        <p className="px-2 py-2 text-sm text-subtle">Nenhum bot ativo.</p>
+        <p className="px-2 py-2 text-sm text-subtle">Nenhum agente ativo.</p>
       )}
       {archived.length > 0 ? (
         <div>
@@ -197,7 +216,7 @@ function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
           >
             Arquivados ({archived.length})
           </button>
-          <ul id="inicio-arquivados" hidden={!archivedOpen} aria-label="Bots arquivados" className="flex flex-col">
+          <ul id="inicio-arquivados" hidden={!archivedOpen} aria-label="Agentes arquivados" className="flex flex-col">
             {archived.map((bot) => (
               <BotRow key={bot.id} bot={bot} />
             ))}
@@ -219,6 +238,7 @@ export function HomeView() {
   const pending = pendingLoad.status === 'ready' ? pendingLoad.pending : null;
   // O vazio só vale com a lista lida e sem nenhum bot (nem arquivado): enquanto carrega, nenhuma seção de lista aparece (e nenhum vazio pisca).
   const empty = status === 'ready' && bots.length === 0;
+  const agents = activeBots(bots);
   // O resumo precisa dos dois dados: sem as pendências ou com a lista de bots ainda por ler, ele não diz "Tudo em dia" por engano.
   const summary = status === 'ready' && pending !== null ? momentSummary({ working: countWorking(bots), approvals: pending.length }) : null;
 
@@ -228,10 +248,12 @@ export function HomeView() {
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-4 pb-6 md:px-6 md:pt-[12vh]">
           {empty ? <FirstBotEmpty /> : <Greeting summary={summary} />}
-          {/* O campo é o `Composer` (uma fonte só, a mesma da conversa): grande, no meio, e a sessão só nasce ao enviar ou anexar (A21, `home-composer.tsx`). */}
-          <div className="-mx-3 md:-mx-6">
-            <HomeComposer large />
-          </div>
+          {/* O campo é o `Composer` (uma fonte só, a mesma da conversa): grande, no meio, e escreve a um agente ativo (`home-composer.tsx`); sem agente ativo não há destino. */}
+          {agents.length > 0 ? (
+            <div className="-mx-3 md:-mx-6">
+              <HomeComposer agents={agents} />
+            </div>
+          ) : null}
           {empty || pending === null ? null : <PendingCard pending={pending} now={now} />}
           {bots.length > 0 ? <BotsSection bots={bots} /> : null}
         </div>

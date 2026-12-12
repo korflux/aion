@@ -3,7 +3,7 @@
 //   1. O CONTRATO DO ENDEREÇO (puro): o artefato aberto no painel vive na URL da conversa, em `?artefato=<tipo>:<id>` (`doc:<uuid>` ou `table:<uuid>`), para o "Voltar" do navegador
 //      e o link colado funcionarem. O cartão ESCREVE esse valor (`artifactKey`) e a conversa o LÊ (`parseArtifactKey`). O valor vem da URL, que o dono pode digitar ou colar, e vira
 //      caminho de API dentro do painel: por isso só o formato exato passa (tipo em minúsculas e id que seja UUID); qualquer outra coisa fecha o painel em vez de abrir. `artifactPageHref`
-//      é a página própria de cada tipo (`/artefatos/tabelas/[id]` e `/artefatos/docs/[id]`), destino do "Abrir em tela inteira".
+//      é a página própria de cada tipo (`/tabelas/[id]` e `/docs/[id]`), destino do "Abrir em tela inteira".
 //   2. `ArtifactCards`: a lista de LINHAS (phase 18, A13: ícone, tipo e título, sem moldura nem fundo; o nome do componente ficou) sob a resposta do bot, UM POR ARTEFATO criado ou alterado na resposta (`artifactsOf`, em `timeline.ts`, agrupa por execução, tipo e id). É a
 //      referência da atividade (`activity.artifacts`, passo 4) desenhada como link, nunca um cartão de sistema gravado: por isso não gera push nem bolinha de não lido.
 //
@@ -34,15 +34,15 @@ export function parseArtifactKey(value: string | null): ArtifactTarget | null {
 }
 
 /** A página própria do artefato, para link direto e para o "Abrir em tela inteira" do painel. */
-export const artifactPageHref = ({ type, id }: ArtifactTarget): string => (type === 'table' ? `/artefatos/tabelas/${id}` : `/artefatos/docs/${id}`);
+export const artifactPageHref = ({ type, id }: ArtifactTarget): string => (type === 'table' ? `/tabelas/${id}` : `/docs/${id}`);
 
 /** Como o tipo aparece escrito, no cartão e no painel. */
 export const KIND_LABEL: Record<ArtifactTarget['type'], string> = { table: 'Tabela', doc: 'Doc' };
 
 /** Como a conversa liga os cartões ao painel. Quem conhece o caminho da conversa e controla o painel é `useArtifactPanel` (`artifact-panel.tsx`). */
 export interface ArtifactLinks {
-  /** O endereço da conversa com o artefato aberto no painel (`?artefato=<tipo>:<id>`). */
-  hrefOf: (ref: ArtifactRef) => string;
+  /** O endereço da conversa com o artefato aberto no painel (`?artefato=<tipo>:<id>`); só o tipo e o id importam (o perfil também o usa, sem título). */
+  hrefOf: (ref: ArtifactTarget) => string;
   /** O `?artefato=` atual, o artefato que está no painel, ou `null`: o cartão dele leva `aria-current`. */
   openKey: string | null;
   /** Clique no cartão. Quem controla o painel pode segurar a navegação (`event.preventDefault()`) para perguntar antes de descartar texto não salvo. */

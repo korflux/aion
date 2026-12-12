@@ -1,20 +1,18 @@
 // Contratos de bots (F5) compartilhados entre a API (validação e serialização), o core e a web (formulário e tipos).
 //
-// Limites vêm da spec F5: nome de 1 a 60 caracteres, instruções até 8.000, cor `#RRGGBB`, limite de etapas
-// inteiro de 1 a 100. Campos extras são recusados (`strictObject`), o que também barra mass assignment
+// Limites vêm da spec F5: nome de 1 a 60 caracteres, cor `#RRGGBB`, limite de etapas inteiro de 1 a 100. As instruções do editor antigo deram lugar à
+// Alma (SOUL-01, plano "agentes com perfil"): o campo saiu da criação, da edição e da resposta (a coluna `bots.instructions` fica até a limpeza C4). Campos extras são recusados (`strictObject`), o que também barra mass assignment
 // (`id`, `archivedAt`, `nameKey`... nunca entram por esta porta).
 import { z } from 'zod';
 import { modelContextCapacitySchema, contextWindowTokensSchema } from './context-window';
-import { objectiveViewSchema } from './objectives';
 import { botRunStateSchema } from './live-state';
 import { effortLevelSchema, modelIdSchema } from './models';
 
 export const BOT_NAME_MAX = 60;
-export const BOT_INSTRUCTIONS_MAX = 8000;
 export const BOT_STEP_LIMIT_MIN = 1;
 export const BOT_STEP_LIMIT_MAX = 100;
 // Padrão de 50 chamadas de ferramenta por execução (T30; era 25). Com o Composio por níveis, cada ação nova custa uma busca e uma execução (2 chamadas),
-// então 25 cabia em poucas ações. É também o limite do chat geral, que não tem bot. Vale para bots NOVOS: o serviço sempre grava o valor no INSERT,
+// então 25 cabia em poucas ações. Vale para bots NOVOS: o serviço sempre grava o valor no INSERT,
 // então o DEFAULT 25 da coluna (migration 0004) nunca é usado; os bots que já existem guardam o limite que tinham e o dono edita no bot.
 export const BOT_STEP_LIMIT_DEFAULT = 50;
 
@@ -73,12 +71,6 @@ const botNameText = (max: number) =>
 /** Nome do bot: até `BOT_NAME_MAX` caracteres. A unicidade é regra do core. */
 const nameSchema = botNameText(BOT_NAME_MAX);
 
-/** Instruções livres até 8.000 caracteres (NUL e outros controles são recusados; tabulação e quebras valem). */
-const instructionsSchema = z
-  .string()
-  .max(BOT_INSTRUCTIONS_MAX)
-  .refine((value) => !CONTROL_CHARS_EXCEPT_WHITESPACE.test(value));
-
 /** Cor `#RRGGBB`, gravada sempre em maiúsculas (a comparação e o banco assumem essa forma). */
 const colorSchema = z
   .string()
@@ -93,18 +85,21 @@ const stepLimitSchema = z.number().int().min(BOT_STEP_LIMIT_MIN).max(BOT_STEP_LI
 const modelSchema = modelIdSchema.nullable();
 const effortSchema = effortLevelSchema.nullable();
 
-/** Criação: nome e cor são obrigatórios; o resto assume os padrões do editor. Campo desconhecido (inclusive o antigo `mascot`) é recusado pelo `strictObject`. */
+/**
+ * Criação (`POST /bots`, AGENT-01): só a cor é obrigatória. Sem `name`, o agente nasce com um nome provisório e pergunta o próprio nome no primeiro contato; com
+ * `name` nasce já nomeado. O resto assume o padrão e muda nos ajustes do agente. A Alma nasce vazia. Campo desconhecido (inclusive os antigos `mascot` e
+ * `instructions`) é recusado pelo `strictObject`.
+ */
 export const botCreateSchema = z.strictObject({
-  name: nameSchema,
   color: colorSchema,
-  instructions: instructionsSchema.default(''),
+  name: nameSchema.optional(),
   model: modelSchema.default(null),
   effort: effortSchema.default(null),
   stepLimit: stepLimitSchema.default(BOT_STEP_LIMIT_DEFAULT),
   contextWindowTokens: contextWindowTokensSchema.nullable().default(null),
 });
-// Chamadores internos legados podem omitir a nova escolha; o schema e o serviço normalizam para herança.
-export type BotCreate = Omit<z.output<typeof botCreateSchema>, 'contextWindowTokens'> & { contextWindowTokens?: z.output<typeof contextWindowTokensSchema> | null };
+/** O que o core recebe: a saída do schema, com os campos de padrão opcionais para os chamadores internos (testes e banco de testes). */
+export type BotCreate = Pick<z.output<typeof botCreateSchema>, 'color'> & Partial<Omit<z.output<typeof botCreateSchema>, 'color'>>;
 
 /**
  * Edição parcial: só os campos enviados mudam. Os campos são declarados de novo, sem `.default()`, porque no Zod 4
@@ -113,7 +108,6 @@ export type BotCreate = Omit<z.output<typeof botCreateSchema>, 'contextWindowTok
 export const botUpdateSchema = z.strictObject({
   name: nameSchema.optional(),
   color: colorSchema.optional(),
-  instructions: instructionsSchema.optional(),
   model: modelSchema.optional(),
   effort: effortSchema.optional(),
   stepLimit: stepLimitSchema.optional(),
@@ -141,7 +135,7 @@ const botIdentitySchema = z.object({
 });
 
 /**
- * Item da lista (painel Bots e Início): o suficiente para o avatar (a Faísca na cor do bot) e a navegação, sem as instruções, mais o estado ao vivo (`runState`,
+ * Item da lista (painel Bots e Início): o suficiente para o avatar (a Faísca na cor do bot) e a navegação, mais o estado ao vivo (`runState`,
  * F10): o que o bot está fazendo agora, calculado pelo servidor a cada leitura (ver `botRunStateOf`). O estado e a prévia só existem na lista: o bot
  * completo (`botSchema`) e as respostas de criação e edição não os trazem, porque mudam por conta da execução e não por ação do dono.
  */
@@ -163,10 +157,10 @@ export type BotSummary = z.infer<typeof botSummarySchema>;
 
 /** Bot completo, como o editor e a conversa o leem (sem o estado ao vivo, que é do item da lista). */
 export const botSchema = botIdentitySchema.extend({
+  /** Quando o agente recebeu o nome no primeiro contato; nulo enquanto o cartão da pergunta do nome está pendente (AGENT-01). */
+  namedAt: z.iso.datetime().nullable().optional(),
   /** Escolha efetiva na edição; a preferência da conversa continua tendo precedência sobre o formulário. */
-  objective: objectiveViewSchema.optional(),
   contextModel: z.object({ model: z.string().nullable(), fromConversation: z.boolean(), capacity: modelContextCapacitySchema.nullable() }).optional(),
-  instructions: z.string(),
   model: z.string().nullable(),
   effort: z.string().nullable(),
   stepLimit: z.number().int(),
@@ -178,3 +172,28 @@ export type Bot = z.infer<typeof botSchema>;
 
 export const botListSchema = z.object({ bots: z.array(botSummarySchema) });
 export type BotList = z.infer<typeof botListSchema>;
+
+// ---------------------------------------------------------------------------------------------
+// Nome no primeiro contato (AGENT-01, plano "agentes com perfil")
+// ---------------------------------------------------------------------------------------------
+
+/** Resposta do dono ao cartão da pergunta do nome: o id do cartão (inteiro grande em texto, como os demais ids) e o nome. */
+export const nameAgentRequestSchema = z.strictObject({ cardId: z.string().regex(/^\d{1,18}$/), name: nameSchema });
+
+/**
+ * Cartão da pergunta do nome (só do dono): nasce `pending` quando o agente é criado sem nome e passa a `answered` com o nome escolhido. Determinístico, criado
+ * pelo servidor e desenhado como fala do agente; não chama o modelo.
+ */
+export const agentNamingCardSchema = z.object({
+  type: z.literal('agent_naming'),
+  status: z.enum(['pending', 'answered']),
+  name: z.string().optional(),
+});
+export type AgentNamingCard = z.infer<typeof agentNamingCardSchema>;
+
+/**
+ * Aviso "Nome definido" que abre a primeira rodada do agente: o `content` é o que o modelo lê (`[Sistema] ...`) e pede que ele se apresente e pergunte o
+ * objetivo (A9); a tela o mostra como uma linha.
+ */
+export const agentNamedCardSchema = z.object({ type: z.literal('agent_named'), name: z.string() });
+export type AgentNamedCard = z.infer<typeof agentNamedCardSchema>;

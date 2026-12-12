@@ -1,4 +1,4 @@
-// Prova da Faísca nas linhas de Atividades (phase 5, A1 e A2): o avatar de 24 px de cada linha é a Faísca PARADA, na cor do bot (ou em `--faisca` no Chat geral), no estado
+// Prova da Faísca nas linhas de Atividades (phase 5, A1 e A2): o avatar de 24 px de cada linha é a Faísca PARADA, na cor do agente, no estado
 // que a função única `mascotStateOfRunStatus` dá ao status da execução, e é decorativa, com o estado dito em texto. Renderização no servidor, sem DOM; o visual (tamanho,
 // contraste) é provado no navegador (E2E e captura).
 import { RUN_STATUSES, RUN_STATUS_LABELS, mascotStateOfRunStatus, type PendingActivity, type RecentActivity, type RunStatus } from '@aion/shared';
@@ -8,9 +8,8 @@ import { PendingRow, RecentRow } from './activity-rows';
 
 const BOT = { id: '8f0c2f4e-5f5f-4f7a-9d7e-1f8a6a1d0001', name: 'Alfa', color: '#FB923C', archived: false };
 const NOW = Date.parse('2026-10-04T12:00:00.000Z');
-const SESSION_ID = '0b6d4b8e-7d63-4a54-9f55-3a2a0c1e0002';
 
-const recent = (status: RunStatus, owner: Pick<RecentActivity, 'bot' | 'sessionId'> = { bot: BOT, sessionId: null }): RecentActivity => ({
+const recent = (status: RunStatus, owner: Pick<RecentActivity, 'bot'> = { bot: BOT }): RecentActivity => ({
   runId: '7',
   ...owner,
   routineName: null,
@@ -22,7 +21,6 @@ const pending: PendingActivity = {
   approvalId: '3',
   runId: '7',
   bot: BOT,
-  sessionId: null,
   actionLabel: 'Send Email · Gmail',
   expiresAt: '2026-10-05T12:00:00.000Z',
   messageId: '31',
@@ -82,15 +80,6 @@ describe('execuções recentes', () => {
     }
   });
 
-  it('a execução do chat geral (sem bot) mostra a Faísca do Aion em `--faisca`, parada, e o nome "Chat geral", sem marcador de chat', () => {
-    const html = renderRecent(recent('running', { bot: null, sessionId: SESSION_ID }));
-    expect(faiscas(html)).toEqual([{ state: 'working', detail: 'small', size: 24, body: 'var(--faisca)', still: true, enter: false, looking: false, decorative: true }]);
-    expect(html).not.toContain('lucide-message-square');
-    expect(html).toContain('Chat geral');
-  });
-});
-
-describe('aguardando você', () => {
   it('a pendência mostra a Faísca aguardando, parada, na cor do bot', () => {
     const html = renderToStaticMarkup(<PendingRow item={pending} now={NOW} />);
     expect(faiscas(html)).toEqual([{ state: 'waiting', detail: 'small', size: 24, body: '#FB923C', still: true, enter: false, looking: false, decorative: true }]);
@@ -116,11 +105,5 @@ describe('aguardando você', () => {
     // O título é texto do doc: nunca interpretado como marcação.
     expect(renderToStaticMarkup(<PendingRow item={{ ...doc, docTitle: 'Plano <b>x</b>' }} now={NOW} />)).toContain('Doc: Plano &lt;b&gt;x&lt;/b&gt;');
     expect(renderToStaticMarkup(<PendingRow item={pending} now={NOW} />)).not.toContain('Doc:');
-  });
-
-  it('a pendência do chat geral mostra a Faísca do Aion aguardando, em `--faisca`', () => {
-    const html = renderToStaticMarkup(<PendingRow item={{ ...pending, bot: null, sessionId: SESSION_ID }} now={NOW} />);
-    expect(faiscas(html)).toEqual([{ state: 'waiting', detail: 'small', size: 24, body: 'var(--faisca)', still: true, enter: false, looking: false, decorative: true }]);
-    expect(html).not.toContain('lucide-message-square');
   });
 });

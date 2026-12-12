@@ -23,7 +23,7 @@
 // durante a compactação espera na fila como espera atrás de qualquer manutenção e prepara o pedido já com o checkpoint novo; o resumo pago nunca é descartado.
 //
 // O que se mascara (decisão 15): resultado de ferramenta concluído com mais de `COLD_MASK_MIN_CHARS` caracteres gravados, fora das `COLD_RECENT_ROUNDS` rodadas mais recentes.
-// Mensagens do dono, respostas do bot e cartões nunca entram (só `kind = 'activity'`). No Chat geral vale só o caminho ativo (CONV-01, `conversation/path.ts`).
+// Mensagens do dono, respostas do bot e cartões nunca entram (só `kind = 'activity'`).
 // Abertura de grupo (phase 15, A25): o esquema que `abrir_grupo` devolveu pesa mais que o limiar e é mascarado como qualquer resultado grande. O modelo volta ao esquema abrindo o MESMO caminho de novo
 // (a porta não tem estado: devolve os esquemas outra vez, em resultado novo no fim do histórico) ou relendo a abertura pelo marcador (`read_activity`, part=result); a chamada por `use_tool` não depende do
 // esquema estar no pedido, porque o alvo sai do registry da execução. A mesma regra vale depois de uma compactação, que também tira a abertura do pedido.
@@ -33,7 +33,6 @@ import { contextMeasurementSchema } from '@aion/shared';
 import { databaseErrorForLog, type Logger } from '../logging';
 import { hasHistoryToCover, readContextRevision } from '../conversation/context-state';
 import { resolveConversationContextWindow } from '../conversation/context-window';
-import { onPathSql, pathIds, readActivePath } from '../conversation/path';
 import { queueContextMaintenance, summarizeBlocker } from '../conversation/run-queue';
 import { withTransaction, type Pool, type Queryable } from '../db/pool';
 import { READ_ATTACHMENT_TOOL } from './read-attachment';
@@ -98,10 +97,10 @@ const maskableSql = (alias: string, exact: boolean): string =>
    AND NOT (${alias}.data->>'tool' = '${READ_ATTACHMENT_TOOL}' AND ${alias}.data->'detail'->>'type' = 'attachment_read' AND ${alias}.data->'detail'->>'offset' = '0')
    AND NOT EXISTS (SELECT 1 FROM context_cold_masks k WHERE k.message_id = ${alias}.id)`;
 
-/** Uma conversa fria: o id e o bot dono (nulo numa sessão do Chat geral). */
+/** Uma conversa fria de agente: o id e o bot dono. */
 export interface ColdConversation {
   id: string;
-  botId: string | null;
+  botId: string;
 }
 
 /**
@@ -120,9 +119,10 @@ async function coldConversations(
   now: Date,
   { conversationId = null, exceptRunId = null, onlyWithMaskable = false }: { conversationId?: string | null; exceptRunId?: string | null; onlyWithMaskable?: boolean } = {},
 ): Promise<ColdConversation[]> {
-  const found = await db.query<{ id: string; bot_id: string | null }>(
+  // Só conversa de agente: as sessões antigas do Chat geral (`bot_id` nulo) ficam no banco até a migration destrutiva, sem manutenção.
+  const found = await db.query<{ id: string; bot_id: string }>(
     `SELECT c.id::text AS id, c.bot_id::text AS bot_id FROM conversations c
-     WHERE ($2::uuid IS NULL OR c.id = $2::uuid)
+     WHERE c.bot_id IS NOT NULL AND ($2::uuid IS NULL OR c.id = $2::uuid)
        AND (SELECT max(u.created_at) FROM model_call_usage u WHERE u.conversation_id = c.id) < $1
        AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = c.id AND r.status IN ('queued', 'running', 'waiting_approval') AND r.id IS DISTINCT FROM $3::bigint)
        AND (NOT $4::boolean OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND ${maskableSql('m', false)}))
@@ -182,39 +182,28 @@ export interface MaskColdInput {
 
 /**
  * Grava a limpeza fria de UMA conversa, se ela estiver fria, e devolve quantos resultados passaram a ser mascarados (zero: quente, ocupada, nada elegível ou já limpa).
- * Tudo numa transação que segura a trava da fila da conversa (o bot ou, na sessão, a conversa: a mesma de `queueRun`, com `SKIP LOCKED`: se alguém está enfileirando, a conversa não
+ * Tudo numa transação que segura a trava da fila da conversa (o bot: a mesma de `queueRun`, com `SKIP LOCKED`: se alguém está enfileirando, a conversa não
  * está fria e a limpeza desiste sem efeito) e reconfere a regra de `coldConversations` antes de gravar. Mascara só o que está fora das `COLD_RECENT_ROUNDS` rodadas mais recentes
- * (o corte é o id da abertura da penúltima rodada; no Chat geral, só o caminho ativo). Idempotente: o que já tem linha não é tocado, então repetir não grava nada.
+ * (o corte é o id da abertura da penúltima rodada). Idempotente: o que já tem linha não é tocado, então repetir não grava nada.
  * Nunca lê nem altera o conteúdo da conversa; o log leva só identificadores e números.
  */
 export async function maskColdResults(pool: Pool, { conversationId, now, exceptRunId, openingMessageId = null, origin, logger }: MaskColdInput): Promise<number> {
   // Filtro barato SEM trava: a conversa quente (a imensa maioria das aberturas de execução) sai aqui sem tocar a trava da fila. A decisão é a da reconferência abaixo, dentro da trava.
   if (!(await coldConversations(pool, now, { conversationId, exceptRunId: exceptRunId ?? null })).length) return 0;
   const done = await withTransaction(pool, async (tx) => {
-    const owner = (await tx.query<{ bot_id: string | null }>('SELECT bot_id::text AS bot_id FROM conversations WHERE id = $1', [conversationId])).rows[0];
+    const owner = (await tx.query<{ bot_id: string }>('SELECT bot_id::text AS bot_id FROM conversations WHERE id = $1 AND bot_id IS NOT NULL', [conversationId])).rows[0];
     if (!owner) return null;
-    const locked = owner.bot_id === null
-      ? await tx.query('SELECT id FROM conversations WHERE id = $1 AND bot_id IS NULL FOR UPDATE SKIP LOCKED', [conversationId])
-      : await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE SKIP LOCKED', [owner.bot_id]);
+    const locked = await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE SKIP LOCKED', [owner.bot_id]);
     if (!locked.rowCount) return null;
     if (!(await coldConversations(tx, now, { conversationId, exceptRunId: exceptRunId ?? null })).length) return null;
 
     // O corte: tudo o que vem a partir da abertura da penúltima rodada (a rodada que está abrindo, se houver, não conta) fica íntegro.
-    let cutoff: string | undefined;
-    let path: ReturnType<typeof pathIds> | null = null;
-    if (owner.bot_id === null) {
-      const active = await readActivePath(tx, conversationId);
-      const rounds = active.rounds.filter((round) => round.messageId !== openingMessageId);
-      cutoff = rounds[rounds.length - COLD_RECENT_ROUNDS]?.messageId;
-      path = pathIds(active.rounds);
-    } else {
-      // `messages.id` qualificado no ORDER BY: um `id` solto seria lido como a coluna de saída `id::text` e ordenaria como texto ("9" depois de "13"), cortando na rodada errada.
-      const openings = await tx.query<{ id: string }>(
-        `SELECT id::text AS id FROM messages WHERE conversation_id = $1 AND opens_round AND status <> 'discarded' AND ($2::bigint IS NULL OR id < $2::bigint) ORDER BY messages.id DESC LIMIT ${COLD_RECENT_ROUNDS}`,
-        [conversationId, openingMessageId],
-      );
-      cutoff = openings.rows.length === COLD_RECENT_ROUNDS ? openings.rows[COLD_RECENT_ROUNDS - 1]!.id : undefined;
-    }
+    // `messages.id` qualificado no ORDER BY: um `id` solto seria lido como a coluna de saída `id::text` e ordenaria como texto ("9" depois de "13"), cortando na rodada errada.
+    const openings = await tx.query<{ id: string }>(
+      `SELECT id::text AS id FROM messages WHERE conversation_id = $1 AND opens_round AND status <> 'discarded' AND ($2::bigint IS NULL OR id < $2::bigint) ORDER BY messages.id DESC LIMIT ${COLD_RECENT_ROUNDS}`,
+      [conversationId, openingMessageId],
+    );
+    const cutoff = openings.rows.length === COLD_RECENT_ROUNDS ? openings.rows[COLD_RECENT_ROUNDS - 1]!.id : undefined;
     // Menos de duas rodadas: tudo está entre as recentes, nada a mascarar.
     if (cutoff === undefined) return null;
 
@@ -222,10 +211,10 @@ export async function maskColdResults(pool: Pool, { conversationId, now, exceptR
       `WITH inserted AS (
          INSERT INTO context_cold_masks (message_id, conversation_id, masked_at)
          SELECT m.id, m.conversation_id, $2 FROM messages m
-         WHERE m.conversation_id = $1 AND m.id < $3::bigint AND ${maskableSql('m', true)} ${path ? `AND ${onPathSql('m', 4, 5)}` : ''}
+         WHERE m.conversation_id = $1 AND m.id < $3::bigint AND ${maskableSql('m', true)}
          ON CONFLICT (message_id) DO NOTHING RETURNING message_id)
        SELECT count(*)::int AS masked, coalesce(sum(char_length(m.content)), 0)::text AS chars FROM inserted i JOIN messages m ON m.id = i.message_id`,
-      [conversationId, now, cutoff, ...(path ? [path.messageIds, path.runIds] : [])],
+      [conversationId, now, cutoff],
     );
     return { masked: written.rows[0]!.masked, chars: Number(written.rows[0]!.chars), botId: owner.bot_id };
   });
@@ -288,12 +277,10 @@ export async function enqueueColdCompaction(pool: Pool, { conversationId, now, l
   // Filtros baratos SEM trava (a conversa quente e a leve, a imensa maioria, saem aqui sem tocar a trava da fila). A decisão é a da reconferência abaixo, dentro da trava.
   if (!(await coldConversations(pool, now, { conversationId })).length || !(await aboveColdThreshold(pool, conversationId))) return false;
   const queued = await withTransaction(pool, async (tx) => {
-    const owner = (await tx.query<{ bot_id: string | null; archived: boolean }>(
-      'SELECT c.bot_id::text AS bot_id, (b.archived_at IS NOT NULL) AS archived FROM conversations c LEFT JOIN bots b ON b.id = c.bot_id WHERE c.id = $1', [conversationId])).rows[0];
+    const owner = (await tx.query<{ bot_id: string; archived: boolean }>(
+      'SELECT c.bot_id::text AS bot_id, (b.archived_at IS NOT NULL) AS archived FROM conversations c JOIN bots b ON b.id = c.bot_id WHERE c.id = $1', [conversationId])).rows[0];
     if (!owner || owner.archived) return null;
-    const locked = owner.bot_id === null
-      ? await tx.query('SELECT id FROM conversations WHERE id = $1 AND bot_id IS NULL FOR UPDATE SKIP LOCKED', [conversationId])
-      : await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE SKIP LOCKED', [owner.bot_id]);
+    const locked = await tx.query('SELECT id FROM bots WHERE id = $1 FOR UPDATE SKIP LOCKED', [owner.bot_id]);
     if (!locked.rowCount) return null;
     if (!(await coldConversations(tx, now, { conversationId })).length) return null;
     if (await summarizeBlocker(tx, conversationId) !== null) return null;

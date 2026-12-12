@@ -1,7 +1,7 @@
 'use client';
 
 // Cartão "Armazenamento" de Configurações → Atividade e arquivos (phase 5, T4; spec F9, Suposição 21; design "Tela: Áreas de Configurações"): quanto do limite de arquivos
-// (imagens, planilhas e texto de documentos de todos os bots e do Chat geral) está usado, a barra de uso e "Ver arquivos (N)", que abre a lista completa em
+// (imagens, planilhas e texto de documentos de todos os agentes) está usado, a barra de uso e "Ver arquivos (N)", que abre a lista completa em
 // `/configuracoes/arquivos` (fora do menu). Os números vêm da mesma leitura da lista de arquivos (`fetchFiles`) e a barra segue as três faixas de `quotaState` (cor e texto,
 // nunca só cor). Uma leitura que falha mostra o erro neste cartão, com "Tentar novamente", sem esconder as execuções recentes ao lado.
 //
@@ -51,7 +51,7 @@ export function StorageCard() {
           </span>
         ) : null}
       </div>
-      <p className="mt-1 text-sm text-muted">Imagens, planilhas e texto de documentos de todos os bots e do Chat geral. O arquivo original de PDF e DOCX não é guardado.</p>
+      <p className="mt-1 text-sm text-muted">Imagens, planilhas e texto de documentos de todos os agentes. O arquivo original de PDF e DOCX não é guardado.</p>
       {load.status === 'error' ? (
         <div className="mt-4 flex flex-col items-start gap-3">
           <p role="alert" className="text-sm text-danger">

@@ -17,10 +17,10 @@ afterAll(async () => { await world.cleanup(); });
 
 it('persiste os presets independentes, override anulável e relê modelo/preferência sem apagar escolhas', async () => {
   const settings = new SettingsService({ pool: world.pool });
-  // Padrão do dono: 256k nos dois escopos (migration 0046, decisão de 17/10/2026). A escolha abaixo foge dele para o persistir ser observável.
-  expect(await settings.readContextPreferences()).toEqual({ bots: 262144, generalChat: 262144, summaryModel: null }); // o modelo do resumo (0041) nasce vazio: usa o da conversa
-  await Promise.all([settings.updateContextPreference({ scope: 'bots', windowTokens: 65536 }, ORIGIN), settings.updateContextPreference({ scope: 'general_chat', windowTokens: 131072 }, ORIGIN)]);
-  expect(await settings.readContextPreferences()).toEqual({ bots: 65536, generalChat: 131072, summaryModel: null });
+  // Padrão do dono: 256k (migration 0046, decisão de 17/10/2026). A escolha abaixo foge dele para o persistir ser observável.
+  expect(await settings.readContextPreferences()).toEqual({ bots: 262144, summaryModel: null }); // o modelo do resumo (0041) nasce vazio: usa o da conversa
+  await settings.updateContextPreference({ scope: 'bots', windowTokens: 65536 }, ORIGIN);
+  expect(await settings.readContextPreferences()).toEqual({ bots: 65536, summaryModel: null });
   expect(await settings.read()).toMatchObject({ language: 'pt-BR', timeZone: 'America/Sao_Paulo', ownerName: '' });
   const bot = await world.createBot({ contextWindowTokens: null });
   const conversation = (await world.pool.query<{ id: string }>('SELECT id FROM conversations WHERE bot_id = $1', [bot.id])).rows[0]!.id;
@@ -36,10 +36,9 @@ it('persiste os presets independentes, override anulável e relê modelo/prefer�
   expect((await world.bots.get(bot.id)).contextModel).toMatchObject({ model: 'opencode/deepseek-v4.1-flash', fromConversation: true });
   await world.bots.update(bot.id, { contextWindowTokens: null }, ORIGIN);
   expect(await resolveConversationContextWindow(world.pool, conversation)).toMatchObject({ preferredTokens: 65536, origin: 'global' });
+  // Sessão antiga do Chat geral (sem agente, no banco até a limpeza C4): não tem mais janela a resolver.
   const session = (await world.pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id')).rows[0]!.id;
-  expect(await resolveConversationContextWindow(world.pool, session)).toMatchObject({ preferredTokens: 131072, effectiveTokens: null, model: null });
-  await world.pool.query('UPDATE conversations SET preferred_model = $2 WHERE id = $1', [session, 'opencode/deepseek-v4.1-flash']);
-  expect(await resolveConversationContextWindow(world.pool, session)).toMatchObject({ preferredTokens: 131072, effectiveTokens: 131072, origin: 'global' });
+  await expect(resolveConversationContextWindow(world.pool, session)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   for (const windowTokens of [65536, 131072, 262144, 524288] as const) {
     await settings.updateContextPreference({ scope: 'bots', windowTokens }, ORIGIN);
     expect((await resolveConversationContextWindow(world.pool, conversation)).preferredTokens).toBe(windowTokens);
@@ -48,15 +47,15 @@ it('persiste os presets independentes, override anulável e relê modelo/prefer�
 
 it('o serviço recusa 32k (e qualquer valor fora das quatro opções) com VALIDATION_FAILED e não grava nada nem audita', async () => {
   const settings = new SettingsService({ pool: world.pool });
-  await settings.updateContextPreference({ scope: 'general_chat', windowTokens: 524288 }, ORIGIN);
+  await settings.updateContextPreference({ scope: 'bots', windowTokens: 524288 }, ORIGIN);
   const before = await settings.readContextPreferences();
   const audits = async () => Number((await world.pool.query("SELECT count(*) AS total FROM audit_log WHERE action = 'settings.context'")).rows[0]!.total);
   const auditsBefore = await audits();
   for (const windowTokens of [32768, 32000, 262145, 1048576, 0, -1, 131072.5, '262144', null]) {
-    for (const scope of ['bots', 'general_chat'] as const) {
-      await expect(settings.updateContextPreference({ scope, windowTokens } as never, ORIGIN), `${scope} ${String(windowTokens)}`).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
-    }
+    await expect(settings.updateContextPreference({ scope: 'bots', windowTokens } as never, ORIGIN), String(windowTokens)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   }
+  // O escopo do antigo Chat geral não existe mais: qualquer valor é recusado.
+  await expect(settings.updateContextPreference({ scope: 'general_chat', windowTokens: 131072 } as never, ORIGIN)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
   expect(await settings.readContextPreferences()).toEqual(before);
   expect(await audits()).toBe(auditsBefore);
   // O banco é a segunda barreira: mesmo um SQL direto não grava 32k nem um valor fora da lista.
@@ -129,5 +128,5 @@ it('migration preserva dados antigos e recusa rollback destrutivo das escolhas',
   await world.pool.query(contextWindow256kMigration.up);
   await world.pool.query(contextWindow512kMigration.up);
   expect((await world.pool.query('SELECT id, name, model, instructions FROM bots ORDER BY id')).rows).toEqual(before.rows);
-  expect(await new SettingsService({ pool: world.pool }).readContextPreferences()).toEqual({ bots: 262144, generalChat: 262144, summaryModel: null });
+  expect(await new SettingsService({ pool: world.pool }).readContextPreferences()).toEqual({ bots: 262144, summaryModel: null });
 });

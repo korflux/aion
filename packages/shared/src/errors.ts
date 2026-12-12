@@ -52,8 +52,6 @@ export const ERROR_CODES = {
   DOC_TEXT_AMBIGUOUS: { status: 422, message: 'O trecho a substituir aparece mais de uma vez no doc. Inclua mais texto ao redor para ele ser único.' },
   MODEL_NO_IMAGE_SUPPORT: { status: 422, message: 'Este modelo não aceita imagens. Escolha outro modelo.' },
   MODEL_IMAGE_CHECK_FAILED: { status: 503, message: 'Não consegui verificar o modelo agora. Tente de novo.' },
-  OBJECTIVE_CONFLICT: { status: 409, message: 'O objetivo mudou depois desta atualização. Oriente o bot na conversa.' },
-  OBJECTIVE_UPDATE_NOT_FOUND: { status: 404, message: 'Atualização de objetivo não encontrada.' },
   // Genéricos da borda HTTP
   VALIDATION_FAILED: { status: 422, message: 'Dados inválidos.' },
   BAD_REQUEST: { status: 400, message: 'Requisição malformada.' },
@@ -109,6 +107,8 @@ export const ERROR_CODES = {
   // Bots (F5)
   BOT_NOT_FOUND: { status: 404, message: 'Bot não encontrado.' },
   BOT_NAME_TAKEN: { status: 409, message: 'Já existe um bot ativo com esse nome.' },
+  // AGENT-01: o cartão da pergunta do nome já foi respondido com outro nome; a troca é pelos ajustes do agente.
+  AGENT_ALREADY_NAMED: { status: 409, message: 'O nome deste agente já foi definido. Troque nos ajustes do agente.' },
   // Exclusão definitiva (DATA-01, F6): só vale para bot arquivado e sem execução em andamento ou na fila (nada é cancelado sozinho). Nome
   // digitado que não confere NÃO tem código próprio: é `VALIDATION_FAILED` com o campo `confirmName` (a tela mostra o motivo no campo).
   BOT_NOT_ARCHIVED: { status: 409, message: 'Arquive o bot antes de excluir.' },
@@ -128,10 +128,6 @@ export const ERROR_CODES = {
   COMPLEMENT_LIMIT_REACHED: { status: 429, message: 'Muitos complementos aguardando. Espere o assistente ler os anteriores.' },
   COMPLEMENT_NOT_FOUND: { status: 404, message: 'Este complemento já foi lido pelo assistente.' },
   DRAFT_NOT_FOUND: { status: 404, message: 'Este rascunho já foi usado em outro aparelho.' },
-  // Versões do Chat geral (phase 4, F1 a F4): toda troca de caminho espera a sessão parada (sem execução aberta nem complemento pendente), e a
-  // versão pedida precisa existir no caminho ativo da sessão (ou ser irmã dele, na troca de versão).
-  CONVERSATION_BUSY: { status: 409, message: 'Pare a execução para editar.' },
-  VERSION_NOT_FOUND: { status: 404, message: 'Esta versão não existe mais.' },
   PROVIDER_ERROR: { status: 503, message: 'O provedor falhou ao responder. Tente novamente.' },
   // Falhas de ferramenta que o MODELO lê (phase 15, A16 e A21; não saem pela API HTTP). Cada mensagem diz o que fazer em seguida e nunca carrega detalhe interno (caminho, consulta, pilha):
   // `TOOL_FAILED` é a falha esperada em texto e a inesperada (bug), `TOOL_NOT_FOUND` e `ACTION_NOT_FOUND` a chamada a algo que não existe, `TOOL_RESULT_TOO_LARGE` o limite de tamanho do resultado de uma
@@ -150,6 +146,10 @@ export const ERROR_CODES = {
   MEMORY_TOO_LARGE: { status: 422, message: 'A memória passou de 8.000 caracteres.' },
   MEMORY_CONFLICT: { status: 409, message: 'A memória mudou enquanto você editava. Recarregue para ver a versão atual.' },
   MEMORY_VERSION_NOT_FOUND: { status: 404, message: 'Versão da memória não encontrada.' },
+  // Alma (SOUL-01): as mesmas regras da memória, com limite de 10.000. O conflito cobre também a proposta ou o Desfazer de um cartão cuja Alma mudou depois.
+  SOUL_TOO_LARGE: { status: 422, message: 'A Alma passou de 10.000 caracteres.' },
+  SOUL_CONFLICT: { status: 409, message: 'A Alma mudou depois. Recarregue para ver a versão atual.' },
+  SOUL_VERSION_NOT_FOUND: { status: 404, message: 'Versão da Alma não encontrada.' },
   // Rotinas (F12, T9): `SCHEDULE_INVALID` leva o motivo legível em `fields` (a tela o mostra no campo e na prévia); a data única no
   // passado é um código à parte porque a tela a trata como estado próprio ("data no passado").
   SCHEDULE_INVALID: { status: 422, message: 'Agenda inválida.' },
@@ -160,8 +160,6 @@ export const ERROR_CODES = {
   // trás porque a rotina mudou. A mensagem única (fonte única, o ponto de lançamento nunca a repete) diz os dois motivos: "a rotina mudou" sozinho não descreve um cartão já resolvido.
   // Não manda pedir nova proposta ao bot: no fluxo novo o bot já aplicou e o dono resolve pela rotina; no antigo, o cartão "Desatualizada" traz esse conselho sozinho.
   ROUTINE_CHANGED: { status: 409, message: 'A rotina mudou depois desta proposta, ou o cartão já foi resolvido.' },
-  // Chat geral (F16, T12): a sessão não existe mais (apagada pela retenção de 7 dias) ou nunca existiu; a tela mostra "Esta sessão expirou".
-  SESSION_NOT_FOUND: { status: 404, message: 'Esta sessão não existe mais. Ela pode ter expirado.' },
   // Notificações (F14, T10): a permissão é do navegador, então este código nunca sai da API; a web o usa para mostrar a instrução
   // inline (faixa de aviso) com a mesma mensagem e o mesmo código estável da spec.
   PUSH_PERMISSION_DENIED: { status: 403, message: 'As notificações estão bloqueadas neste navegador. Libere nas configurações do site e tente de novo.' },

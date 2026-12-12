@@ -18,7 +18,8 @@ import { DomainError } from '../errors';
 export interface TextWriterOptions {
   /** Closure do request que produziu o texto; NULL conserva desconhecimento legado. */
   evidence?: EvidenceProvenance;
-  botId?: string | null;
+  /** Agente dono da conversa: as fontes da evidência são conferidas contra o acesso dele. */
+  botId: string;
   pool: Pool;
   conversationId: string;
   runId: string;
@@ -72,7 +73,7 @@ export class TextWriter {
     await withTransaction(pool, async (tx) => {
       await holdLease(tx, runId, owner);
       // Fonte revogada depois da reserva da chamada: a resposta derivada dela não é persistida (`CONTEXT_EVIDENCE_UNAVAILABLE`, não falha de resumo).
-      if (this.options.evidence && !await validateEvidence(tx, conversationId, this.options.botId ?? null, this.options.evidence)) throw new DomainError('CONTEXT_EVIDENCE_UNAVAILABLE');
+      if (this.options.evidence && !await validateEvidence(tx, conversationId, this.options.botId, this.options.evidence)) throw new DomainError('CONTEXT_EVIDENCE_UNAVAILABLE');
       if (this.messageId === null) {
         const inserted = await tx.query<{ id: string }>(
           `INSERT INTO messages (conversation_id, run_id, role, kind, status, step, content, created_at, evidence_provenance)
@@ -103,7 +104,7 @@ export class TextWriter {
     const id = this.messageId;
     await withTransaction(pool, async (tx) => {
       await holdLease(tx, runId, owner);
-      if (this.options.evidence && !await validateEvidence(tx, conversationId, this.options.botId ?? null, this.options.evidence)) throw new DomainError('CONTEXT_EVIDENCE_UNAVAILABLE');
+      if (this.options.evidence && !await validateEvidence(tx, conversationId, this.options.botId, this.options.evidence)) throw new DomainError('CONTEXT_EVIDENCE_UNAVAILABLE');
       if (id !== null) {
         await tx.query("UPDATE messages SET status = 'done', data = coalesce(data, '{}'::jsonb) || $2::jsonb WHERE id = $1", [id, JSON.stringify(incomplete ? { incomplete: true } : {})]);
         await recordConversationEvent(tx, conversationId, 'message', id, at);

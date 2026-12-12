@@ -23,7 +23,7 @@ import { DomainError } from '../errors';
 import { RoutineService } from '../routines/service';
 import { readAppSettings } from '../settings/service';
 import { modelJsonSchema } from './tool-arguments';
-import { ToolFailure, defineTool, toolFailure, type ToolContext, type ToolOutcome } from './tools';
+import { defineTool, toolFailure, type ToolContext, type ToolOutcome } from './tools';
 
 export const PROPOSE_ROUTINE_TOOL = 'propose_routine';
 
@@ -122,14 +122,11 @@ export const proposeRoutineTool = defineTool({
       additionalProperties: false,
     },
   },
-  botOnly: true,
   argsSchema,
   label: ({ name }) => `Criou a rotina "${name}"`,
 
   async execute(args, context): Promise<ToolOutcome> {
     const { pool, botId, conversationId, runId } = context;
-    // Rede de segurança: o motor não oferece esta ferramenta numa sessão do chat geral (a rotina pertence a um bot).
-    if (botId === null) throw new ToolFailure('Rotinas só existem em conversas de bot.');
     const settings = {
       schedule: args.schedule,
       timezone: args.timezone ?? (await readAppSettings(pool)).timeZone,

@@ -75,10 +75,10 @@ export function ProviderSettings() {
     <ProviderCard
       headingId="provedor-opencode-go"
       title="Provedor de IA · OpenCode Go"
-      description="Provedor de IA que executa os bots. A chave é validada no provedor, guardada cifrada no servidor e nunca volta para o navegador."
+      description="Provedor de IA que executa os agentes. A chave é validada no provedor, guardada cifrada no servidor e nunca volta para o navegador."
       kind="provider"
       serviceName="OpenCode Go"
-      disconnectEffect='Conversas e rotinas passam a mostrar "Configure um provedor".'
+      disconnectEffect='Conversas e tarefas passam a mostrar "Configure um provedor".'
       state={state}
       modelProvider="opencode"
     />
@@ -98,7 +98,7 @@ export function AnthropicSettings() {
       description="Opcional: libera os modelos Claude. A chave é provada com uma chamada mínima ao Claude Haiku 5.5, guardada cifrada no servidor e nunca volta para o navegador."
       kind="anthropic"
       serviceName="Anthropic"
-      disconnectEffect="Os bots e conversas que usam modelos Claude deixam de rodar até a chave voltar; os modelos do OpenCode Go não mudam."
+      disconnectEffect="Os agentes e conversas que usam modelos Claude deixam de rodar até a chave voltar; os modelos do OpenCode Go não mudam."
       messages={ANTHROPIC_MESSAGES}
       state={state}
       modelProvider="anthropic"

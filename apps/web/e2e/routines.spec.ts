@@ -3,15 +3,20 @@
 // uma rotina diária no horário, e [rotina-invalida] com uma agenda abaixo do mínimo; [rotina-mudar|pausar|excluir:nome] chama propose_routine_change
 // (ver packages/core/src/testing/fake-upstreams.ts).
 //
-// Cobre: o estado vazio e a criação pelo editor, o construtor de agenda com a prévia (mensal por posição, intervalo com janela, cron e erro
+// Desde o plano "agentes com perfil" a rotina é uma tarefa DENTRO do agente: não há mais a lista global `/rotinas` (308 para o Início). A criação é em
+// `/bots/:id/tarefas/nova` (o agente vem da URL, sem seletor de bot), a edição em `/bots/:id/tarefas/:routineId`, o histórico em `.../historico` (`taskHref`),
+// e as tarefas do agente aparecem na aba Tarefas do perfil (`/bots/:id/perfil`), com o contador de ativas e o link "Nova tarefa programada". Executar agora,
+// Pausar, Retomar, Histórico e Excluir ficam no menu do cabeçalho do editor. O endereço antigo `/rotinas/:id` continua levando à tarefa (`routine-resolver.tsx`).
+//
+// Cobre: o perfil sem tarefas e a criação pelo editor, o construtor de agenda com a prévia (mensal por posição, intervalo com janela, cron e erro
 // de cron, fuso diferente do navegador, intervalo abaixo do mínimo e data no passado), "Executar agora" com o cartão e o link do histórico
 // para a conversa, pausar, retomar e excluir, o arquivamento do bot que pausa as rotinas, e uma rotina única que o worker dispara sozinho no
-// horário, com nenhuma tela aberta. Em 1440 e 375 px, com axe em cada estado. As rotinas são
-// estado global (o painel lista todas), então o arquivo é serial e roda no projeto `chromium-routines`, depois da memória. O seletor de bot do editor mostra a Faísca
-// parada do bot escolhido, e o grupo do painel mostra a Faísca de 24 px do bot no lugar da inicial de 16 px (phase 5, T1).
+// horário, com nenhuma tela aberta. Em 1440 e 375 px, com axe em cada estado. As rotinas são estado global (o worker da pilha dispara as agendadas), então o
+// arquivo é serial e roda no projeto `chromium-routines`, depois da memória. O perfil mostra a Faísca do agente na cor dele, e o editor não tem mais Faísca nem
+// seletor de bot.
 //
 // Rotinas aceitas por padrão (phase 10, SEC-03 substituída): a rotina que o bot propõe já nasce ativa e a alteração que ele propõe já vale, ambas com o
-// cartão "Rotina criada pelo bot" ou "Rotina “X” alterada pelo bot" e as ações Recusar (modal) e Editar (editor ligado ao cartão). Os testes provam, pela
+// cartão "Tarefa criada pelo agente" ou "Tarefa “X” alterada pelo agente" e as ações Recusar (modal) e Editar (editor ligado ao cartão). Os testes provam, pela
 // tela e pelo estado real da API: a rotina ativa logo após a proposta, Recusar desfazendo cada caso (inclusive a exclusão, com o histórico de volta),
 // Editar pelo editor, os avisos "recusada" e "editada" no fim da conversa sem acender a bolinha de não lido, a rotina que mudou depois (ao vivo e no clique),
 // o foco que não se perde quando Recusar tira os botões da tela, a agenda recusada que não vira rotina nem cartão, e os cartões ANTIGOS (proposta e alteração
@@ -21,21 +26,23 @@ import type { Locator, Page } from '@playwright/test';
 import { ERROR_CODES } from '@aion/shared';
 import { tableMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import { E2E_PORTS } from '../../../tests/support/e2e-env';
-import { ORIGIN, apiHeaders, attachShot, backLink, contentOf, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, faiscaLook, tabBarOf, tabOf, test, uniqueBotName, watchPage, openWorkLine } from './support/fixtures';
+// Fonte única dos endereços da tarefa (sem dependências, então roda também no processo do Playwright).
+import { taskHref } from '../src/components/routines/task-href';
+import { ORIGIN, apiHeaders, attachShot, backLink, editorUrl, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, faiscaLook, test, uniqueBotName, watchPage, openWorkLine } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
 const FAKE_PROVIDER = 'valid-e2e-rotinas-1111';
 const DAILY = { schedule: { type: 'daily', times: ['07:00'] }, timezone: 'America/Sao_Paulo', startsAt: null, endsAt: null, maxRuns: null };
 /** Selo do cartão cuja rotina saiu do estado em que o bot a deixou (o texto é o do design, do estado; o erro do clique vem do envelope da API). */
-const SUPERSEDED = 'A rotina mudou depois desta proposta';
+const SUPERSEDED = 'A tarefa mudou depois desta proposta';
 
 /** Cria um bot pela API com o nome exclusivo da repetição (`uniqueBotName`, E29) e devolve o id. */
 async function createBot(page: Page, name: string, color = '#60A5FA'): Promise<string> {
   const unique = uniqueBotName(name);
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers: await apiHeaders(page),
-    data: { name: unique, color, instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
+    data: { name: unique, color, model: 'opencode/glm-5.1', effort: null, stepLimit: 25 },
   });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -51,10 +58,9 @@ async function createRoutine(page: Page, botId: string, name: string, overrides:
 }
 
 /**
- * Apaga as rotinas que já existem antes do arquivo (E29). O painel lista TODAS e o primeiro teste espera o estado vazio e a contagem
- * "Ativas 1", mas as rotinas de uma repetição anterior (`--repeat-each`) ou de outro spec continuariam no banco. Exclui pela API, como o
- * dono faria. Roda uma vez por worker, e cada repetição ou nova tentativa de um arquivo serial é um worker novo. O contexto próprio
- * (`browser.newContext`) existe porque o fixture `page` não está disponível num `beforeAll`.
+ * Apaga as rotinas que já existem antes do arquivo (E29). As de uma repetição anterior (`--repeat-each`) ou de outro spec continuariam no banco e o
+ * worker da pilha as dispararia durante este arquivo. Exclui pela API, como o dono faria. Roda uma vez por worker, e cada repetição ou nova tentativa
+ * de um arquivo serial é um worker novo. O contexto próprio (`browser.newContext`) existe porque o fixture `page` não está disponível num `beforeAll`.
  */
 test.beforeAll(async ({ browser }) => {
   const context = await browser.newContext();
@@ -71,6 +77,12 @@ test.beforeAll(async ({ browser }) => {
 
 const toast = (page: Page, text: string) => page.getByText(text, { exact: true }).first(); // toasts anteriores ainda podem estar na tela
 const panel = (page: Page) => page.getByRole('complementary');
+/** O perfil do agente em tela própria (`/bots/:id/perfil`), pelo nome exclusivo do bot. */
+const profileOf = (page: Page, botName: string) => page.getByRole('region', { name: `Perfil de ${botName}` });
+/** A seção "Tarefas programadas" da aba Tarefas (aberta por padrão): as tarefas ativas e pausadas do agente, o contador de ativas e "Nova tarefa programada". */
+const tasksOf = (page: Page, botName: string) => profileOf(page, botName).getByRole('region', { name: 'Tarefas programadas' });
+/** O gatilho do menu de ações da rotina no cabeçalho do editor (`RoutineMenu`). */
+const routineMenu = (page: Page, name: string) => page.getByRole('button', { name: `Ações da tarefa ${name}` });
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Mensagem' });
 const preview = (page: Page) => page.getByRole('region', { name: 'Próximas execuções' });
 const kind = (page: Page, label: string) => page.getByRole('radio', { name: label, exact: true });
@@ -83,14 +95,14 @@ async function send(page: Page, text: string): Promise<void> {
   await composer(page).press('Enter');
 }
 
-/** Cartão "Rotina criada pelo bot" da rotina `name` (o título é o mesmo em todos, o nome da rotina fica no corpo). */
-const createdCard = (page: Page, name: string) => page.getByRole('region', { name: 'Rotina criada pelo bot', exact: true }).filter({ hasText: name });
+/** Cartão "Tarefa criada pelo agente" da rotina `name` (o título é o mesmo em todos, o nome da rotina fica no corpo). */
+const createdCard = (page: Page, name: string) => page.getByRole('region', { name: 'Tarefa criada pelo agente', exact: true }).filter({ hasText: name });
 /** Cartão de alteração já aplicada pelo bot (`verb`: alterada, pausada, retomada ou excluída). O título é o nome da região. */
-const appliedCard = (page: Page, name: string, verb: 'alterada' | 'pausada' | 'retomada' | 'excluída') => page.getByRole('region', { name: `Rotina “${name}” ${verb} pelo bot`, exact: true });
+const appliedCard = (page: Page, name: string, verb: 'alterada' | 'pausada' | 'retomada' | 'excluída') => page.getByRole('region', { name: `Tarefa “${name}” ${verb} pelo agente`, exact: true });
 /** Aviso de uma linha que o dono gerou ao recusar ou editar pelo cartão. */
-const noticeCard = (page: Page, name: string, verb: 'recusada' | 'editada') => page.getByRole('region', { name: `Rotina “${name}” ${verb}`, exact: true });
+const noticeCard = (page: Page, name: string, verb: 'recusada' | 'editada') => page.getByRole('region', { name: `Tarefa “${name}” ${verb}`, exact: true });
 /** Contêiner de estado e ações de um cartão de rotina aplicada pelo bot: o único trecho do cartão que não sai do DOM, e por isso o alvo do foco depois de Recusar. */
-const stateOf = (card: Locator) => card.getByRole('group', { name: 'Estado da rotina' });
+const stateOf = (card: Locator) => card.getByRole('group', { name: 'Estado da tarefa' });
 
 /** A conversa do bot como o navegador a recebe (snapshot): os cartões do tipo pedido, do mais antigo ao mais novo. */
 async function cardsOf(page: Page, botId: string, headers: ApiHeaders, type: string): Promise<{ id: string; card: Record<string, unknown> }[]> {
@@ -192,31 +204,33 @@ async function deliverToStream(page: Page, item: SnapshotItem): Promise<void> {
   }, JSON.stringify(item));
 }
 
-test('estado vazio e criação pelo editor: nome, bot, instrução e agenda diária com a prévia, em 1440 e 375 px', async ({ page }, testInfo) => {
+test('perfil sem tarefas e criação pelo editor da tarefa: nome, instrução e agenda diária com a prévia, com o agente da URL, em 1440 e 375 px', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1440, height: 900 });
   const botId = await createBot(page, 'Agendador');
+  const botName = uniqueBotName('Agendador');
 
-  await page.goto('/rotinas');
-  await expect(page.getByRole('heading', { name: 'Rotinas', level: 1 })).toBeVisible();
-  await expect(page.getByText('Nenhuma rotina. Peça a um bot ou crie aqui.')).toBeVisible();
+  // A aba Tarefas do perfil (aberta por padrão) é a lista das tarefas do agente: sem nenhuma, o aviso e o link de criar.
+  await page.goto(`/bots/${botId}/perfil`);
+  const tasks = tasksOf(page, botName);
+  await expect(tasks.getByText('Nenhuma tarefa programada.')).toBeVisible();
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'rotinas-vazio-1440');
+  await attachShot(page, testInfo, 'perfil-tarefas-vazio-1440');
 
-  await page.getByRole('link', { name: 'Nova rotina' }).first().click();
-  await expect(page).toHaveURL(/\/rotinas\/nova$/);
-  await expect(page.getByRole('heading', { name: 'Nova rotina', level: 1 })).toBeVisible();
+  await tasks.getByRole('link', { name: 'Nova tarefa programada' }).click();
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId)}$`));
+  await expect(page.getByRole('heading', { name: 'Nova tarefa', level: 1 })).toBeVisible();
+  // O agente vem da URL: o editor não tem mais o seletor de bot (por isso não há o erro "Escolha o agente.").
+  await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
 
   // Campos obrigatórios: salvar vazio aponta o que falta e leva o foco ao primeiro erro.
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   await expect(page.getByText('Informe o nome.')).toBeVisible();
-  await expect(page.getByText('Escolha o bot.')).toBeVisible();
   await expect(page.getByText('Informe a instrução.')).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Nome', exact: true })).toBeFocused();
 
   await page.getByRole('textbox', { name: 'Nome', exact: true }).fill('Resumo da manhã');
-  await page.getByRole('combobox', { name: 'Bot', exact: true }).selectOption({ label: uniqueBotName('Agendador') });
   await page.getByRole('textbox', { name: 'Instrução' }).fill('Resuma as novidades do dia.');
 
   // Diária às 07:00 (padrão): a prévia mostra 5 datas às 07:00 no fuso da rotina.
@@ -232,49 +246,42 @@ test('estado vazio e criação pelo editor: nome, bot, instrução e agenda diá
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-editor-diaria-1440');
 
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
-  await expect(toast(page, 'Rotina salva')).toBeVisible();
-  await expect(page).toHaveURL(/\/rotinas$/);
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
+  await expect(toast(page, 'Tarefa salva')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
 
-  // O painel lista a rotina, agrupada pelo bot, com a agenda legível e a próxima execução.
-  const group = panel(page).getByRole('region', { name: `Rotinas de ${uniqueBotName('Agendador')}` });
-  await expect(group.getByRole('link', { name: /Resumo da manhã/ })).toContainText('Todos os dias às 07:00 e 18:00');
-  await expect(group.getByRole('link', { name: /Resumo da manhã/ })).toContainText(/Próxima: (hoje|amanhã) \d{2}:\d{2}/);
-  await expect(panel(page).getByRole('button', { name: 'Ativas 1' })).toHaveAttribute('aria-pressed', 'true');
-  // A página também mostra a lista (phase 5, T6, no lugar do antigo texto de orientação), agrupada pelo bot com a Faísca de 24 px.
-  const pageGroup = contentOf(page).getByRole('region', { name: `Rotinas de ${uniqueBotName('Agendador')}` });
-  await expect(pageGroup.getByRole('link', { name: /Resumo da manhã/ })).toContainText('Todos os dias às 07:00 e 18:00');
-  expect(await faiscaLook(pageGroup.locator('svg.faisca'))).toMatchObject({ detail: 'small', still: true, decorative: true, size: [24, 24] });
-  await expect(page.getByText('Escolha uma rotina na lista para editar, ou crie uma nova.')).toHaveCount(0);
+  // A aba Tarefas mostra a tarefa com a próxima execução e o contador de ativas. A agenda legível ("Todos os dias às 07:00 e 18:00") saiu da lista com
+  // a página `/rotinas`; ela é conferida abaixo, ao reabrir o editor.
+  const item = tasks.getByRole('link', { name: /Resumo da manhã/ });
+  await expect(item).toContainText(/(hoje|amanhã) \d{2}:\d{2}/);
+  await expect(tasks).toContainText('1 ativa');
+  // O filtro Ativas/Pausadas e o painel com a Faísca de 24 px por grupo de bot saíram com a lista global; a Faísca do agente fica no topo do perfil (ver o teste da Faísca).
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'rotinas-lista-1440');
+  await attachShot(page, testInfo, 'perfil-tarefas-lista-1440');
 
-  // Reabrir para editar traz os valores salvos.
-  await group.getByRole('link', { name: /Resumo da manhã/ }).click();
+  // Reabrir para editar traz os valores salvos, no endereço da tarefa dentro do agente.
+  await item.click();
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/tarefas/[0-9a-f-]{36}$`));
   await expect(page.getByRole('heading', { name: 'Resumo da manhã', level: 1 })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Nome', exact: true })).toHaveValue('Resumo da manhã');
   await expect(page.getByLabel('Horário 2')).toHaveValue('18:00');
+  await expect(preview(page).getByText('Todos os dias às 07:00 e 18:00')).toBeVisible();
 
-  // 375 px: editor em coluna única (sem barra inferior), prévia depois da agenda, sem rolagem horizontal.
+  // 375 px: editor em coluna única, prévia depois da agenda, sem rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole('region', { name: 'Próximas execuções' })).toBeVisible();
-  await expect(tabBarOf(page)).toHaveCount(0);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-editor-diaria-375');
-  // "Voltar" leva a Rotinas (o pai fixo), a aba que lista as rotinas na própria página, agrupadas por bot com a Faísca de 24 px, com a barra inferior.
+  // "Voltar" leva ao perfil do agente (o pai fixo da tarefa), que lista a tarefa na aba Tarefas.
   await backLink(page).click();
-  await expect(page).toHaveURL(/\/rotinas$/);
-  await expect(tabOf(page, 'Rotinas')).toHaveAttribute('aria-current', 'page');
-  const group375 = contentOf(page).getByRole('region', { name: `Rotinas de ${uniqueBotName('Agendador')}` });
-  await expect(group375.getByRole('link', { name: /Resumo da manhã/ })).toBeVisible();
-  expect(await faiscaLook(group375.locator('svg.faisca'))).toMatchObject({ detail: 'small', still: true, decorative: true, size: [24, 24] });
-  await expect(contentOf(page).getByRole('link', { name: 'Nova rotina' })).toHaveAttribute('href', '/rotinas/nova'); // o "+" do cabeçalho
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(tasks.getByRole('link', { name: /Resumo da manhã/ })).toBeVisible();
+  await expect(tasks.getByRole('link', { name: 'Nova tarefa programada' })).toHaveAttribute('href', taskHref(botId));
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'rotinas-lista-375');
+  await attachShot(page, testInfo, 'perfil-tarefas-lista-375');
 
-  expect(botId).toBeTruthy();
   expect(problems).toEqual([]);
 });
 
@@ -282,9 +289,9 @@ test('o construtor de agenda: mensal por posição, intervalo com janela, cron, 
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await apiHeaders(page);
-  await page.goto('/rotinas/nova');
-  await expect(page.getByRole('heading', { name: 'Nova rotina', level: 1 })).toBeVisible();
+  const botId = await createBot(page, 'Construtor');
+  await page.goto(taskHref(botId));
+  await expect(page.getByRole('heading', { name: 'Nova tarefa', level: 1 })).toBeVisible();
 
   // Mensal por posição: a segunda terça-feira do mês, às 09:00.
   await kind(page, 'Mensal').click();
@@ -378,22 +385,22 @@ test('o construtor de agenda: mensal por posição, intervalo com janela, cron, 
 test('uma agenda recusada pelo servidor aparece na seção Agenda ao salvar, com o foco no campo', async ({ page }) => {
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   const botId = await createBot(page, 'Recusado');
-  await page.goto('/rotinas/nova');
+  await page.goto(taskHref(botId));
   await page.getByRole('textbox', { name: 'Nome', exact: true }).fill('Rápida demais');
-  await page.getByRole('combobox', { name: 'Bot', exact: true }).selectOption(botId);
   await page.getByRole('textbox', { name: 'Instrução' }).fill('Verificar.');
   await kind(page, 'Intervalo').click();
   await page.getByRole('spinbutton', { name: 'A cada' }).fill('2');
   await previewReady(page);
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   await expect(page.getByText('O intervalo mínimo é de 5 minutos.').last()).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: 'A cada' })).toBeFocused();
-  await expect(page).toHaveURL(/\/rotinas\/nova$/);
-  // Corrigir e salvar passa.
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId)}$`));
+  // Corrigir e salvar passa e volta ao perfil do agente.
   await page.getByRole('spinbutton', { name: 'A cada' }).fill('15');
   await previewReady(page);
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
-  await expect(toast(page, 'Rotina salva')).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
+  await expect(toast(page, 'Tarefa salva')).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
 });
 
 test('Executar agora enfileira no bot, o cartão da rotina chega concluído na conversa e o histórico leva até ele', async ({ page }, testInfo) => {
@@ -402,20 +409,22 @@ test('Executar agora enfileira no bot, o cartão da rotina chega concluído na c
   await page.setViewportSize({ width: 1440, height: 900 });
   const botId = await createBot(page, 'Executor', '#F59E0B');
   const routineId = await createRoutine(page, botId, 'Relatório do dia', { instruction: 'Resuma as novidades do dia.' });
-  await page.goto('/rotinas');
+  // O menu da rotina fica no cabeçalho do editor da tarefa (a lista global com o menu por item saiu).
+  await page.goto(taskHref(botId, routineId));
 
-  await panel(page).getByRole('button', { name: 'Ações da rotina Relatório do dia' }).click();
+  await routineMenu(page, 'Relatório do dia').click();
   await page.getByRole('menuitem', { name: 'Executar agora' }).click();
   await expect(toast(page, 'Execução enfileirada')).toBeVisible();
 
   await page.goto(`/bots/${botId}`);
-  const card = page.getByRole('region', { name: /Rotina “Relatório do dia” concluída/ });
+  const card = page.getByRole('region', { name: /Tarefa “Relatório do dia” concluída/ });
   await expect(card).toBeVisible();
   await expect(card).toContainText('Executada agora a pedido seu');
-  // A rotina concluída é uma linha discreta (phase 18, A12): o ícone do calendário e o link "Ver rotina", sem a Faísca do desfecho (essa fica nos cartões de falha).
+  // A rotina concluída é uma linha discreta (phase 18, A12): o ícone do calendário e o link "Ver tarefa", sem a Faísca do desfecho (essa fica nos cartões de falha).
   await expect(card.locator('[data-icon="CalendarClock"]')).toHaveCount(1);
   await expect(card.locator('svg.faisca')).toHaveCount(0);
-  await expect(card.getByRole('link', { name: 'Ver rotina' })).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Ver tarefa' })).toBeVisible();
+  await expect(card.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, routineId));
   // T20: o resultado do bot aparece UMA vez, na bolha logo abaixo do cartão (o provedor falso ecoa a instrução); o cartão só conta o horário.
   await expect(card.locator('.markdown')).toHaveCount(0);
   await expect(card).not.toContainText('Resuma as novidades do dia.');
@@ -424,8 +433,11 @@ test('Executar agora enfileira no bot, o cartão da rotina chega concluído na c
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-concluida-1440');
 
-  // Histórico: a execução manual, concluída, com o link para o cartão.
-  await page.goto(`/rotinas/${routineId}/historico`);
+  // Histórico: o item "Histórico" do menu leva à página da tarefa, com a execução manual, concluída, e o link para o cartão.
+  await page.goto(taskHref(botId, routineId));
+  await routineMenu(page, 'Relatório do dia').click();
+  await page.getByRole('menuitem', { name: 'Histórico' }).click();
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId, routineId, 'historico')}$`));
   await expect(page.getByRole('heading', { name: 'Histórico: Relatório do dia', level: 1 })).toBeVisible();
   const row = page.getByRole('row').filter({ hasText: 'Concluída' });
   await expect(row).toContainText('(manual)');
@@ -433,18 +445,18 @@ test('Executar agora enfileira no bot, o cartão da rotina chega concluído na c
   await attachShot(page, testInfo, 'rotina-historico-1440');
   await row.getByRole('link', { name: 'Ver na conversa' }).click();
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}\\?mensagem=\\d+$`));
-  await expect(page.getByRole('region', { name: /Rotina “Relatório do dia” concluída/ })).toBeVisible();
+  await expect(page.getByRole('region', { name: /Tarefa “Relatório do dia” concluída/ })).toBeVisible();
 
   // 375 px: o cartão e o histórico cabem na tela.
   await page.setViewportSize({ width: 375, height: 812 });
   await expectNoHorizontalScroll(page);
-  const actionBox = (await card.getByRole('link', { name: 'Ver rotina' }).boundingBox())!;
+  const actionBox = (await card.getByRole('link', { name: 'Ver tarefa' }).boundingBox())!;
   const bodyBox = (await card.getByText('Executada agora a pedido seu').boundingBox())!;
   expect(actionBox.x + actionBox.width, 'o link da linha cabe na tela de 375 px').toBeLessThanOrEqual(375);
   expect(bodyBox.x + bodyBox.width, 'o texto da linha cabe na tela de 375 px').toBeLessThanOrEqual(375);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-concluida-375');
-  await page.goto(`/rotinas/${routineId}/historico`);
+  await page.goto(taskHref(botId, routineId, 'historico'));
   await expect(page.getByRole('row').filter({ hasText: 'Concluída' })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
@@ -465,7 +477,7 @@ test('uma rotina que falha: o cartão mostra a Faísca do bot em erro, parada, e
   expect(started.status(), 'executar a rotina agora').toBe(202);
 
   await page.goto(`/bots/${botId}`);
-  const card = page.getByRole('region', { name: /Rotina “Rotina que falha” falhou/ });
+  const card = page.getByRole('region', { name: /Tarefa “Rotina que falha” falhou/ });
   await expect(card).toBeVisible();
   // O desfecho em falha vira a Faísca em erro (parada), no lugar do ícone da legenda; o motivo continua em texto, em `--danger`.
   expect(await faiscaLook(card.locator('svg.faisca'))).toMatchObject({ state: 'error', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#A78BFA' });
@@ -486,71 +498,103 @@ test('uma rotina que falha: o cartão mostra a Faísca do bot em erro, parada, e
   expect(problems).toEqual([]);
 });
 
-test('pausar, retomar e excluir pelo menu da lista, com o filtro e os contadores', async ({ page }, testInfo) => {
+test('pausar, retomar e excluir pelo menu do editor da tarefa, com o estado e o contador de ativas na aba Tarefas do perfil', async ({ page }, testInfo) => {
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1440, height: 900 });
   const botId = await createBot(page, 'Gerenciado');
-  await createRoutine(page, botId, 'Para pausar');
-  await page.goto('/rotinas');
+  const botName = uniqueBotName('Gerenciado');
+  const routineId = await createRoutine(page, botId, 'Para pausar');
+  const tasks = tasksOf(page, botName);
+  const item = tasks.getByRole('link', { name: /Para pausar/ });
 
-  const item = (name: string) => panel(page).getByRole('link', { name: new RegExp(name) });
-  await expect(item('Para pausar')).toBeVisible();
-  await panel(page).getByRole('button', { name: 'Ações da rotina Para pausar' }).click();
+  // A tarefa ativa no perfil, com a próxima execução e o contador.
+  await page.goto(`/bots/${botId}/perfil`);
+  await expect(item).toContainText(/(hoje|amanhã) 07:00/);
+  await expect(tasks).toContainText('1 ativa');
+
+  await item.click();
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId, routineId)}$`));
+  await routineMenu(page, 'Para pausar').click();
   await page.getByRole('menuitem', { name: 'Pausar' }).click();
-  await expect(toast(page, 'Rotina pausada')).toBeVisible();
-  // Pausada sai de "Ativas" e aparece em "Pausadas", com o texto de estado.
-  await expect(item('Para pausar')).toHaveCount(0);
-  await panel(page).getByRole('button', { name: /^Pausadas/ }).click();
-  await expect(item('Para pausar')).toContainText('Pausada');
+  await expect(toast(page, 'Tarefa pausada')).toBeVisible();
+  // O menu passa a oferecer Retomar no lugar de Pausar.
+  await routineMenu(page, 'Para pausar').click();
+  await expect(page.getByRole('menuitem', { name: 'Pausar' })).toHaveCount(0);
+  await expect(page.getByRole('menuitem', { name: 'Retomar' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  // Pausada continua na aba Tarefas, com o texto de estado, e deixa de contar como ativa (o filtro Ativas/Pausadas saiu com a lista global).
+  await page.goto(`/bots/${botId}/perfil`);
+  await expect(item).toContainText('Pausada');
+  await expect(tasks).not.toContainText('ativa');
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'rotinas-pausada-1440');
+  await attachShot(page, testInfo, 'perfil-tarefa-pausada-1440');
 
-  await panel(page).getByRole('button', { name: 'Ações da rotina Para pausar' }).click();
+  await item.click();
+  await routineMenu(page, 'Para pausar').click();
   await page.getByRole('menuitem', { name: 'Retomar' }).click();
-  await expect(toast(page, 'Rotina retomada')).toBeVisible();
-  await panel(page).getByRole('button', { name: /^Ativas/ }).click();
-  await expect(item('Para pausar')).toContainText(/Próxima: (hoje|amanhã) 07:00/);
+  await expect(toast(page, 'Tarefa retomada')).toBeVisible();
+  await page.goto(`/bots/${botId}/perfil`);
+  await expect(item).toContainText(/(hoje|amanhã) 07:00/);
+  await expect(tasks).toContainText('1 ativa');
 
-  // Excluir pede confirmação.
-  await panel(page).getByRole('button', { name: 'Ações da rotina Para pausar' }).click();
+  // Excluir pede confirmação; Cancelar mantém a tarefa e o editor.
+  await item.click();
+  await routineMenu(page, 'Para pausar').click();
   await page.getByRole('menuitem', { name: 'Excluir' }).click();
-  const dialog = page.getByRole('dialog', { name: /Excluir a rotina/ });
+  const dialog = page.getByRole('dialog', { name: /Excluir a tarefa/ });
   await expect(dialog).toBeVisible();
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'rotinas-excluir-1440');
+  await attachShot(page, testInfo, 'rotina-excluir-1440');
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
-  await expect(item('Para pausar')).toBeVisible();
-  await panel(page).getByRole('button', { name: 'Ações da rotina Para pausar' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Para pausar', level: 1 })).toBeVisible();
+  await routineMenu(page, 'Para pausar').click();
   await page.getByRole('menuitem', { name: 'Excluir' }).click();
-  await page.getByRole('dialog', { name: /Excluir a rotina/ }).getByRole('button', { name: 'Excluir rotina' }).click();
-  await expect(toast(page, 'Rotina excluída')).toBeVisible();
-  await expect(item('Para pausar')).toHaveCount(0);
+  await page.getByRole('dialog', { name: /Excluir a tarefa/ }).getByRole('button', { name: 'Excluir tarefa' }).click();
+  await expect(toast(page, 'Tarefa excluída')).toBeVisible();
+  // Depois de excluir, o editor volta ao perfil, que não lista mais a tarefa.
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(item).toHaveCount(0);
+  await expect(tasks.getByText('Nenhuma tarefa programada.')).toBeVisible();
 });
 
-test('arquivar o bot pausa as rotinas dele; retomar enquanto arquivado é recusado e desarquivar não as retoma (A4)', async ({ page }) => {
+test('arquivar o bot pausa as rotinas dele; retomar ou criar tarefa enquanto arquivado é recusado e desarquivar não as retoma (A4)', async ({ page }) => {
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1440, height: 900 });
   const botId = await createBot(page, 'Arquivável');
+  const botName = uniqueBotName('Arquivável');
   const routineId = await createRoutine(page, botId, 'Do arquivável');
   const headers = await apiHeaders(page);
 
-  // Arquivar pela tela de edição do bot (a mesma ação do dono), com a sessão do navegador.
-  await page.goto(`/bots/${botId}/editar`);
-  await page.getByRole('button', { name: 'Arquivar bot' }).click();
-  await page.getByRole('dialog', { name: 'Arquivar este bot?' }).getByRole('button', { name: 'Arquivar' }).click();
-  await expect(toast(page, 'Bot arquivado')).toBeVisible();
+  // Arquivar pelo editor do agente (seção Agentes do modal de Configurações, a mesma ação do dono), com a sessão do navegador.
+  await page.goto(editorUrl(botId));
+  await page.getByRole('button', { name: 'Arquivar agente' }).click();
+  await page.getByRole('dialog', { name: 'Arquivar este agente?' }).getByRole('button', { name: 'Arquivar' }).click();
+  await expect(toast(page, 'Agente arquivado')).toBeVisible();
 
-  await page.goto('/rotinas');
-  await panel(page).getByRole('button', { name: /^Pausadas/ }).click();
-  await expect(panel(page).getByRole('link', { name: /Do arquivável/ })).toContainText('Pausada');
-  await panel(page).getByRole('button', { name: 'Ações da rotina Do arquivável' }).click();
+  await page.goto(`/bots/${botId}/perfil`);
+  await expect(tasksOf(page, botName).getByRole('link', { name: /Do arquivável/ })).toContainText('Pausada');
+  await page.goto(taskHref(botId, routineId));
+  await routineMenu(page, 'Do arquivável').click();
   await page.getByRole('menuitem', { name: 'Retomar' }).click();
   await expect(page.getByText('Este bot está arquivado. Desarquive para continuar.').first()).toBeVisible();
+
+  // Criar uma tarefa nova no agente arquivado é recusado com o aviso do formulário, e nada é gravado.
+  await page.goto(taskHref(botId));
+  await page.getByRole('textbox', { name: 'Nome', exact: true }).fill('Nova do arquivável');
+  await page.getByRole('textbox', { name: 'Instrução' }).fill('Verificar.');
+  await previewReady(page);
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
+  await expect(page.getByTestId('form-error')).toHaveText('Este agente está arquivado. Desarquive-o para salvar a tarefa.');
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId)}$`));
 
   const unarchived = await page.context().request.post(`${ORIGIN}/api/bots/${botId}/unarchive`, { headers });
   expect(unarchived.status()).toBe(200);
   const routine = (await (await page.context().request.get(`${ORIGIN}/api/routines/${routineId}`, { headers })).json()) as { status: string };
   expect(routine.status, 'desarquivar não retoma as rotinas').toBe('paused');
+  const listed = (await (await page.context().request.get(`${ORIGIN}/api/routines`, { headers })).json()) as { routines: { name: string; bot: { id: string } }[] };
+  expect(listed.routines.filter((item) => item.bot.id === botId).map((item) => item.name), 'a tarefa recusada não foi criada').toEqual(['Do arquivável']);
 });
 
 test('a rotina proposta pelo bot já nasce ativa e rodando na agenda: o cartão traz a agenda, a instrução, as datas, Editar e Recusar, em 1280 e 375 px (A12)', async ({ page }, testInfo) => {
@@ -566,26 +610,28 @@ test('a rotina proposta pelo bot já nasce ativa e rodando na agenda: o cartão 
   await expect(card).toBeVisible();
   await expect(card).toContainText('Todos os dias às 07:30 · America/Sao_Paulo');
   // R12 segue valendo: o que a rotina executa sozinha, com o poder do bot, fica à vista no cartão.
-  await expect(card).toContainText('Instrução que a rotina executa');
+  await expect(card).toContainText('Instrução que a tarefa executa');
   await expect(card).toContainText('Executar Resumo diário');
   await expect(card.getByRole('list', { name: 'Próximas execuções' }).getByRole('listitem')).toHaveCount(5);
   await expect(card.getByText('Ativa', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Editar', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Recusar', exact: true })).toBeVisible();
-  // Nada a confirmar: a rotina que o bot acabou de criar não tem cartão "Proposta de rotina" nem botão Confirmar.
-  await expect(page.getByRole('region', { name: 'Proposta de rotina' })).toHaveCount(0);
+  // Nada a confirmar: a rotina que o bot acabou de criar não tem cartão "Proposta de tarefa" nem botão Confirmar.
+  await expect(page.getByRole('region', { name: 'Proposta de tarefa' })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Confirmar' })).toHaveCount(0);
   await waitIdle(page, botId, headers);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-criada-ativa-1280');
 
-  // A12: sem nenhum clique do dono a rotina já está ativa e aparece em Rotinas, com a próxima execução na agenda.
+  // A12: sem nenhum clique do dono a rotina já está ativa e aparece na aba Tarefas do perfil do agente, com a próxima execução na agenda. A agenda legível
+  // saiu da lista com a página `/rotinas`; ela é conferida pela API (`summary`) e, na tela, no cartão acima.
   const routineId = await routineIdByName(page, headers, botId, 'Resumo diário');
   expect(await routineNow(page, routineId, headers)).toMatchObject({ status: 'active', summary: 'Todos os dias às 07:30' });
-  await page.goto('/rotinas');
-  const group = panel(page).getByRole('region', { name: `Rotinas de ${uniqueBotName('Proponente')}` });
-  await expect(group.getByRole('link', { name: /Resumo diário/ })).toContainText('Todos os dias às 07:30');
-  await expect(group.getByRole('link', { name: /Resumo diário/ })).toContainText(/Próxima: (hoje|amanhã) 07:30/);
+  await page.goto(`/bots/${botId}/perfil`);
+  const tasks = tasksOf(page, uniqueBotName('Proponente'));
+  await expect(tasks.getByRole('link', { name: /Resumo diário/ })).toHaveAttribute('href', taskHref(botId, routineId));
+  await expect(tasks.getByRole('link', { name: /Resumo diário/ })).toContainText(/(hoje|amanhã) 07:30/);
+  await expect(tasks).toContainText('1 ativa');
 
   // 375 px: as ações descem para uma linha abaixo do corpo do cartão, com "Editar" antes de "Recusar", sem rolagem horizontal.
   await page.goto(`/bots/${botId}`);
@@ -604,7 +650,7 @@ test('a rotina proposta pelo bot já nasce ativa e rodando na agenda: o cartão 
   expect(problems).toEqual([]);
 });
 
-test('uma agenda recusada pelo servidor não vira rotina nem cartão: o bot recebe o motivo e o dono não vê "Rotina criada pelo bot" nem proposta (A12)', async ({ page }) => {
+test('uma agenda recusada pelo servidor não vira rotina nem cartão: o bot recebe o motivo e o dono não vê "Tarefa criada pelo agente" nem proposta (A12)', async ({ page }) => {
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -622,8 +668,8 @@ test('uma agenda recusada pelo servidor não vira rotina nem cartão: o bot rece
   const listed = (await (await page.context().request.get(`${ORIGIN}/api/routines`, { headers })).json()) as { routines: { name: string; bot: { id: string } }[] };
   expect(listed.routines.filter((routine) => routine.bot.id === botId)).toEqual([]);
   expect(await cardsOf(page, botId, headers, 'routine_proposal')).toEqual([]);
-  await expect(page.getByRole('region', { name: 'Rotina criada pelo bot', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Proposta de rotina', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Tarefa criada pelo agente', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Proposta de tarefa', exact: true })).toHaveCount(0);
   await expectNoA11yViolations(page);
   expect(problems).toEqual([]);
 });
@@ -643,41 +689,43 @@ test('Editar no cartão abre o editor da rotina ligado ao cartão e, ao salvar, 
   const routineId = await routineIdByName(page, headers, botId, 'Para editar');
   await createdCard(page, 'Para editar').getByRole('button', { name: 'Editar', exact: true }).click();
 
-  // O editor da rotina que já existe (nada de proposta no sessionStorage), ligado ao cartão pelo parâmetro.
-  await expect(page).toHaveURL(new RegExp(`/rotinas/${routineId}\\?cartao=\\d+$`));
+  // O editor da tarefa que já existe, dentro do agente (nada de proposta no sessionStorage), ligado ao cartão pelo parâmetro.
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId, routineId)}\\?cartao=\\d+$`));
+  const cardId = new URL(page.url()).searchParams.get('cartao');
   await expect(page.getByRole('heading', { name: 'Para editar', level: 1 })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Nome', exact: true })).toHaveValue('Para editar');
   await expect(page.getByRole('textbox', { name: 'Instrução' })).toHaveValue('Executar Para editar');
-  await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveValue(botId);
+  // O agente é o da URL (conferido acima): o seletor de bot saiu do editor.
+  await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
   await expect(page.getByLabel('Horário 1')).toHaveValue('07:30');
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-editor-aberto-pelo-cartao-1280');
 
-  // Cancelar não grava nada: a rotina segue como o bot a criou e o cartão continua "Ativa".
+  // Cancelar não grava nada e leva ao perfil do agente: a rotina segue como o bot a criou e o cartão continua "Ativa".
   await page.getByRole('link', { name: 'Cancelar' }).click();
-  await expect(page).toHaveURL(/\/rotinas$/);
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
   await page.goto(`/bots/${botId}`);
   await expect(createdCard(page, 'Para editar').getByText('Ativa', { exact: true })).toBeVisible();
   expect(await routineNow(page, routineId, headers)).toMatchObject({ name: 'Para editar', summary: 'Todos os dias às 07:30' });
 
-  // Salvar pelo editor: toast "Rotina editada", volta à conversa do bot e o cartão passa a "Editada pelo dono".
+  // Salvar pelo editor: toast "Tarefa editada", volta à conversa do bot e o cartão passa a "Editada pelo dono".
   await createdCard(page, 'Para editar').getByRole('button', { name: 'Editar', exact: true }).click();
   await page.getByRole('textbox', { name: 'Nome', exact: true }).fill('Para editar, versão do dono');
   await page.getByRole('textbox', { name: 'Instrução' }).fill('Instrução reescrita pelo dono.');
   await page.getByLabel('Horário 1').fill('08:15');
   await previewReady(page);
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
-  await expect(toast(page, 'Rotina editada')).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
+  await expect(toast(page, 'Tarefa editada')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}$`));
   const edited = createdCard(page, 'Para editar');
   await expect(edited.getByText('Editada pelo dono', { exact: true })).toBeVisible();
   await expect(edited.getByRole('button', { name: 'Editar' })).toHaveCount(0);
   await expect(edited.getByRole('button', { name: 'Recusar' })).toHaveCount(0);
-  await expect(edited.getByRole('link', { name: 'Ver rotina' })).toHaveAttribute('href', `/rotinas/${routineId}`);
+  await expect(edited.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, routineId));
   // O aviso entra no fim da conversa (o texto com o estado final vai ao modelo; a tela mostra a linha curta).
   const notice = noticeCard(page, 'Para editar, versão do dono', 'editada');
-  await expect(notice).toContainText('Você editou a rotina.');
-  await expect(log.getByRole('region').last()).toHaveAccessibleName('Rotina “Para editar, versão do dono” editada');
+  await expect(notice).toContainText('Você editou a tarefa.');
+  await expect(log.getByRole('region').last()).toHaveAccessibleName('Tarefa “Para editar, versão do dono” editada');
   expect(await routineNow(page, routineId, headers)).toMatchObject({ name: 'Para editar, versão do dono', instruction: 'Instrução reescrita pelo dono.', summary: 'Todos os dias às 08:15' });
   expect(await cardsOf(page, botId, headers, 'routine_edited')).toHaveLength(1);
   await expectNoA11yViolations(page);
@@ -687,6 +735,11 @@ test('Editar no cartão abre o editor da rotina ligado ao cartão e, ao salvar, 
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-editada-pelo-dono-375');
+
+  // Compatibilidade: o endereço antigo `/rotinas/:id` (cartões e favoritos salvos) leva à tarefa dentro do agente, com a query preservada.
+  await page.goto(`/rotinas/${routineId}?cartao=${cardId}`);
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId, routineId)}\\?cartao=${cardId}$`));
+  await expect(page.getByRole('heading', { name: 'Para editar, versão do dono', level: 1 })).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -707,9 +760,9 @@ test('Recusar pelo modal exclui a rotina e o cartão vira "Recusada" sem botões
 
   // O modal diz o que acontece; Cancelar fecha sem desfazer nada e devolve o foco ao "Recusar" que o abriu.
   await card.getByRole('button', { name: 'Recusar', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Recusar a rotina “Para recusar”?' });
+  const dialog = page.getByRole('dialog', { name: 'Recusar a tarefa “Para recusar”?' });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('Ela será excluída. Execuções que já aconteceram continuam no histórico. O bot vai saber da recusa.');
+  await expect(dialog).toContainText('Ela será excluída. Execuções que já aconteceram continuam no histórico. O agente vai saber da recusa.');
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-recusar-modal-1280');
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
@@ -725,13 +778,13 @@ test('Recusar pelo modal exclui a rotina e o cartão vira "Recusada" sem botões
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-recusar-modal-375');
   await dialog.getByRole('button', { name: 'Recusar', exact: true }).click();
-  await expect(toast(page, 'Rotina recusada')).toBeVisible();
+  await expect(toast(page, 'Tarefa recusada')).toBeVisible();
   await expect(card.getByText('Recusada', { exact: true })).toBeVisible();
   await expect(card.getByRole('button')).toHaveCount(0);
   // O botão em que o foco estava saiu do DOM: o foco não se perde no body, vai para o contêiner de estado do próprio cartão (que é o que fica).
   await expect(stateOf(card)).toBeFocused();
   await expect(page.locator('body')).not.toBeFocused();
-  await expect(card.getByRole('link', { name: 'Ver rotina' })).toHaveCount(0);
+  await expect(card.getByRole('link', { name: 'Ver tarefa' })).toHaveCount(0);
   await expect(card.getByRole('list', { name: 'Próximas execuções' })).toHaveCount(0);
   expect(await routineNow(page, routineId, headers), 'a rotina recusada foi excluída').toBeNull();
   await expectNoHorizontalScroll(page);
@@ -741,9 +794,9 @@ test('Recusar pelo modal exclui a rotina e o cartão vira "Recusada" sem botões
   // O aviso entra no fim da conversa, como uma linha sem ações.
   await page.setViewportSize({ width: 1280, height: 800 });
   const notice = noticeCard(page, 'Para recusar', 'recusada');
-  await expect(notice).toContainText('Você recusou a rotina criada pelo bot.');
+  await expect(notice).toContainText('Você recusou a tarefa criada pelo agente.');
   await expect(notice.getByRole('button')).toHaveCount(0);
-  await expect(log.getByRole('region').last()).toHaveAccessibleName('Rotina “Para recusar” recusada');
+  await expect(log.getByRole('region').last()).toHaveAccessibleName('Tarefa “Para recusar” recusada');
   await attachShot(page, testInfo, 'rotina-recusada-aviso-1280');
 
   // Segunda recusa (outro aparelho, pela API): idempotente, sem efeito e sem aviso novo.
@@ -837,7 +890,7 @@ test('depois que a rotina muda por outro caminho o cartão passa a "mudou depois
   await expect(live.getByText(SUPERSEDED, { exact: true })).toBeVisible();
   await expect(live.getByRole('button', { name: 'Recusar' })).toHaveCount(0);
   await expect(live.getByRole('button', { name: 'Editar' })).toHaveCount(0);
-  await expect(live.getByRole('link', { name: 'Ver rotina' })).toHaveAttribute('href', `/rotinas/${liveId}`);
+  await expect(live.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, liveId));
   await expect(live.getByRole('list', { name: 'Próximas execuções' })).toHaveCount(0);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-mudou-depois-1280');
@@ -849,14 +902,14 @@ test('depois que a rotina muda por outro caminho o cartão passa a "mudou depois
   expect(badgeBox.x + badgeBox.width, 'o selo fica dentro do cartão').toBeLessThanOrEqual(cardBox.x + cardBox.width);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-mudou-depois-375');
-  // 320 px (o menor celular que o app atende): o selo longo e "Ver rotina" não cabem lado a lado e não podem estourar o cartão.
+  // 320 px (o menor celular que o app atende): o selo longo e "Ver tarefa" não cabem lado a lado e não podem estourar o cartão.
   await page.setViewportSize({ width: 320, height: 640 });
   await expectNoHorizontalScroll(page);
   const narrowBadge = (await live.getByText(SUPERSEDED, { exact: true }).boundingBox())!;
-  const narrowLink = (await live.getByRole('link', { name: 'Ver rotina' }).boundingBox())!;
+  const narrowLink = (await live.getByRole('link', { name: 'Ver tarefa' }).boundingBox())!;
   const narrowCard = (await live.boundingBox())!;
   expect(narrowBadge.x + narrowBadge.width, 'o selo fica dentro do cartão em 320 px').toBeLessThanOrEqual(narrowCard.x + narrowCard.width);
-  expect(narrowLink.x + narrowLink.width, '"Ver rotina" fica dentro do cartão em 320 px').toBeLessThanOrEqual(narrowCard.x + narrowCard.width);
+  expect(narrowLink.x + narrowLink.width, '"Ver tarefa" fica dentro do cartão em 320 px').toBeLessThanOrEqual(narrowCard.x + narrowCard.width);
   await attachShot(page, testInfo, 'rotina-mudou-depois-320');
   await page.setViewportSize({ width: 1280, height: 800 });
 
@@ -869,7 +922,7 @@ test('depois que a rotina muda por outro caminho o cartão passa a "mudou depois
   const clickId = await routineIdByName(page, headers, botId, 'Alvo clique');
   expect((await page.context().request.post(`${ORIGIN}/api/bots/${botId}/archive`, { headers })).status(), 'arquivar o bot').toBe(200);
   await click.getByRole('button', { name: 'Recusar', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Recusar a rotina “Alvo clique”?' }).getByRole('button', { name: 'Recusar', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Recusar a tarefa “Alvo clique”?' }).getByRole('button', { name: 'Recusar', exact: true }).click();
   await expect(page.getByText(ERROR_CODES.ROUTINE_CHANGED.message).first()).toBeVisible();
   await expect(click.getByText(SUPERSEDED, { exact: true })).toBeVisible();
   await expect(click.getByRole('button', { name: 'Recusar' })).toHaveCount(0);
@@ -893,7 +946,7 @@ test('a proposta com instrução longa: o cartão mostra o começo recolhido, "M
   await send(page, 'Quero um relatório [rotina-longa:Relatório longo|08:00]');
   const card = createdCard(page, 'Relatório longo');
   await expect(card).toBeVisible();
-  await expect(card).toContainText('Instrução que a rotina executa');
+  await expect(card).toContainText('Instrução que a tarefa executa');
   await expect(card).toContainText('Executar Relatório longo com atenção.');
 
   // Recolhida: a instrução ocupa até 6 linhas; "Mostrar mais" a expande até a última linha e "Mostrar menos" a recolhe.
@@ -951,7 +1004,7 @@ test('o bot vê as próprias rotinas e altera uma: o cartão traz o antes e o de
   await expect(card.getByText('Aplicada', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Editar', exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Recusar', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: /^Alterar a rotina/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /^Alterar a tarefa/ })).toHaveCount(0);
   await expect(card.getByRole('button', { name: 'Confirmar' })).toHaveCount(0);
   await waitIdle(page, botId, headers);
   expect(await routineNow(page, routineId, headers)).toMatchObject({ summary: 'Todos os dias às 09:30', instruction: 'Nova instrução de Boletim do gestor' });
@@ -965,17 +1018,17 @@ test('o bot vê as próprias rotinas e altera uma: o cartão traz o antes e o de
 
   // Recusar volta a rotina ao que era: o modal diz isso, o cartão vira "Recusada" e o aviso entra no fim da conversa.
   await card.getByRole('button', { name: 'Recusar', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Recusar a alteração da rotina “Boletim do gestor”?' });
-  await expect(dialog).toContainText('A rotina volta a ser como era antes desta alteração.');
+  const dialog = page.getByRole('dialog', { name: 'Recusar a alteração da tarefa “Boletim do gestor”?' });
+  await expect(dialog).toContainText('A tarefa volta a ser como era antes desta alteração.');
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-alteracao-recusar-modal-1280');
   await dialog.getByRole('button', { name: 'Recusar', exact: true }).click();
-  await expect(toast(page, 'Rotina recusada')).toBeVisible();
+  await expect(toast(page, 'Tarefa recusada')).toBeVisible();
   await expect(card.getByText('Recusada', { exact: true })).toBeVisible();
   await expect(card.getByRole('button')).toHaveCount(0);
   expect(await routineNow(page, routineId, headers)).toMatchObject({ summary: 'Todos os dias às 07:00', instruction: 'Instrução original do boletim.' });
-  await expect(noticeCard(page, 'Boletim do gestor', 'recusada')).toContainText('Você recusou a alteração do bot.');
-  await expect(log.getByRole('region').last()).toHaveAccessibleName('Rotina “Boletim do gestor” recusada');
+  await expect(noticeCard(page, 'Boletim do gestor', 'recusada')).toContainText('Você recusou a alteração do agente.');
+  await expect(log.getByRole('region').last()).toHaveAccessibleName('Tarefa “Boletim do gestor” recusada');
   await attachShot(page, testInfo, 'rotina-alteracao-recusada-1280');
 
   // Editar: de novo uma alteração aplicada; o editor abre ligado ao cartão e salvar volta à conversa com o cartão "Editada pelo dono".
@@ -984,14 +1037,14 @@ test('o bot vê as próprias rotinas e altera uma: o cartão traz o antes e o de
   const second = appliedCard(page, 'Boletim do gestor', 'alterada').last();
   await waitIdle(page, botId, headers);
   await second.getByRole('button', { name: 'Editar', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/rotinas/${routineId}\\?cartao=\\d+$`));
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId, routineId)}\\?cartao=\\d+$`));
   await expect(page.getByRole('textbox', { name: 'Instrução' })).toHaveValue('Nova instrução de Boletim do gestor');
   await page.getByRole('textbox', { name: 'Instrução' }).fill('Instrução final do dono.');
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
-  await expect(toast(page, 'Rotina editada')).toBeVisible();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
+  await expect(toast(page, 'Tarefa editada')).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}$`));
   await expect(appliedCard(page, 'Boletim do gestor', 'alterada').last().getByText('Editada pelo dono', { exact: true })).toBeVisible();
-  await expect(noticeCard(page, 'Boletim do gestor', 'editada')).toContainText('Você editou a rotina.');
+  await expect(noticeCard(page, 'Boletim do gestor', 'editada')).toContainText('Você editou a tarefa.');
   expect(await routineNow(page, routineId, headers)).toMatchObject({ summary: 'Todos os dias às 11:00', instruction: 'Instrução final do dono.' });
   await attachShot(page, testInfo, 'rotina-alteracao-editada-1280');
   await page.setViewportSize({ width: 375, height: 812 });
@@ -1024,14 +1077,14 @@ test('pausar vale na hora e Recusar a desfaz; excluir vale na hora, sem Editar, 
   // Pausar: já vale; o cartão aceita Editar e Recusar; Recusar reativa a rotina.
   await send(page, '[rotina-pausar:Boletim de pausa] pause');
   const paused = appliedCard(page, 'Boletim de pausa', 'pausada');
-  await expect(paused).toContainText('A rotina foi pausada');
+  await expect(paused).toContainText('A tarefa foi pausada');
   await expect(paused.getByText('Aplicada', { exact: true })).toBeVisible();
   await expect(paused.getByRole('button', { name: 'Editar', exact: true })).toBeVisible();
   expect((await routineNow(page, routineId, headers))?.status).toBe('paused');
   await waitIdle(page, botId, headers);
   await paused.getByRole('button', { name: 'Recusar', exact: true }).click();
-  const pauseDialog = page.getByRole('dialog', { name: 'Recusar a alteração da rotina “Boletim de pausa”?' });
-  await expect(pauseDialog).toContainText('A rotina volta a ser como era antes desta alteração.');
+  const pauseDialog = page.getByRole('dialog', { name: 'Recusar a alteração da tarefa “Boletim de pausa”?' });
+  await expect(pauseDialog).toContainText('A tarefa volta a ser como era antes desta alteração.');
   await pauseDialog.getByRole('button', { name: 'Recusar', exact: true }).click();
   await expect(paused.getByText('Recusada', { exact: true })).toBeVisible();
   await expect(stateOf(paused)).toBeFocused();
@@ -1041,7 +1094,7 @@ test('pausar vale na hora e Recusar a desfaz; excluir vale na hora, sem Editar, 
   // Excluir: já vale, sem "Editar" (a rotina nem existe); o modal oferece "Recusar e restaurar".
   await send(page, '[rotina-excluir:Boletim de pausa] apague');
   const removed = appliedCard(page, 'Boletim de pausa', 'excluída');
-  await expect(removed).toContainText('A rotina e o histórico dela foram apagados pelo bot.');
+  await expect(removed).toContainText('A tarefa e o histórico dela foram apagados pelo agente.');
   await expect(removed.getByText('Aplicada', { exact: true })).toBeVisible();
   await expect(removed.getByRole('button', { name: 'Editar' })).toHaveCount(0);
   await expect(removed.getByRole('button', { name: 'Recusar', exact: true })).toBeVisible();
@@ -1055,12 +1108,12 @@ test('pausar vale na hora e Recusar a desfaz; excluir vale na hora, sem Editar, 
   await attachShot(page, testInfo, 'rotina-exclusao-aplicada-375');
   await page.setViewportSize({ width: 1280, height: 800 });
   await removed.getByRole('button', { name: 'Recusar', exact: true }).click();
-  const removeDialog = page.getByRole('dialog', { name: 'Recusar a exclusão da rotina “Boletim de pausa”?' });
-  await expect(removeDialog).toContainText('A rotina volta com a mesma configuração e o mesmo histórico.');
+  const removeDialog = page.getByRole('dialog', { name: 'Recusar a exclusão da tarefa “Boletim de pausa”?' });
+  await expect(removeDialog).toContainText('A tarefa volta com a mesma configuração e o mesmo histórico.');
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-exclusao-recusar-modal-1280');
   await removeDialog.getByRole('button', { name: 'Recusar e restaurar' }).click();
-  await expect(toast(page, 'Rotina recusada')).toBeVisible();
+  await expect(toast(page, 'Tarefa recusada')).toBeVisible();
   await expect(removed.getByText('Recusada', { exact: true })).toBeVisible();
   await expect(removed.getByRole('button')).toHaveCount(0);
   await expect(stateOf(removed)).toBeFocused();
@@ -1094,20 +1147,20 @@ test('a proposta ANTIGA pendente continua com Confirmar e a alteração antiga c
   await showLegacyCards(page, stale);
   await page.reload();
 
-  const proposal = page.getByRole('region', { name: 'Proposta de rotina', exact: true });
+  const proposal = page.getByRole('region', { name: 'Proposta de tarefa', exact: true });
   await expect(proposal).toContainText('Proposta antiga');
-  await expect(proposal).toContainText('Instrução que a rotina vai executar');
+  await expect(proposal).toContainText('Instrução que a tarefa vai executar');
   await expect(proposal.getByRole('button', { name: 'Confirmar' })).toBeVisible();
   await expect(proposal.getByRole('button', { name: 'Editar', exact: true })).toBeVisible();
   await expect(proposal.getByRole('button', { name: 'Recusar' })).toHaveCount(0);
   await expect(proposal.getByText('Ativa', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: 'Rotina criada pelo bot', exact: true })).toHaveCount(0);
-  const change = page.getByRole('region', { name: 'Alterar a rotina “Rotina do antigo”', exact: true });
+  await expect(page.getByRole('region', { name: 'Tarefa criada pelo agente', exact: true })).toHaveCount(0);
+  const change = page.getByRole('region', { name: 'Alterar a tarefa “Rotina do antigo”', exact: true });
   await expect(change).toContainText('Instrução: antes');
   await expect(change.getByRole('button', { name: 'Confirmar' })).toBeVisible();
   await expect(change.getByRole('button', { name: 'Recusar' })).toHaveCount(0);
   await expect(change.getByText('Aplicada', { exact: true })).toHaveCount(0);
-  await expect(page.getByRole('region', { name: /pelo bot$/ })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: /pelo agente$/ })).toHaveCount(0);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-proposta-antiga-pendente-1280');
 
@@ -1115,7 +1168,7 @@ test('a proposta ANTIGA pendente continua com Confirmar e a alteração antiga c
   stale.add('Rotina do antigo');
   await page.reload();
   await expect(change.getByText('Desatualizada', { exact: true })).toBeVisible();
-  await expect(change).toContainText('A rotina mudou depois desta proposta, então nada foi aplicado.');
+  await expect(change).toContainText('A tarefa mudou depois desta proposta, então nada foi aplicado.');
   await expect(change.getByRole('button')).toHaveCount(0);
   await page.setViewportSize({ width: 375, height: 812 });
   await expectNoHorizontalScroll(page);
@@ -1154,22 +1207,24 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
   const stale = new Set<string>();
   await showLegacyCards(page, stale);
   await page.reload();
-  const proposal = page.getByRole('region', { name: 'Proposta de rotina', exact: true });
+  const proposal = page.getByRole('region', { name: 'Proposta de tarefa', exact: true });
   await expect(proposal.getByRole('button', { name: 'Confirmar' })).toBeVisible();
 
-  // Editar da proposta pendente: o editor abre preenchido com a proposta, no bot que a propôs (a rotina nova, não a existente), e Cancelar volta sem criar nada.
+  // Editar da proposta pendente: o editor da nova tarefa abre preenchido com a proposta, no agente que a propôs (o da URL; a rotina nova, não a existente), e
+  // Cancelar volta ao perfil do agente sem criar nada.
   await proposal.getByRole('button', { name: 'Editar', exact: true }).click();
-  await expect(page).toHaveURL(new RegExp(`/rotinas/nova\\?proposta=${proposalCard!.id}&bot=${botId}$`));
+  await expect(page).toHaveURL(new RegExp(`${taskHref(botId)}\\?proposta=${proposalCard!.id}$`));
+  await expect(page.getByRole('heading', { name: 'Nova tarefa', level: 1 })).toBeVisible();
   await expect(page.getByRole('textbox', { name: 'Nome', exact: true })).toHaveValue('Proposta antiga clique');
   await expect(page.getByRole('textbox', { name: 'Instrução' })).toHaveValue('Executar Proposta antiga clique');
-  await expect(page.getByRole('combobox', { name: 'Bot', exact: true })).toHaveValue(botId);
+  await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
   await expect(page.getByLabel('Horário 1')).toHaveValue('06:30');
   await page.getByRole('link', { name: 'Cancelar' }).click();
-  await expect(page).toHaveURL(/\/rotinas$/);
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
   await page.goto(`/bots/${botId}`);
   await expect(proposal.getByRole('button', { name: 'Confirmar' })).toBeVisible();
 
-  // Confirmar da proposta pendente: a tela pede a criação da rotina ligada ao cartão (`proposalMessageId`); com a resposta, toast "Rotina criada", selo
+  // Confirmar da proposta pendente: a tela pede a criação da rotina ligada ao cartão (`proposalMessageId`); com a resposta, toast "Tarefa criada", selo
   // "Confirmada" e o link para a rotina que a API devolveu.
   const created = await (await page.context().request.get(`${ORIGIN}/api/routines/${await routineIdByName(page, headers, botId, 'Proposta antiga clique')}`, { headers })).json();
   let createRequest: Record<string, unknown> | null = null;
@@ -1179,14 +1234,14 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
     return route.fulfill({ status: 201, json: created });
   });
   await proposal.getByRole('button', { name: 'Confirmar' }).click();
-  await expect(toast(page, 'Rotina criada')).toBeVisible();
+  await expect(toast(page, 'Tarefa criada')).toBeVisible();
   await expect(proposal.getByText('Confirmada', { exact: true })).toBeVisible();
   await expect(proposal.getByRole('button', { name: 'Confirmar' })).toHaveCount(0);
   await expect(proposal.getByRole('button', { name: 'Editar' })).toHaveCount(0);
-  await expect(proposal.getByRole('link', { name: 'Ver rotina' })).toHaveAttribute('href', `/rotinas/${(created as { id: string }).id}`);
+  await expect(proposal.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, (created as { id: string }).id));
   expect(createRequest).toMatchObject({ name: 'Proposta antiga clique', botId, proposalMessageId: proposalCard!.id });
 
-  // Confirmar da alteração pendente: o POST vai ao cartão certo, sem corpo; com a resposta, toast "Rotina alterada", "Confirmada" e "Ver rotina".
+  // Confirmar da alteração pendente: o POST vai ao cartão certo, sem corpo; com a resposta, toast "Tarefa alterada", "Confirmada" e "Ver tarefa".
   const [confirmedChange, staleChange] = changeCards as [(typeof changeCards)[number], (typeof changeCards)[number]];
   const confirmRoutine = await (await page.context().request.get(`${ORIGIN}/api/routines/${confirmId}`, { headers })).json();
   let confirmUrl: string | null = null;
@@ -1196,13 +1251,13 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
     confirmBody = route.request().postData();
     return route.fulfill({ status: 200, json: { routine: confirmRoutine } });
   });
-  const toConfirm = page.getByRole('region', { name: 'Alterar a rotina “Rotina antiga confirmada”', exact: true });
+  const toConfirm = page.getByRole('region', { name: 'Alterar a tarefa “Rotina antiga confirmada”', exact: true });
   await expect(toConfirm.getByRole('button', { name: 'Confirmar' })).toBeVisible();
   await toConfirm.getByRole('button', { name: 'Confirmar' }).click();
-  await expect(toast(page, 'Rotina alterada')).toBeVisible();
+  await expect(toast(page, 'Tarefa alterada')).toBeVisible();
   await expect(toConfirm.getByText('Confirmada', { exact: true })).toBeVisible();
   await expect(toConfirm.getByRole('button', { name: 'Confirmar' })).toHaveCount(0);
-  await expect(toConfirm.getByRole('link', { name: 'Ver rotina' })).toHaveAttribute('href', `/rotinas/${confirmId}`);
+  await expect(toConfirm.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, confirmId));
   expect(confirmUrl).toBe(`/api/routines/changes/${confirmedChange.id}/confirm`);
   expect(confirmBody, 'o corpo não existe: o servidor aplica o que gravou no cartão').toBeNull();
 
@@ -1210,7 +1265,7 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
   // e, com o cartão que o servidor marcou como desatualizado chegando pelo SSE, passa a "Desatualizada" sem ações.
   const { status, message } = ERROR_CODES.ROUTINE_CHANGED;
   await page.route(`**/api/routines/changes/${staleChange.id}/confirm`, (route) => route.fulfill({ status, json: { code: 'ROUTINE_CHANGED', message } }));
-  const toStale = page.getByRole('region', { name: 'Alterar a rotina “Rotina antiga desatualizada”', exact: true });
+  const toStale = page.getByRole('region', { name: 'Alterar a tarefa “Rotina antiga desatualizada”', exact: true });
   await toStale.getByRole('button', { name: 'Confirmar' }).click();
   await expect(page.getByText(message).first()).toBeVisible();
   await expect(toStale.getByText('Confirmada', { exact: true })).toHaveCount(0);
@@ -1219,7 +1274,7 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
   const items = ((await (await page.context().request.get(`${ORIGIN}/api/bots/${botId}/conversation`, { headers })).json()) as { items: SnapshotItem[] }).items;
   await deliverToStream(page, asLegacyItem(items.find((item) => item.id === staleChange.id)!, stale));
   await expect(toStale.getByText('Desatualizada', { exact: true })).toBeVisible();
-  await expect(toStale).toContainText('A rotina mudou depois desta proposta, então nada foi aplicado.');
+  await expect(toStale).toContainText('A tarefa mudou depois desta proposta, então nada foi aplicado.');
   await expect(toStale.getByRole('button')).toHaveCount(0);
   await attachShot(page, testInfo, 'rotina-alteracao-antiga-409-1280');
   // O único erro de rede esperado é o 409 provocado de propósito.
@@ -1262,68 +1317,53 @@ test('o worker dispara sozinho uma rotina única no horário previsto, sem nenhu
   // Quem abre o app depois encontra o resultado na conversa.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/bots/${botId}`);
-  const card = page.getByRole('region', { name: /Rotina “Disparo único” concluída/ });
+  const card = page.getByRole('region', { name: /Tarefa “Disparo único” concluída/ });
   await expect(card).toContainText('Previsto para');
   // O resultado do bot está na bolha logo abaixo do cartão (uma vez só), não dentro dele (T20).
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Registrar que acordei.')).toHaveCount(1);
   await attachShot(page, testInfo, 'rotina-disparo-agendado-1440');
 });
 
-test('o seletor de bot do editor mostra a Faísca parada do bot escolhido (24 px) e o grupo do painel mostra a Faísca de 24 px do bot, em 1440 e 375 px', async ({ page }, testInfo) => {
+test('o editor da tarefa não tem seletor de bot nem Faísca, e o perfil do agente mostra a Faísca na cor dele no lugar do antigo grupo da lista, em 1440 e 375 px', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   const pillName = uniqueBotName('Seletor pílula');
   const pillId = await createBot(page, 'Seletor pílula', '#F472B6');
-  await createBot(page, 'Seletor losango', '#4ADE80');
   const routineId = await createRoutine(page, pillId, 'Rotina do seletor');
   const headers = await apiHeaders(page);
-  // Só o avatar do editor está dentro do formulário (o painel e o cabeçalho ficam fora dele).
   const editorFaisca = page.locator('form svg.faisca');
-  const runningAnimations = () =>
-    page.evaluate(() => [...document.querySelectorAll('svg.faisca')].flatMap((svg) => svg.getAnimations({ subtree: true })).filter((animation) => animation.playState === 'running').length);
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/rotinas/nova');
-    await expect(page.getByRole('heading', { name: 'Nova rotina', level: 1 })).toBeVisible();
-
-    // Sem bot escolhido não há avatar; ao escolher, é a Faísca do bot, parada e ociosa, na cor dele, e a troca de bot troca a cor.
+    // O seletor de bot com a prévia da Faísca do bot escolhido saiu do editor: o agente é o da URL.
+    await page.goto(taskHref(pillId));
+    await expect(page.getByRole('heading', { name: 'Nova tarefa', level: 1 })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
     await expect(editorFaisca).toHaveCount(0);
-    const select = page.getByRole('combobox', { name: 'Bot', exact: true });
-    await select.selectOption({ label: pillName });
-    await expect(editorFaisca).toHaveCount(1);
-    expect(await faiscaLook(editorFaisca)).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [24, 24], body: '#F472B6' });
-    await select.selectOption({ label: uniqueBotName('Seletor losango') });
-    expect(await faiscaLook(editorFaisca)).toMatchObject({ state: 'idle', still: true, size: [24, 24], body: '#4ADE80' });
-    await select.selectOption({ value: '' });
-    await expect(editorFaisca).toHaveCount(0);
-    await select.selectOption({ label: pillName });
-    expect(await runningAnimations(), 'nada se anima no editor').toBe(0);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    expect(await runningAnimations(), 'com movimento reduzido').toBe(0);
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
 
-    // O grupo do painel mostra a Faísca de 24 px do bot (parada, na cor dele) no lugar da inicial de 16 px; nenhum marcador de inicial sobra.
-    const group = panel(page).getByRole('region', { name: `Rotinas de ${pillName}` });
-    await expect(group).toBeVisible();
-    await expect(group.locator('svg.faisca')).toHaveCount(1);
-    expect(await faiscaLook(group.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [24, 24], body: '#F472B6' });
-    await expect(group.locator('h3 > span[aria-hidden="true"]')).toHaveCount(0);
+    // O grupo da lista de Rotinas (Faísca de 24 px por bot) saiu com a página `/rotinas`; a tarefa aparece no perfil do agente, que mostra a Faísca do agente
+    // na cor dele (a viva do perfil, de 112 px na tela própria), sem marcador de inicial.
+    await page.goto(`/bots/${pillId}/perfil`);
+    const profile = profileOf(page, pillName);
+    await expect(tasksOf(page, pillName).getByRole('link', { name: /Rotina do seletor/ })).toBeVisible();
+    await expect(profile.locator('svg.faisca')).toHaveCount(1);
+    expect(await faiscaLook(profile.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'full', decorative: true, size: [112, 112], body: '#F472B6' });
     await expectNoA11yViolations(page);
     await expectNoHorizontalScroll(page);
-    await attachShot(page, testInfo, 'rotina-editor-faisca-1440');
+    await attachShot(page, testInfo, 'perfil-faisca-1440');
 
-    // Ao editar, o avatar já abre com o bot da rotina.
-    await page.goto(`/rotinas/${routineId}`);
+    // Ao editar, o editor também não tem Faísca nem seletor.
+    await page.goto(taskHref(pillId, routineId));
     await expect(page.getByRole('heading', { name: 'Rotina do seletor', level: 1 })).toBeVisible();
-    await expect(editorFaisca).toHaveCount(1);
-    expect(await faiscaLook(editorFaisca)).toMatchObject({ state: 'idle', still: true, size: [24, 24], body: '#F472B6' });
+    await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
+    await expect(editorFaisca).toHaveCount(0);
 
-    // 375 px: a Faísca não encolhe abaixo de 24 px, ao lado do campo, sem rolagem horizontal.
+    // 375 px: o perfil mantém a Faísca no mesmo tamanho, sem rolagem horizontal.
     await page.setViewportSize({ width: 375, height: 812 });
-    expect(await faiscaLook(editorFaisca)).toMatchObject({ size: [24, 24] });
+    await page.goto(`/bots/${pillId}/perfil`);
+    expect(await faiscaLook(profile.locator('svg.faisca'))).toMatchObject({ size: [112, 112], body: '#F472B6' });
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
-    await attachShot(page, testInfo, 'rotina-editor-faisca-375');
+    await attachShot(page, testInfo, 'perfil-faisca-375');
     expect(problems).toEqual([]);
   } finally {
     await page.context().request.delete(`${ORIGIN}/api/routines/${routineId}`, { headers });
@@ -1335,8 +1375,7 @@ test('D8: dia útil primeiro, quinto e último, fuso, mensal curto e proposta us
   const botId = await createBot(page, 'Dias úteis');
   const headers = await apiHeaders(page);
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`/rotinas/nova?bot=${botId}`);
-  await page.getByRole('combobox', { name: 'Bot', exact: true }).selectOption(botId);
+  await page.goto(taskHref(botId));
   await page.getByLabel('Nome', { exact: true }).fill('Rotina mensal útil');
   await page.getByLabel('Instrução', { exact: true }).fill('Consultar e atualizar as tabelas autorizadas.');
   await kind(page, 'Mensal').click();
@@ -1378,10 +1417,10 @@ test('D8: dia útil primeiro, quinto e último, fuso, mensal curto e proposta us
   await page.getByRole('radio', { name: 'Dia útil', exact: true }).check();
   await samePreview('last');
   const saved = page.waitForResponse((response) => response.url().endsWith('/api/routines') && response.request().method() === 'POST');
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   const routine = await (await saved).json() as { id: string; nextRunAt: string };
   expect(routine.nextRunAt).toBe(nextRuns[0]);
-  await page.goto(`/rotinas/${routine.id}`);
+  await page.goto(taskHref(botId, routine.id));
   await expect(page.getByRole('radio', { name: 'Dia útil', exact: true })).toBeChecked();
   await expect(page.getByLabel('Posição do dia útil')).toHaveValue('last');
   await samePreview('last');
@@ -1403,9 +1442,9 @@ test('D8: dia útil primeiro, quinto e último, fuso, mensal curto e proposta us
   await expect(page.getByRole('radio', { name: 'Dia útil', exact: true })).toBeChecked();
   await samePreview(5);
   // A rotina da proposta já existe (o bot a criou ativa): "Editar" abre o editor dela ligado ao cartão e salvar é um PUT, não uma criação.
-  await expect(page).toHaveURL(/\/rotinas\/[0-9a-f-]{36}\?cartao=\d+$/);
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/tarefas/[0-9a-f-]{36}\\?cartao=\\d+$`));
   const edited = page.waitForResponse((response) => /\/api\/routines\/[0-9a-f-]{36}$/.test(response.url()) && response.request().method() === 'PUT');
-  await page.getByRole('button', { name: 'Salvar rotina' }).click();
+  await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   expect((await (await edited).json()).schedule).toEqual(proposal.schedule);
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}$`));
   await expect(createdCard(page, proposal.name)).toContainText('Editada pelo dono');

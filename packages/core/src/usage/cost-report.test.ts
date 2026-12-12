@@ -14,7 +14,7 @@ const PRICE = { 'opencode/deepseek-v4.1-flash': { input: 0.3, cached: 0.006, out
 
 /** Chamada sintética com os campos que as contas usam. */
 const call = (over: Partial<UsageCall>): UsageCall => ({
-  runId: '1', conversationId: 'c', origin: 'bot', model: 'opencode/deepseek-v4.1-flash', category: 'continuacao',
+  runId: '1', conversationId: 'c', botId: null, origin: 'bot', model: 'opencode/deepseek-v4.1-flash', category: 'continuacao',
   inputTokens: 0, cachedTokens: 0, cacheWriteTokens: null, outputTokens: 0, reasoningTokens: null, createdAt: new Date(0), day: '2026-10-16', ...over,
 });
 

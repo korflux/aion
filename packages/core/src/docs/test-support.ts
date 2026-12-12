@@ -33,7 +33,7 @@ export async function createDocsWorld(now?: () => Date) {
     service: (options: Omit<DocServiceOptions, 'pool'> = {}): DocService => new DocService({ pool, ...options }),
     /** Bot de verdade, pelo serviço real (cria também a conversa e a memória). */
     bot: (name?: string): Promise<Bot> =>
-      bots.create({ name: name ?? `Bot de docs ${(sequence += 1)}`, color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 50 }, ORIGIN),
+      bots.create({ name: name ?? `Bot de docs ${(sequence += 1)}`, color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, ORIGIN),
     /** Cria um doc pelo contrato público: o dono escolhe os bots; o bot nunca informa `botIds` (nasce associado a ele mesmo). */
     create: (input: { title?: string; content?: string; botIds?: string[] } = {}, actor: DocActor = owner) =>
       docs.create({ title: input.title ?? 'Plano', content: input.content ?? '', ...(actor.kind === 'owner' ? { botIds: input.botIds ?? [] } : {}), operationId: operation() }, actor),

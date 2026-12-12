@@ -193,7 +193,7 @@ export class IntentLedger {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 /** Quem gravou a versão: o dono ("Você") ou um bot. A versão não registra qual bot, só que foi um. */
-export const authorLabel = (author: DocAuthor): string => (author === 'owner' ? 'Você' : 'Bot');
+export const authorLabel = (author: DocAuthor): string => (author === 'owner' ? 'Você' : 'Agente');
 
 /** "1.234 caracteres". */
 export const sizeLabel = (size: number): string => `${size.toLocaleString('pt-BR')} ${size === 1 ? 'caractere' : 'caracteres'}`;

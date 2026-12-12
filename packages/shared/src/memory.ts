@@ -5,6 +5,10 @@
 // antiga, cria uma nova. O salvamento leva a versão esperada: se a memória mudou desde que a tela a carregou, é MEMORY_CONFLICT
 // (a tela preserva o texto digitado). O bot só escreve na PRÓPRIA memória; a global é do dono.
 //
+// Alma do agente (SOUL-01): o mesmo modelo de texto versionado, com limite próprio de 10.000 caracteres (instruções de até 8.000 e objetivo de até 2.000
+// viraram um texto só na migration 0056). As visões, o histórico e o diff são os mesmos da memória; o cartão é `soul_updated`, que pode nascer como proposta
+// (`proposed`) quando o dono desligou o aprendizado automático.
+//
 // Este arquivo também é a FONTE ÚNICA do diff de linhas: o core o usa para o resumo do cartão e o histórico, e a web para
 // desenhá-lo (prefixos `+`/`−` e fundo por estado, em `memory-diff.tsx`; o desenho não altera o cálculo).
 import { z } from 'zod';
@@ -14,6 +18,10 @@ import { CONTROL_CHARS_EXCEPT_WHITESPACE } from './bots';
 export const MEMORY_MAX_CHARS = 8000;
 /** A partir daqui o contador da tela vira aviso (design: acima de 7.200). */
 export const MEMORY_WARN_CHARS = 7200;
+/** Limite de caracteres da Alma de cada agente (SOUL-01, C1 do plano "agentes com perfil"). */
+export const SOUL_MAX_CHARS = 10_000;
+/** A partir daqui o contador da Alma vira aviso. */
+export const SOUL_WARN_CHARS = 9_000;
 /** Retenção das versões: 90 dias, mas nunca menos que as 50 mais recentes (MEM-01). */
 export const MEMORY_RETENTION_DAYS = 90;
 export const MEMORY_MIN_VERSIONS = 50;
@@ -129,11 +137,11 @@ export const memoryContentInputSchema = z
   .max(MEMORY_INPUT_MAX)
   .refine((value) => !CONTROL_CHARS_EXCEPT_WHITESPACE.test(value));
 
-/** A memória atual. `version` 0 é a memória que nunca foi gravada (vazia). */
+/** A memória (ou a Alma) atual. `version` 0 é o texto que nunca foi gravado (vazio). `limit` diz de qual dos dois se trata. */
 export const memoryViewSchema = z.object({
   content: z.string(),
   version: versionNumberSchema,
-  limit: z.literal(MEMORY_MAX_CHARS),
+  limit: z.union([z.literal(MEMORY_MAX_CHARS), z.literal(SOUL_MAX_CHARS)]),
   updatedAt: z.iso.datetime().nullable(),
   updatedBy: memoryAuthorSchema.nullable(),
 });
@@ -186,3 +194,25 @@ export const memoryCardSchema = z.object({
   preview: z.array(diffLineSchema),
 });
 export type MemoryCard = z.infer<typeof memoryCardSchema>;
+
+/**
+ * Cartão "Alma atualizada" na conversa (membro de `systemCardSchema`; A16 das telas). Com o aprendizado automático ligado, nasce `applied` com a versão
+ * gravada e o Desfazer; desligado, nasce `proposed` com o texto inteiro proposto em `proposal` e `version` nula, e só muda a Alma quando o dono aplica.
+ * `previousVersion` é a versão sobre a qual a mudança foi calculada: aplicar a proposta ou desfazer só vale enquanto a Alma continua nela.
+ * Fica fora do contexto do modelo (`OWNER_ONLY_CARDS`), como o da memória: o agente sabe do que gravou pelo resultado da ferramenta, e a Alma vigente já
+ * vai no turno de sistema.
+ */
+export const soulCardSchema = z.object({
+  type: z.literal('soul_updated'),
+  status: z.enum(['applied', 'undone', 'proposed', 'dismissed']),
+  version: positiveVersionSchema.nullable(),
+  previousVersion: versionNumberSchema,
+  added: z.number().int().nonnegative(),
+  removed: z.number().int().nonnegative(),
+  size: z.number().int().nonnegative(),
+  limit: z.literal(SOUL_MAX_CHARS),
+  preview: z.array(diffLineSchema),
+  /** O texto inteiro proposto, só enquanto `proposed`; sai ao aplicar ou descartar. */
+  proposal: z.string().optional(),
+});
+export type SoulCard = z.infer<typeof soulCardSchema>;

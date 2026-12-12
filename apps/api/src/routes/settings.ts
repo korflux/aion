@@ -3,6 +3,7 @@
 // (core) e o formato dos dados nos schemas de @aion/shared. As preferências de contexto (janelas por escopo e "Modelo do resumo", phase 9 T4) têm rota
 // própria, `/settings/context`, com o mesmo contrato de borda estrita.
 // Python (phase 4, F11): `GET /settings/python` devolve só o estado do sandbox ("disponível", "não instalado" ou "indisponível agora").
+// Alma (A2): `/settings/soul-autolearn` lê e grava a chave do aprendizado automático, com corpo `{ enabled: boolean }`.
 //
 // Segurança: nenhuma rota é pública, então o hook de segurança exige sessão válida e, no PUT, Origin e token CSRF. O corpo aceita só `language`,
 // `timeZone` e `ownerName` (campos extras recusados, 422 no envelope padrão); um fuso, idioma ou nome inválido (mais de 40 caracteres ou com caractere de
@@ -10,7 +11,7 @@
 // `{ enabled: boolean }`. A leitura da pesquisa na web traz o estado da chave só mascarado (a chave nunca sai do servidor; salvar e desconectar a
 // chave são as rotas de credenciais, tipo `web_search`, com o limite de validações compartilhado).
 import type { CredentialService, PythonSandboxClient, SettingsService } from '@aion/core';
-import { contextPreferencesViewSchema, contextPreferenceUpdateSchema, appSettingsSchema, pythonStatusSchema, webSearchSettingsSchema, webSearchToggleSchema } from '@aion/shared';
+import { contextPreferencesViewSchema, contextPreferenceUpdateSchema, appSettingsSchema, pythonStatusSchema, soulAutolearnSchema, webSearchSettingsSchema, webSearchToggleSchema } from '@aion/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { originOf } from './origin';
 
@@ -46,6 +47,12 @@ export const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = asyn
     await settings.setWebSearchEnabled(request.body.enabled, originOf(request));
     return readWebSearch();
   });
+
+  // Aprendizado automático da Alma (A2): ligado, o agente aplica mudanças na própria Alma com Desfazer; desligado, só propõe. Auditado no serviço.
+  app.get('/settings/soul-autolearn', { schema: { response: { 200: soulAutolearnSchema } } }, async () => ({ enabled: await settings.readSoulAutolearn() }));
+  app.put('/settings/soul-autolearn', { bodyLimit: 1024, schema: { body: soulAutolearnSchema, response: { 200: soulAutolearnSchema } } }, async (request) => ({
+    enabled: await settings.setSoulAutolearn(request.body.enabled, originOf(request)),
+  }));
 
   // Python (phase 4, F11): o estado vem da conferência de saúde feita AQUI, no servidor, com o token e prazo de 3 s; o navegador nunca fala com o
   // sandbox nem recebe o endereço ou o token. Sem a configuração, "não instalado" sem nenhuma chamada.

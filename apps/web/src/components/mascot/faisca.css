@@ -7,7 +7,8 @@
  *     `color-mix` dela, as mesmas misturas do gerador do design (`mix()` em docs/identidade/gerador/faisca.mjs). Rosto, bochechas e sombra no chão usam os
  *     tokens de marca (`--tinta`, `--bochecha`), fixos como no design.
  *  2. Movimento. As classes `fx-*` só marcam o que se move; os laços só rodam em `.faisca:not([data-still])`, e o componente só deixa de pôr `data-still` em
- *     `working` e `waiting` (ver `faiscaMoves`). Poses, ícone do estado e os "z" do sono nunca dependem de animação. Com `prefers-reduced-motion` a regra
+ *     `working` e `waiting` ou na Faísca viva (`alive`, ver `faiscaMoves`). Os únicos movimentos de uma vez são a entrada (`data-enter`) e o pulo ao toque
+ *     (`data-hop`). Poses, ícone do estado e os "z" do sono nunca dependem de animação. Com `prefers-reduced-motion` a regra
  *     global de globals.css zera as durações.
  */
 
@@ -88,6 +89,11 @@
   animation: fa-enter var(--dur-slower) var(--ease-spring) backwards;
 }
 
+/* Pulo ao toque na Faísca viva (A4): uma vez por toque; o componente remonta o grupo para repetir. */
+.faisca .fa-enter[data-hop] {
+  animation: fa-hop var(--dur-slower) var(--ease-spring);
+}
+
 /* ───────── 4. Laços de movimento: só trabalhando e aguardando, e só sem `still` ───────── */
 .faisca:not([data-still]) .fx-bob {
   animation: fa-bob 3s ease-in-out infinite;
@@ -131,6 +137,18 @@
   from {
     opacity: 0;
     transform: translateY(14px) scale(0.55);
+  }
+}
+@keyframes fa-hop {
+  0%,
+  100% {
+    transform: translateY(0) scale(1, 1);
+  }
+  30% {
+    transform: translateY(1px) scale(1.06, 0.92);
+  }
+  60% {
+    transform: translateY(-9px) scale(0.96, 1.05);
   }
 }
 @keyframes fa-bob {
@@ -226,4 +244,17 @@
   background: var(--grad-hero);
   z-index: -1;
   pointer-events: none;
+}
+
+/*
+ * Halo do perfil do agente (A5 do plano "agentes com perfil"): o mesmo desenho radial do `--grad-hero`, na cor do agente (`--bot`, escrita no invólucro). É a segunda
+ * exceção à UI-06 (sem degradê fora da Faísca), registrada no plano e no AGENTS.md: só o perfil a usa. Decorativo e sem cor de texto por cima.
+ */
+.profile-halo {
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--bot) 30%, transparent) 0%,
+    color-mix(in srgb, var(--bot) 10%, transparent) 55%,
+    transparent 100%
+  );
 }

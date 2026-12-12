@@ -1,7 +1,7 @@
 'use client';
 
-// "Novo doc" (phase 14, passo 5; DOC-01, A8): o dono cria um doc na área Artefatos escolhendo o título e os bots que o acessam (nenhum é permitido: o doc fica em "Sem bot" e o
-// dono compartilha depois). O doc nasce vazio, com a versão 1, e a tela abre direto nele para escrever. Quem usa (a lista de Artefatos, passo 6) monta este diálogo quando o
+// "Novo doc" (phase 14, passo 5; DOC-01, A8): o dono cria um doc escolhendo o título e os bots que o acessam (nenhum é permitido: o doc fica entre os itens sem agente e
+// o dono compartilha depois). O doc nasce vazio, com a versão 1, e a tela abre direto nele para escrever. Quem usa (a Biblioteca do agente) monta este diálogo quando o
 // dono toca em "Novo doc" e o desmonta em `onClose`, como o diálogo de "Nova tabela".
 //
 // Título de 1 a 120 caracteres: a mensagem aparece antes de qualquer envio (`titleProblem`); o limite de 100 docs e as demais recusas vêm do servidor, que decide sob trava
@@ -18,13 +18,15 @@ import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { createDoc, fetchBots } from './api';
+import { artifactPageHref } from '@/components/artifacts/artifact-card';
 import { IntentLedger, normalizeTitle, titleProblem } from './doc-state';
 
-export function NewDocDialog({ onClose }: { onClose: () => void }) {
+/** `defaultBotIds`: os bots já marcados ao abrir (a Biblioteca do agente abre com ele). */
+export function NewDocDialog({ onClose, defaultBotIds = [] }: { onClose: () => void; defaultBotIds?: readonly string[] }) {
   const { csrfToken } = useSession();
   const router = useRouter();
   const [title, setTitle] = useState('');
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(() => [...defaultBotIds]);
   const [bots, setBots] = useState<BotList['bots']>([]);
   const [loading, setLoading] = useState(true);
   const [botsError, setBotsError] = useState('');
@@ -70,7 +72,7 @@ export function NewDocDialog({ onClose }: { onClose: () => void }) {
       ledger.clear();
       toast('Doc criado');
       // A navegação desmonta o diálogo; `saving` fica ligado até lá para o botão não criar um segundo doc.
-      router.push(`/artefatos/docs/${created.id}`);
+      router.push(artifactPageHref({ type: 'doc', id: created.id }));
     } catch (cause) {
       setProblem(apiErrorMessage(cause));
       setSaving(false);
@@ -84,7 +86,7 @@ export function NewDocDialog({ onClose }: { onClose: () => void }) {
         if (!open && !saving) onClose();
       }}
     >
-      <ModalContent title="Novo doc" description="Um texto em Markdown que você e os bots escolhidos escrevem em conjunto.">
+      <ModalContent title="Novo doc" description="Um texto em Markdown que você e os agentes escolhidos escrevem em conjunto.">
         <form onSubmit={(event) => void create(event)} className="mt-4 space-y-4">
           <div>
             <Label htmlFor="novo-doc-titulo">Título</Label>
@@ -102,10 +104,10 @@ export function NewDocDialog({ onClose }: { onClose: () => void }) {
             />
           </div>
           <fieldset disabled={saving} className="min-w-0 space-y-2">
-            <legend className="mb-1.5 text-sm font-medium text-fg">Bots com acesso</legend>
+            <legend className="mb-1.5 text-sm font-medium text-fg">Agentes com acesso</legend>
             {loading ? (
               <p role="status" className="text-sm text-muted">
-                Carregando bots…
+                Carregando agentes…
               </p>
             ) : botsError ? (
               <div className="space-y-2">
@@ -139,7 +141,7 @@ export function NewDocDialog({ onClose }: { onClose: () => void }) {
                 ))}
               </ul>
             )}
-            <p className="text-xs text-subtle">Sem nenhum bot, só você vê o doc. Você pode compartilhar depois.</p>
+            <p className="text-xs text-subtle">Sem nenhum agente, só você vê o doc. Você pode compartilhar depois.</p>
           </fieldset>
           {problem ? (
             <p id="novo-doc-erro" role="alert" className="text-sm text-danger">

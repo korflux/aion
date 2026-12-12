@@ -1,15 +1,13 @@
 'use client';
 
-// A lista de mensagens da conversa (design: "Conversa do bot" e "Chat geral", que é a mesma conversa): mensagem do dono em bolha à
+// A lista de mensagens da conversa do agente (design: "Conversa do bot"): mensagem do dono em bolha à
 // direita (a ÚNICA bolha, UI-07) e resposta do bot em texto direto na coluna central, sem balão nem Faísca ao lado (phase 18), atividades de ferramenta
 // agrupadas, cartões de sistema e as mensagens que ainda esperam a vez ("Na fila"). A resposta do bot aparece INTEIRA, de uma vez, quando
 // a etapa do modelo termina (T19, decisão do dono): o texto em escrita fica escondido e a linha da Faísca acima do composer (`WorkingLine`, fora desta lista) cobre a espera.
-// Sem bot (`bot` nulo, o chat geral) os cartões usam a borda neutra (`--border-strong` no lugar de `--bot`) e a conversa vazia pergunta "No que posso ajudar?".
 //
 // Faísca (phase 5, F1 e F7; ID-01 e ID-02): a conversa vazia mostra a Faísca de 112 px (96 px em tela estreita) com a entrada única e o olhar que segue o
 // cursor; e os cartões recebem o bot inteiro para mostrarem a Faísca nos casos do design
-// (ver `card-frame.tsx`). As respostas não têm Faísca ao lado (phase 18): a que trabalha é a da linha fixa `WorkingLine`. Na cor do bot ou, no Chat geral (sem bot), em `--faisca`:
-// o `BotAvatar` (`owner` nulo) é o ponto único dessa escolha, e o Chat geral não tem marcador.
+// (ver `card-frame.tsx`). As respostas não têm Faísca ao lado (phase 18): a que trabalha é a da linha fixa `WorkingLine`. A cor é a do agente (`BotAvatar`).
 //
 // Rolagem: o fim da conversa é seguido SÓ se o dono já estava no fim. Se ele subiu para ler e chega algo novo, aparece a pílula
 // "Novas mensagens" em vez de puxar a tela.
@@ -27,43 +25,34 @@
 // Complemento (phase 4, F5): os pendentes da execução ativa aparecem como bolhas "Complemento · aguardando" com "Cancelar" no fim (depois do
 // atividades em curso e antes da fila), e a mensagem já lida leva a legenda "complemento" acima da bolha do dono.
 //
-// Versões do Chat geral (phase 4, F1 a F4; só com `versions`, que o bot nunca recebe): cada rodada do caminho (`state.rounds`) dá à mensagem do dono
-// o seletor "‹ k/n ›" e Editar (edição no lugar, `EditMessage`) e à resposta o seletor e o menu "Mais ações" (gerar outra resposta, retroceder até
-// aqui). Retroceder pede confirmação no popup (`Modal`, botão primário: nada é apagado) e deixa no fim a linha "N rodadas retrocedidas · Restaurar".
-// Com execução aberta ou complemento pendente os controles ficam bloqueados (`isBusy`). Trocar de versão anuncia "Versão k de n" numa região
-// `polite` fora da lista (o seletor pode ter sido recriado) e devolve o foco ao seletor do mesmo grupo. A execução nova de uma versão já está no
-// caminho: não aparece como "Na fila" (a mensagem dela já está na tela) e a linha da Faísca cobre a espera.
-//
 // Arquivos gerados pelo Python (phase 4, F10): os anexos das atividades `run_python` aparecem sob a resposta da execução, antes da barra de ações
 // (`GeneratedFiles`; o lugar é decidido por `generatedFilesOf`).
 //
 // Artefatos da resposta (phase 14, passo 7; A4): sob a resposta, depois dos arquivos gerados e antes da barra de ações, uma LINHA por tabela ou doc que o bot criou ou alterou (phase 18, A13: ícone, tipo e título, sem moldura)
 // (`ArtifactCards`; o lugar e o agrupamento por execução, tipo e id são de `artifactsOf`). A linha é um link para a conversa com `?artefato=`, que abre o painel (`ConversationView`
 // monta o endereço, `artifactLinks` de `useArtifactPanel`, que também marca a linha do artefato aberto).
-import type { Bot, CardView, ChooseVersionRequest, ComplementView, TextMessageView } from '@aion/shared';
-import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle, RotateCcw } from 'lucide-react';
+import type { Bot, CardView, ComplementView, TextMessageView } from '@aion/shared';
+import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { toast } from 'sonner';
 import { ArtifactCards, type ArtifactLinks } from '@/components/artifacts/artifact-card';
 import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
-import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { readableNameColor } from '@/components/bots/bot-display';
 import { useGaze } from '@/components/mascot/use-gaze';
 import { cn } from '@/lib/cn';
 import { ActivityGroup } from './activity-block';
 import { SystemCard } from './card-frame';
-import { activeRunOf, compareIds, isBusy, queuedRunsOf, type ConversationState } from './conversation-state';
+import { activeRunOf, compareIds, queuedRunsOf, type ConversationState } from './conversation-state';
 import { AttachmentList, GeneratedFiles } from './attachment-list';
 import type { ConversationSource } from './conversation-api';
-import { EditMessage } from './edit-message';
 import { Markdown } from './markdown';
-import { BLOCKED_HINT, MessageActions, type VersionSelector } from './message-actions';
+import { MessageActions } from './message-actions';
 import { OlderZone, type OlderPhase } from './older-zone';
 import { SystemCardMessage } from './system-card';
-import { answerBarsOf, artifactsOf, bareAnswerAnchorsOf, buildBlocks, generatedFilesOf, lastVisibleItem, workLinesOf } from './timeline';
-import type { ActionResult, OlderResult } from './use-conversation';
+import { answerBarsOf, artifactsOf, buildBlocks, generatedFilesOf, lastVisibleItem, workLinesOf } from './timeline';
+import type { OlderResult } from './use-conversation';
 
 /** Distância do fim, em px, até a qual o dono ainda "está no fim" (acompanha o streaming). */
 const NEAR_BOTTOM_PX = 80;
@@ -84,47 +73,10 @@ function tailSignature(state: ConversationState): string {
 }
 
 /**
- * Controles de versão da mensagem do dono na sessão do Chat geral (phase 4, F1 e F4): o seletor, o estado de edição e o envio da versão nova.
- * Ausentes no bot e na mensagem lida como complemento (que não abre rodada própria).
- */
-interface UserVersionControls {
-  versions: VersionSelector | null;
-  blocked: boolean;
-  editing: boolean;
-  setEditing: (editing: boolean) => void;
-  /** Modelo efetivo da sessão (a visão dele decide as imagens da versão nova). */
-  model: string | null;
-  onSubmitEdit: (content: string, attachmentIds: string[]) => Promise<ActionResult>;
-}
-
-/**
  * Bolha do dono (caixas de anexo acima do texto) com a barra de ações à direita, abaixo dela; Copiar leva o texto como foi digitado. A mensagem lida
- * como complemento durante a execução (phase 4, F5) leva a legenda "complemento" acima, alinhada à direita (ícone decorativo). Na sessão do Chat
- * geral, Editar troca a bolha pela caixa de edição no lugar; ao fechá-la o foco volta ao botão Editar.
+ * como complemento durante a execução (phase 4, F5) leva a legenda "complemento" acima, alinhada à direita (ícone decorativo).
  */
-function UserBubble({ message, highlighted, source, controls = null }: { message: TextMessageView; highlighted: boolean; source: ConversationSource; controls?: UserVersionControls | null }) {
-  const editButton = useRef<HTMLButtonElement>(null);
-  const returnFocus = useRef(false);
-  const editing = controls?.editing ?? false;
-  useEffect(() => {
-    if (editing || !returnFocus.current) return;
-    returnFocus.current = false;
-    editButton.current?.focus();
-  }, [editing]);
-  if (controls && editing) {
-    return (
-      <EditMessage
-        message={message}
-        source={source}
-        model={controls.model}
-        onSubmit={controls.onSubmitEdit}
-        onClose={() => {
-          returnFocus.current = true;
-          controls.setEditing(false);
-        }}
-      />
-    );
-  }
+function UserBubble({ message, highlighted, source }: { message: TextMessageView; highlighted: boolean; source: ConversationSource }) {
   return (
     <div className="message-group flex flex-col items-end">
       {message.complement ? (
@@ -143,57 +95,10 @@ function UserBubble({ message, highlighted, source, controls = null }: { message
         <AttachmentList files={message.attachments ?? []} source={source} />
         {message.content}
       </div>
-      <MessageActions
-        text={message.content}
-        align="end"
-        versions={controls?.versions}
-        blocked={controls?.blocked}
-        onEdit={controls ? () => controls.setEditing(true) : undefined}
-        editRef={editButton}
-      />
+      <MessageActions text={message.content} align="end" />
     </div>
   );
 }
-
-/**
- * Linha "N rodadas retrocedidas · Restaurar" (phase 4, F3; design "Linha rodadas retrocedidas"): último item da conversa depois de retroceder,
- * com linhas de 1 px dos dois lados que encolhem até zero em tela estreita. Bloqueada com execução aberta (mesma dica e toast da barra).
- */
-function RewoundLine({ rounds, blocked, onRestore }: { rounds: number; blocked: boolean; onRestore: () => Promise<void> }) {
-  const [restoring, setRestoring] = useState(false);
-  return (
-    <div className="flex animate-[card-in_150ms_var(--ease-out)] items-center gap-3 py-2" data-rewound="">
-      <span aria-hidden className="h-px min-w-0 flex-1 bg-line" />
-      <p className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-muted">
-        <span>{rounds === 1 ? '1 rodada retrocedida' : `${rounds} rodadas retrocedidas`}</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-disabled={blocked || undefined}
-          disabled={restoring}
-          className={blocked ? 'opacity-50' : undefined}
-          title={blocked ? BLOCKED_HINT : undefined}
-          onClick={() => {
-            if (blocked) {
-              toast(BLOCKED_HINT);
-              return;
-            }
-            setRestoring(true);
-            void onRestore().finally(() => setRestoring(false));
-          }}
-        >
-          {restoring ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden /> : <RotateCcw className="size-4" strokeWidth={1.5} aria-hidden />}
-          Restaurar
-        </Button>
-      </p>
-      <span aria-hidden className="h-px min-w-0 flex-1 bg-line" />
-    </div>
-  );
-}
-
-/** Texto do popup Retroceder (spec F3), no singular com uma rodada. */
-const rewindDescription = (rounds: number): string =>
-  `${rounds === 1 ? '1 rodada sai do contexto e continua recuperável' : `${rounds} rodadas saem do contexto e continuam recuperáveis`} pelas versões. Ações já executadas, como envios pelo Composio, não são desfeitas.`;
 
 /**
  * Complemento ainda não lido (phase 4, F5; design "Complemento aguardando"): a mesma estrutura da bolha "Na fila", com o selo "Complemento ·
@@ -224,12 +129,12 @@ function PendingComplement({ complement, source, onCancel }: { complement: Compl
 }
 
 /**
- * Faísca da conversa vazia (do bot, ou do Aion no Chat geral): 112 px (96 px abaixo de 768 px, por CSS, para o HTML não depender da largura da tela), a entrada
+ * Faísca da conversa vazia (a do agente): 112 px (96 px abaixo de 768 px, por CSS, para o HTML não depender da largura da tela), a entrada
  * única e o olhar que segue o cursor (`useGaze`, desligado com movimento reduzido e em toque; sem cursor a Faísca ociosa olha à frente). O vetor sai do centro da
  * própria Faísca, por isso o `ref` está no invólucro dela e não na coluna toda. Decorativa: a pergunta logo abaixo é o texto da tela. É um componente à parte
  * para o hook existir só na conversa vazia.
  */
-function EmptyFaisca({ bot }: { bot: Bot | null }) {
+function EmptyFaisca({ bot }: { bot: Bot }) {
   const faiscaRef = useRef<HTMLDivElement>(null);
   const gaze = useGaze(faiscaRef);
   return (
@@ -247,23 +152,11 @@ export interface ThreadHandle {
   scrollToBottom(): void;
 }
 
-/**
- * Comandos de versão da sessão do Chat geral (phase 4, F1 a F4), vindos de `useConversation`. O bot não os recebe (CONV-02): sem eles a lista não
- * mostra seletor, Editar, menu nem a linha "Restaurar".
- */
-export interface VersionHandlers {
-  edit: (messageId: string, content: string, attachmentIds: string[]) => Promise<ActionResult>;
-  regenerate: (runId: string) => Promise<void>;
-  rewind: (runId: string) => Promise<boolean>;
-  restore: () => Promise<void>;
-  choose: (target: ChooseVersionRequest) => Promise<boolean>;
-}
-
 export interface ThreadProps {
   /** Origem autenticada usada pelos links de conteúdo, igual à origem do snapshot. */
   source: ConversationSource;
-  /** O bot dono da conversa; nulo na sessão do chat geral. */
-  bot: Bot | null;
+  /** O agente dono da conversa. */
+  bot: Bot;
   state: ConversationState;
   onRetry: (runId: string, limitMessageId?: string) => void;
   /** "Cancelar" de um complemento pendente (phase 4, F5): devolve-o como rascunho. */
@@ -272,29 +165,12 @@ export interface ThreadProps {
   loadOlder: () => Promise<OlderResult>;
   /** Mensagem a mostrar ao abrir a conversa (link "Ver na conversa" do histórico de uma rotina): rola até ela e a destaca. */
   focusMessageId?: string | null;
-  /** Só na sessão do Chat geral: editar, gerar, retroceder, restaurar e trocar versões. */
-  versions?: VersionHandlers | null;
   /** Como os cartões de artefato abrem o painel (phase 14, passo 7): o endereço, o artefato aberto e o clique. */
   artifactLinks: ArtifactLinks;
   ref?: Ref<ThreadHandle>;
 }
 
-/** Posição de uma versão no grupo (1..total) e o seletor que troca para a vizinha do mesmo grupo; nulo com uma versão só. */
-function selectorOf(ids: readonly string[], current: string | null, group: string, onPick: (id: string, direction: -1 | 1) => void): VersionSelector | null {
-  const index = current === null ? -1 : ids.indexOf(current);
-  if (ids.length < 2 || index === -1) return null;
-  return {
-    position: index + 1,
-    total: ids.length,
-    group,
-    onStep: (direction) => {
-      const next = ids[index + direction];
-      if (next !== undefined) onPick(next, direction);
-    },
-  };
-}
-
-export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, focusMessageId = null, versions = null, artifactLinks, ref, source }: ThreadProps) {
+export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, focusMessageId = null, artifactLinks, ref, source }: ThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const [showPill, setShowPill] = useState(false);
@@ -328,77 +204,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
   const active = activeRunOf(state);
   const signature = tailSignature(state);
 
-  // Versões (só na sessão do Chat geral): a rodada de cada mensagem e de cada resposta do caminho, com a posição dela.
-  const rounds = useMemo(() => (versions ? (state.rounds ?? []) : []), [versions, state.rounds]);
-  const byMessage = useMemo(() => new Map(rounds.map((round, index) => [round.messageId, { round, index }])), [rounds]);
-  const byRun = useMemo(() => new Map(rounds.flatMap((round, index) => (round.runId === null ? [] : [[round.runId, { round, index }] as const]))), [rounds]);
-  // Resposta sem texto ganha a barra só depois de terminar: durante a execução (uma aprovação pendente, por exemplo) ela ainda não é uma versão pronta.
-  const bareAnchors = useMemo(() => bareAnswerAnchorsOf(blocks, new Set([...byRun.keys()].filter((runId) => !state.runs.some((run) => run.id === runId)))), [blocks, byRun, state.runs]);
-  const blocked = isBusy(state);
-  // A execução de uma versão nova (edição, outra resposta) já está no caminho com a mensagem na tela: não vira bolha "Na fila".
-  const queued = queuedRunsOf(state).filter((run) => !byRun.has(run.id));
-  /** Mensagem do dono em edição (uma por vez). */
-  const [editingId, setEditingId] = useState<string | null>(null);
-  /** Popup Retroceder: aberto, a resposta e quantas rodadas saem (guardados enquanto o popup fecha, para o texto não mudar na saída). */
-  const [rewindOpen, setRewindOpen] = useState(false);
-  const [rewindTarget, setRewindTarget] = useState<{ runId: string; rounds: number } | null>(null);
-  const [rewinding, setRewinding] = useState(false);
-  // ponytail: a troca de versão substitui o estado pelo snapshot novo e, se o dono não estava no fim, a pílula "Novas mensagens" pode acender
-  // sem novidade real; separar releitura de caminho de mensagem nova em `tailSignature` se isso incomodar no uso.
-  /**
-   * Última troca de versão: o anúncio "Versão k de n" e o seletor que recebe o foco. Gravada depois de o snapshot novo ser aplicado (a troca devolve
-   * o caminho na resposta), então o efeito abaixo já encontra a lista nova na tela.
-   */
-  const [picked, setPicked] = useState<{ group: string; step: 'prev' | 'next'; announcement: string } | null>(null);
-
-  /** Troca de versão pelo seletor: anuncia a posição nova e devolve o foco ao mesmo lado do seletor (ou ao outro, se este virou ponta). */
-  const pickVersion = useCallback(
-    async (target: ChooseVersionRequest, ids: readonly string[], id: string, group: string, direction: -1 | 1) => {
-      if (!versions || !(await versions.choose(target))) return;
-      setPicked({ group, step: direction === -1 ? 'prev' : 'next', announcement: `Versão ${ids.indexOf(id) + 1} de ${ids.length}` });
-    },
-    [versions],
-  );
-  useEffect(() => {
-    if (picked === null) return;
-    const selector = document.querySelector(`[data-version-group="${picked.group}"]`);
-    const wanted = selector?.querySelector<HTMLButtonElement>(`[data-version-step="${picked.step}"]`);
-    const other = selector?.querySelector<HTMLButtonElement>(`[data-version-step="${picked.step === 'prev' ? 'next' : 'prev'}"]`);
-    (wanted && !wanted.disabled ? wanted : other)?.focus();
-  }, [picked]);
-
-  /** Controles da resposta `runId` do caminho (Chat geral): o seletor das versões dela, o menu "Mais ações" e o bloqueio. */
-  const answerControls = (runId: string | null) => {
-    const found = runId === null ? undefined : byRun.get(runId);
-    if (!found || !versions) return {};
-    const { round, index } = found;
-    const answer = round.runId as string;
-    const after = rounds.length - index - 1;
-    const group = `run-${round.runVersions[0]}`;
-    return {
-      blocked,
-      versions: selectorOf(round.runVersions, answer, group, (id, direction) => void pickVersion({ runId: id }, round.runVersions, id, group, direction)),
-      more: {
-        onRegenerate: () => void versions.regenerate(answer),
-        onRewind:
-          after > 0
-            ? () => {
-                setRewindTarget({ runId: answer, rounds: after });
-                setRewindOpen(true);
-              }
-            : null,
-      },
-    };
-  };
-
-  /** Confirma o retrocesso: o popup fecha com sucesso ou falha (a falha vira toast em `useConversation`). */
-  async function confirmRewind() {
-    if (!versions || rewindTarget === null) return;
-    setRewinding(true);
-    await versions.rewind(rewindTarget.runId);
-    setRewinding(false);
-    setRewindOpen(false);
-  }
+  const queued = queuedRunsOf(state);
 
   const scrollToBottom = useCallback(() => {
     const element = scrollRef.current;
@@ -517,7 +323,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
   // absolutos das mensagens (os `sr-only` das ações, por exemplo); sem isso eles se ancoravam no `.thread-pane`, escapavam do recorte do log e esticavam
   // o <main> do shell, que ganhava uma segunda barra de rolagem sem função. O botão "Novas mensagens" fica no `.thread-pane`, fora do log, e não rola junto.
   return (
-    <div className="thread-pane relative min-h-0 flex-1" style={{ '--bot': bot ? bot.color : 'var(--border-strong)' } as React.CSSProperties}>
+    <div className="thread-pane relative min-h-0 flex-1" style={{ '--bot': bot.color } as React.CSSProperties}>
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -531,13 +337,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
           <div className="flex h-full flex-col items-center justify-center gap-4 pb-8 text-center">
             <EmptyFaisca bot={bot} />
             <h2 className="max-w-[760px] text-[28px]/9 font-semibold text-fg [overflow-wrap:anywhere]">
-              {bot ? (
-                <>
-                  O que o <span style={{ color: readableNameColor(bot.color) }}>{bot.name}</span> faz agora?
-                </>
-              ) : (
-                'No que posso ajudar?'
-              )}
+              O que o <span style={{ color: readableNameColor(bot.color) }}>{bot.name}</span> faz agora?
             </h2>
           </div>
         ) : (
@@ -554,33 +354,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
 
             {blocks.map((block) => {
               switch (block.type) {
-                case 'user': {
-                  // A chave da rodada (a primeira versão do grupo) mantém a bolha montada ao trocar de versão ou editar, e o foco não se perde.
-                  const found = versions ? byMessage.get(block.key) : undefined;
-                  const group = found ? `msg-${found.round.messageVersions[0]}` : null;
-                  return (
-                    <UserBubble
-                      source={source}
-                      key={group ?? block.key}
-                      message={block.message}
-                      highlighted={highlightId === block.key}
-                      controls={
-                        found && versions && group
-                          ? {
-                              blocked,
-                              model: state.model.model,
-                              editing: editingId === block.key,
-                              setEditing: (open) => setEditingId(open ? block.key : null),
-                              onSubmitEdit: (content, attachmentIds) => versions.edit(block.key, content, attachmentIds),
-                              versions: selectorOf(found.round.messageVersions, found.round.messageId, group, (id, direction) =>
-                                void pickVersion({ messageId: id }, found.round.messageVersions, id, group, direction),
-                              ),
-                            }
-                          : null
-                      }
-                    />
-                  );
-                }
+                case 'user':
+                  return <UserBubble source={source} key={block.key} message={block.message} highlighted={highlightId === block.key} />;
                 case 'assistant':
                   return (
                     // Resposta do bot (UI-07): texto direto na coluna central, sem balão, sem borda e sem a Faísca ao lado; só a mensagem do dono é balão.
@@ -598,9 +373,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                           model={block.message.model}
                           pinned={answerBars.pinned === block.key}
                           open={tappedBar === block.key}
-                          {...answerControls(block.message.runId)}
                         />
-                        ) : null}
+                      ) : null}
                     </div>
                   );
                 case 'activities': {
@@ -608,21 +382,9 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                   const group = workLine ? <ActivityGroup line={workLine} bot={bot} live={active !== null && block.activities[0]?.runId === active.id} onJump={(id) => void jumpTo(id)} /> : null;
                   return (
                     <Fragment key={block.key}>
-                      {bareAnchors.has(block.key) ? (
-                        // Resposta só de atividades numa rodada da sessão: a barra (seletor e menu) fica logo abaixo delas.
-                        <div className="message-group" onClick={toggleBar(block.key)}>
-                          {group}
-                          <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
-                          {artifactCardsOf(block.key)}
-                          <MessageActions align="start" pinned={lastBlock?.key === block.key} open={tappedBar === block.key} {...answerControls(bareAnchors.get(block.key) ?? null)} />
-                        </div>
-                      ) : (
-                        <>
-                          {group}
-                          <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
-                          {artifactCardsOf(block.key)}
-                        </>
-                      )}
+                      {group}
+                      <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
+                      {artifactCardsOf(block.key)}
                     </Fragment>
                   );
                 }
@@ -631,21 +393,11 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                     <SystemCardMessage
                       message={block.message as CardView}
                       bot={bot}
-                      objectiveVersion={state.objective?.version}
                       onRetry={block.key === retryableId && block.message.runId !== null ? () => onRetry(block.message.runId as string, block.message.card.type === 'run_limit' ? block.message.id : undefined) : undefined}
                     />
                   );
-                  const cardClass = cn('rounded-md', highlightId === block.key && 'outline-2 outline-focus');
-                  // Resposta sem texto (falha, parada) de uma rodada da sessão: a barra abaixo do cartão mantém o seletor e o menu ao alcance.
-                  return bareAnchors.has(block.key) ? (
-                    <div key={block.key} className="message-group" onClick={toggleBar(block.key)}>
-                      <div id={`message-${block.key}`} className={cardClass}>
-                        {cardBody}
-                      </div>
-                      <MessageActions align="start" pinned={lastBlock?.key === block.key} open={tappedBar === block.key} {...answerControls(bareAnchors.get(block.key) ?? null)} />
-                    </div>
-                  ) : (
-                    <div key={block.key} id={`message-${block.key}`} className={cardClass}>
+                  return (
+                    <div key={block.key} id={`message-${block.key}`} className={cn('rounded-md', highlightId === block.key && 'outline-2 outline-focus')}>
                       {cardBody}
                     </div>
                   );
@@ -661,8 +413,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
             {queued.map((run, index) =>
               run.routineName !== null ? (
                 // Execução de rotina esperando a vez: não é uma mensagem do dono, então aparece como cartão e não como bolha.
-                <SystemCard key={run.id} icon={CalendarClock} title={`Rotina “${run.routineName}”`} actions={<StatusBadge tone="neutral">Na fila</StatusBadge>}>
-                  <p className="text-muted">Aguardando a vez do bot.</p>
+                <SystemCard key={run.id} icon={CalendarClock} title={`Tarefa “${run.routineName}”`} actions={<StatusBadge tone="neutral">Na fila</StatusBadge>}>
+                  <p className="text-muted">Aguardando a vez do agente.</p>
                 </SystemCard>
               ) : (
                 <div key={run.id} className="ml-auto flex max-w-[88%] flex-col items-end gap-1 md:max-w-[80%]">
@@ -672,34 +424,9 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
               ),
             )}
 
-            {/* Depois de retroceder (F3): some quando uma mensagem nova entra na fila, porque ela vira versão e o seletor cumpre o papel. */}
-            {versions && state.rewound && state.runs.length === 0 ? <RewoundLine rounds={state.rewound.rounds} blocked={blocked} onRestore={versions.restore} /> : null}
           </div>
         )}
       </div>
-
-      {/* Fora da lista (que não anuncia sozinha): a posição nova depois de trocar de versão, já que o seletor pode ter sido recriado. */}
-      {versions ? (
-        <p role="status" className="sr-only">
-          {picked?.announcement}
-        </p>
-      ) : null}
-
-      {versions ? (
-        <Modal open={rewindOpen} onOpenChange={(open) => (rewinding ? undefined : setRewindOpen(open))}>
-          <ModalContent title="Retroceder até esta resposta?" description={rewindDescription(rewindTarget?.rounds ?? 1)}>
-            <ModalActions className="max-md:flex-col">
-              <Button variant="secondary" disabled={rewinding} onClick={() => setRewindOpen(false)}>
-                Cancelar
-              </Button>
-              <Button variant="primary" disabled={rewinding} onClick={() => void confirmRewind()}>
-                {rewinding ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin motion-reduce:animate-none" strokeWidth={1.5} aria-hidden /> : null}
-                Retroceder
-              </Button>
-            </ModalActions>
-          </ModalContent>
-        </Modal>
-      ) : null}
 
       {showPill ? (
         <button

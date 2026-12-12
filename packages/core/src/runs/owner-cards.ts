@@ -10,8 +10,11 @@
  * `routine_proposal` e `routine_change` valem nos dois fluxos (proposta antiga pendente e rotina aplicada pelo bot, phase 10) e seguem só do dono. FICAM DE FORA
  * de propósito `routine_refused` e `routine_edited`: são os avisos de que o dono recusou ou editou o que o bot aplicou, e chegam ao modelo como `routine_confirmed`
  * chega (um turno `[Sistema]` com o `content` do aviso), para ele saber que a rotina voltou ao que era ou como ficou.
- * `objective_updated` (decisão do dono em 15/10/2026, phase 9): o bot escreveu o objetivo pela própria `update_objective` e o objetivo vigente já vai em todo
- * pedido (`# Objetivo do bot`); o cartão grava o texto só em `data` e deixa `content` vazio, então no pedido virava um turno `[Sistema] ` sem informação e, no
- * índice do colapso e em `read_activity`, um id que não levava a nada. Também o mantém fora de qualquer cobertura (o "Desfazer" do dono altera o `data` dele).
+ * `objective_updated` (decisão do dono em 15/10/2026, phase 9): cartão antigo do objetivo, que deixou de ser criado quando o objetivo passou para a Alma; grava
+ * o texto só em `data` e deixa `content` vazio, então no pedido viraria um turno `[Sistema] ` sem informação e, no índice do colapso e em `read_activity`, um
+ * id que não leva a nada.
+ * `soul_updated` (migration 0056) pelo mesmo motivo do `memory_updated`: o agente sabe do que gravou ou propôs pelo resultado da ferramenta, a Alma vigente
+ * vai no turno de sistema e o cartão tem `content` vazio, com Desfazer, Aplicar e Descartar alterando o `data`.
+ * `agent_naming` (AGENT-01) é a pergunta do nome feita pelo servidor; o modelo recebe a resposta pelo aviso `agent_named`, que abre a primeira rodada.
  */
-export const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(['approval', 'model_without_tools', 'memory_updated', 'routine_proposal', 'routine_change', 'routine_missed', 'objective_updated']);
+export const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(['approval', 'model_without_tools', 'memory_updated', 'soul_updated', 'agent_naming', 'routine_proposal', 'routine_change', 'routine_missed', 'objective_updated']);

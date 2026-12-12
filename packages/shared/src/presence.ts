@@ -17,20 +17,13 @@ export const PRESENCE_WRITES_PER_MINUTE = 30;
 export const PRESENCE_BODY_MAX_BYTES = 1024;
 
 /**
- * De quem é a conversa informada: `bot` (o id é o do BOT, a conversa única dele) ou `chat` (o id é o da sessão do Chat geral). É o mesmo
- * endereçamento das rotas da conversa (`/api/bots/:id` e `/api/chat/sessions/:id`), então a web não precisa conhecer o id interno da conversa.
- */
-export const presenceConversationKindSchema = z.enum(['bot', 'chat']);
-export type PresenceConversationKind = z.infer<typeof presenceConversationKindSchema>;
-
-/**
  * Escrita de presença e leitura. `present: true` inicia ou renova a presença desta sessão nesta conversa; `false` a encerra (só se ela ainda
  * aponta para esta conversa). `readThrough` é o id da mensagem mais recente que a tela mostrou (pertence à conversa; só avança); nulo ou
  * ausente não mexe na leitura.
  */
 export const presenceUpdateSchema = z.strictObject({
-  conversationKind: presenceConversationKindSchema,
-  conversationId: z.uuid(),
+  /** O agente dono da conversa (a conversa única dele): o mesmo endereçamento das rotas `/api/bots/:id`, sem o id interno da conversa. */
+  botId: z.uuid(),
   readThrough: bigintIdSchema.nullable().optional(),
   present: z.boolean(),
 });

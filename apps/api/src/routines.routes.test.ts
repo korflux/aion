@@ -83,7 +83,6 @@ async function createBot(): Promise<string> {
   const created = await call('POST', '/api/bots', {
     name: `Bot ${Math.random().toString(36).slice(2, 8)}`,
     color: '#60A5FA',
-    instructions: '',
     model: 'opencode/glm-5.1',
     effort: null,
     stepLimit: 25,
@@ -206,6 +205,19 @@ describe('o dono cria, vê a prévia, edita, pausa, retoma e exclui', () => {
     }
     const extra = await call('POST', '/api/routines/preview', { ...settings, schedule: { ...settings.schedule, holidays: [] } });
     expect([extra.statusCode, errorOf(extra).code]).toEqual([422, 'VALIDATION_FAILED']);
+  });
+  it('a lista recorta pelas tarefas de um agente (aba Tarefas do perfil); agente sem tarefas é lista vazia e id inválido é recusado', async () => {
+    const mine = await createBot();
+    const other = await createBot();
+    const created = json<RoutineBody & { id: string }>(await call('POST', '/api/routines', body(mine, DAILY)));
+    await call('POST', '/api/routines', body(other, DAILY));
+    expect(json<{ routines: { id: string }[] }>(await call('GET', `/api/routines?botId=${mine}`)).routines.map((routine) => routine.id)).toEqual([created.id]);
+    expect(json<{ routines: unknown[] }>(await call('GET', '/api/routines?botId=00000000-0000-4000-8000-000000000000')).routines).toEqual([]);
+    expect(json<{ routines: unknown[] }>(await call('GET', '/api/routines')).routines.length).toBeGreaterThanOrEqual(2);
+    for (const query of ['?botId=abc', `?botId=${mine}&extra=1`]) {
+      const bad = await call('GET', `/api/routines${query}`);
+      expect([query, bad.statusCode, errorOf(bad).code]).toEqual([query, 422, 'VALIDATION_FAILED']);
+    }
   });
   it('a prévia mostra as 5 próximas datas ou o motivo; salvar valida com o mesmo motor; a data única no passado é código próprio', async () => {
     const preview = await call('POST', '/api/routines/preview', { schedule: { type: 'monthly_position', position: 'last', weekday: 'FR', time: '09:00' }, timezone: 'America/New_York', startsAt: null, endsAt: null, maxRuns: null });

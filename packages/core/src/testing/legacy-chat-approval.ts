@@ -1,20 +1,22 @@
-// Semeador da "aprovação pendente antiga no Chat geral" (phase 13, A6 e A7), compartilhado pelos testes do núcleo, da API e pelo controle da pilha do E2E (import de `@aion/core/testing`).
+// Semeador do estado que o antigo Chat geral deixa no banco (removido no passo 8 do plano de agentes; as tabelas e as linhas ficam até a migration destrutiva C4), compartilhado pelos testes
+// do núcleo, da API e pelo controle da pilha do E2E (import de `@aion/core/testing`).
 //
-// Por que existe: o conector saiu do Chat geral na phase 13 e nenhuma mensagem cria mais uma pendência de ação do conector numa sessão. Só a pendência gravada ANTES do deploy continua
-// possível (a que o dono ainda responde depois dele, A7), e os testes que provam a recusa dela, a retenção, o rollback da 0012, o push "Chat geral" e a tela de Atividades precisam
-// do banco nesse estado exato. Esta é a fonte única da forma dessa linha: uma mudança no esquema de `runs`, `messages` ou `approvals` se corrige aqui, uma vez, e não em cada teste.
+// Por que existe: nenhum código cria mais uma sessão sem bot, mas as que o banco de produção guarda continuam lá, e os testes que provam que o servidor as ignora (o motor não as reivindica,
+// Atividades e "Aguardando você" não as listam, o push as descarta, a resposta à aprovação é recusada) e o rollback das migrations precisam do banco nesse estado exato. Esta é a fonte única
+// da forma dessas linhas: uma mudança no esquema de `conversations`, `runs`, `messages` ou `approvals` se corrige aqui, uma vez, e não em cada teste.
 //
-// O estado semeado é o que a phase 12 deixava: execução em `waiting_approval` (com `tool_calls = 1`), a mensagem do dono que abriu a rodada (encadeada à rodada anterior da sessão por
-// `parent_run_id`, como o motor faz), a atividade "aguardando" da chamada pela "porta" `composio_execute_action`, a ação "vista" que o pedido referencia e o pedido com o cartão, criados por
-// `ApprovalService.createPending`, o mesmo código de produção. Tudo numa transação: a sessão nunca fica com a execução sem o pedido.
-import type { ApprovalService } from '../approvals/service';
+// `createLegacyChatSession` grava a conversa sem bot como o antigo serviço a criava. `seedLegacyChatApproval` deixa nela a pendência de ação do conector como a phase 12 a deixava: execução em
+// `waiting_approval` (com `tool_calls = 1`), a mensagem do dono que abriu a rodada (encadeada à rodada anterior por `parent_run_id`), a atividade "aguardando" da chamada pela "porta"
+// `composio_execute_action`, a ação "vista" e o pedido com o cartão (as mesmas colunas e o mesmo cartão de `ApprovalService.createPending`, que hoje só aceita pedido de agente). Tudo numa
+// transação: a sessão nunca fica com a execução sem o pedido.
+import { APPROVAL_TTL_MS } from '@aion/shared';
+import { summarizeArguments } from '../approvals/summary';
 import { withTransaction, type Pool } from '../db/pool';
 import { enqueuePushEvent } from '../push/outbox';
 
 export interface SeedLegacyChatApprovalInput {
   pool: Pool;
-  approvals: ApprovalService;
-  /** Sessão do Chat geral (conversa sem bot) onde a pendência nasce. */
+  /** Sessão antiga do Chat geral (conversa sem bot, `createLegacyChatSession`) onde a pendência nasce. */
   sessionId: string;
   /** Texto da mensagem do dono que abriu a rodada (vira `runs.input`). Padrão: um pedido de e-mail com o marcador `[gmail]` do modelo falso. */
   input?: string;
@@ -36,10 +38,14 @@ const SEEDED_CALL = {
 };
 const SEEDED_ACTION = { slug: 'GMAIL_SEND_EMAIL', label: 'Send Email · Gmail', appSlug: 'gmail', appName: 'Gmail' };
 
+/** Grava uma sessão do antigo Chat geral (conversa sem bot), como o serviço removido a criava, e devolve o id da conversa. */
+export async function createLegacyChatSession(pool: Pool): Promise<string> {
+  return (await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id')).rows[0]!.id;
+}
+
 /** Deixa a aprovação pendente antiga na sessão e devolve a execução (já em `waiting_approval`) e o id do pedido. */
 export async function seedLegacyChatApproval({
   pool,
-  approvals,
   sessionId,
   input = '[gmail] envie o relatório',
   withProvenance = false,
@@ -70,8 +76,20 @@ export async function seedLegacyChatApproval({
       "INSERT INTO messages (conversation_id, run_id, role, kind, status, step, data, created_at, tool_arguments, evidence_provenance) VALUES ($1, $2, 'assistant', 'activity', 'running', 1, $3, now(), $4, $5::jsonb) RETURNING id::text AS id",
       [sessionId, runId, JSON.stringify(data), SEEDED_CALL.arguments, provenance],
     );
-    await approvals.resolve(tx, null, SEEDED_ACTION); // a ação "vista" que o pedido referencia
-    const { approvalId } = await approvals.createPending(tx, { runId, botId: null, conversationId: sessionId, action: SEEDED_ACTION, step: 1, activityId, call: SEEDED_CALL, remaining: [] });
+    // A ação "vista" que o pedido referencia, como `ApprovalService.resolve` a registra.
+    await tx.query(
+      'INSERT INTO approval_actions (slug, app_slug, app_name, label, first_seen_at, last_seen_at) VALUES ($1, $2, $3, $4, now(), now()) ON CONFLICT (slug) DO NOTHING',
+      [SEEDED_ACTION.slug, SEEDED_ACTION.appSlug, SEEDED_ACTION.appName, SEEDED_ACTION.label],
+    );
+    const expiresAt = new Date(Date.now() + APPROVAL_TTL_MS);
+    const approvalId = await id(
+      `INSERT INTO approvals (run_id, bot_id, conversation_id, action_slug, step, activity_id, call, remaining, created_at, expires_at)
+       VALUES ($1, NULL, $2, $3, 1, $4, $5, '[]', now(), $6) RETURNING id::text AS id`,
+      [runId, sessionId, SEEDED_ACTION.slug, activityId, JSON.stringify(SEEDED_CALL), expiresAt],
+    );
+    const card = { type: 'approval', approvalId, status: 'pending', decision: null, action: SEEDED_ACTION.slug, actionLabel: SEEDED_ACTION.label, appName: SEEDED_ACTION.appName, ...summarizeArguments(SEEDED_CALL.arguments), expiresAt: expiresAt.toISOString() };
+    const cardId = await id("INSERT INTO messages (conversation_id, run_id, role, kind, status, content, data, created_at) VALUES ($1, $2, 'system', 'card', 'done', '', $3, now()) RETURNING id::text AS id", [sessionId, runId, JSON.stringify(card)]);
+    await tx.query('UPDATE approvals SET card_id = $2 WHERE id = $1', [approvalId, cardId]);
     if (queuePush) await enqueuePushEvent(tx, 'approval_pending', runId, new Date());
     return { runId, approvalId };
   });

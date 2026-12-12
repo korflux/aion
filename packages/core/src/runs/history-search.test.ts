@@ -4,7 +4,7 @@
 // Três blocos: a execução real pelo motor (rodadas antigas fora do contexto), a tabela de consultas contra mensagens reais no PostgreSQL (acento,
 // plural, E entre palavras, entrada hostil, índice usado pelo planner) e a degradação sem a extensão `unaccent` (a migration só avisa e a busca
 // anterior segue funcionando).
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { ActivityView } from '@aion/shared';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
@@ -66,33 +66,37 @@ afterAll(async () => {
   }
 });
 
+/** Conversa nova de um agente criado por SQL (sem passar pelo serviço de bots, que estes bancos não precisam); devolve o id da conversa. */
+async function seedBotConversation(pool: Pool): Promise<string> {
+  const name = `Busca ${randomUUID().slice(0, 8)}`;
+  const bot = await pool.query<{ id: string }>("INSERT INTO bots (name, name_key, color, created_at, updated_at) VALUES ($1, lower($1), '#60A5FA', now(), now()) RETURNING id", [name]);
+  return (await pool.query<{ id: string }>('INSERT INTO conversations (bot_id, created_at) VALUES ($1, now()) RETURNING id', [bot.rows[0]!.id])).rows[0]!.id;
+}
+
 /**
- * Cria uma conversa sem bot (como uma sessão do chat geral) com estas mensagens de texto concluídas, e devolve o id e o id de cada mensagem pela
- * etiqueta. Cada mensagem abre uma rodada respondida por uma execução concluída e pende da execução anterior, como o motor grava (phase 4: numa
- * sessão a busca só alcança o caminho ativo, e uma mensagem solta, sem pai, seria uma versão da primeira).
+ * Cria uma conversa de agente com estas mensagens de texto concluídas, e devolve o id e o id de cada mensagem pela etiqueta. Cada mensagem abre uma
+ * rodada respondida por uma execução concluída, como o motor grava.
  */
 async function seedConversation(pool: Pool, messages: Record<string, string>): Promise<{ id: string; ids: Record<string, string> }> {
-  const conversation = await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id');
-  const id = conversation.rows[0]!.id;
+  const id = await seedBotConversation(pool);
   const ids: Record<string, string> = {};
-  let parent: string | null = null;
   for (const [tag, content] of Object.entries(messages)) {
-    const run = await pool.query<{ id: string }>("INSERT INTO runs (conversation_id, status, input, created_at) VALUES ($1, 'completed', $2, now()) RETURNING id::text AS id", [id, content]);
+    const run = await pool.query<{ id: string }>("INSERT INTO runs (conversation_id, bot_id, status, input, created_at) SELECT $1, bot_id, 'completed', $2, now() FROM conversations WHERE id = $1 RETURNING id::text AS id", [id, content]);
     const row = await pool.query<{ id: string }>(
-      `INSERT INTO messages (conversation_id, run_id, role, kind, status, opens_round, content, parent_run_id, created_at)
-       VALUES ($1, $2, 'user', 'text', 'done', true, $3, $4, now()) RETURNING id::text AS id`,
-      [id, run.rows[0]!.id, content, parent],
+      `INSERT INTO messages (conversation_id, run_id, role, kind, status, opens_round, content, created_at)
+       VALUES ($1, $2, 'user', 'text', 'done', true, $3, now()) RETURNING id::text AS id`,
+      [id, run.rows[0]!.id, content],
     );
     await pool.query('UPDATE runs SET trigger_message_id = $2 WHERE id = $1', [run.rows[0]!.id, row.rows[0]!.id]);
     ids[tag] = row.rows[0]!.id;
-    parent = run.rows[0]!.id;
   }
   return { id, ids };
 }
 
-/** Executa `search_history` como o motor faria (argumentos em JSON, contexto da conversa); `runId` 0 não existe, então nada é excluído por vir da execução. */
+/** Executa `search_history` como o motor faria (argumentos em JSON, contexto da conversa e o agente dela); `runId` 0 não existe, então nada é excluído por vir da execução. */
 async function search(pool: Pool, conversationId: string, query: string) {
-  const context: ToolContext = { pool, conversationId, botId: null, runId: '0', signal: new AbortController().signal, now: () => new Date() };
+  const botId = (await pool.query<{ bot_id: string }>('SELECT bot_id FROM conversations WHERE id = $1', [conversationId])).rows[0]!.bot_id;
+  const context: ToolContext = { pool, conversationId, botId, runId: '0', signal: new AbortController().signal, now: () => new Date() };
   const outcome = await searchHistoryTool.prepare(JSON.stringify({ query })).execute(context);
   const hits = outcome.detail?.type === 'history_search' ? outcome.detail.hits : [];
   return { outcome, hits };
@@ -242,8 +246,7 @@ describe('busca tolerante a acento e plural (migration 0016)', () => {
 
   it('usa o índice do histórico: a consulta tem a mesma expressão e predicado dele', async () => {
     // Tabela grande o bastante e uma palavra rara: o planner escolhe o índice GIN por custo, sem forçar nada.
-    const bulk = await world.pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id');
-    const bulkId = bulk.rows[0]!.id;
+    const bulkId = await seedBotConversation(world.pool);
     await world.pool.query(
       `INSERT INTO messages (conversation_id, role, kind, status, opens_round, content, created_at)
        SELECT $1, 'user', 'text', 'done', true, 'mensagem comum numero ' || n || ' sobre assuntos variados', now() FROM generate_series(1, 5000) AS n`,

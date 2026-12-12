@@ -138,7 +138,7 @@ describe('resolução no servidor', () => {
   it('só resolve depois do acesso: bot sem a tabela recebe a mesma resposta de tabela inexistente, o Chat geral é negado e formato inválido é recusado', async () => {
     const table = await world.create([{ name: 'Nome', type: 'text' }]);
     await insertRecords(table, [{ id: hex('5ec12e70', '1'), values: {} }]);
-    const stranger = await world.bots.create({ name: 'Sem acesso', color: '#60A5FA', instructions: '', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.21', userAgent: 'record-prefix-test' });
+    const stranger = await world.bots.create({ name: 'Sem acesso', color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.21', userAgent: 'record-prefix-test' });
     await expect(world.tables.resolveRecordRefs(table.id, ['5ec12e70'], { kind: 'bot', botId: stranger.id })).rejects.toMatchObject({ code: 'TABLE_NOT_FOUND' });
     await expect(world.tables.resolveRecordRefs(table.id, ['5ec12e70'], { kind: 'chat' })).rejects.toMatchObject({ code: 'TABLE_ACCESS_DENIED' });
     await expect(world.tables.resolveRecordRefs(randomUUID(), ['5ec12e70'], actor())).rejects.toMatchObject({ code: 'TABLE_NOT_FOUND' });

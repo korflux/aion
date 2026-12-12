@@ -3,7 +3,7 @@
 // Configurações → Conexões → Pesquisa na web (phase 1, F8; phase 5, T4): o interruptor global da pesquisa (ligado por padrão) e a chave OPCIONAL da Parallel, em
 // dois cartões. É um bloco da área Conexões: a moldura e o título ficam na página. Sem chave a pesquisa usa o nível anônimo da Parallel; com chave, o limite é o da conta do dono.
 //
-// Interruptor: salva NA HORA (sem botão) e vale a partir da próxima execução dos bots e do Chat geral. A tela troca o valor antes da resposta e o
+// Interruptor: salva NA HORA (sem botão) e vale a partir da próxima execução dos agentes. A tela troca o valor antes da resposta e o
 // devolve se o servidor falhar (toast de erro); enquanto grava, o interruptor ignora cliques e fica com `aria-busy`.
 //
 // Chave: `SecretKeyField` (a mesma de Provedores e Conectores) salva, substitui e desconecta pelas rotas de credenciais (tipo `web_search`), com o
@@ -117,9 +117,9 @@ export function WebSearchSettings() {
                 <SwitchTrack on={load.enabled} />
               </button>
             </div>
-            <p className="text-xs text-muted">Os bots e o Chat geral podem pesquisar e ler páginas da internet.</p>
+            <p className="text-xs text-muted">Os agentes podem pesquisar e ler páginas da internet.</p>
             <p className="mt-1 text-xs text-muted">As consultas e as URLs são enviadas à Parallel. Memória, regras e conversas não saem do Aion.</p>
-            {load.enabled ? null : <p className="mt-3 text-xs text-muted">Desligada: os bots não pesquisam na web.</p>}
+            {load.enabled ? null : <p className="mt-3 text-xs text-muted">Desligada: os agentes não pesquisam na web.</p>}
           </section>
 
           <section aria-labelledby={`${baseId}-chave`} className="rounded-md border border-line bg-surface grad-sheen p-4 md:p-5">

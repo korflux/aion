@@ -15,17 +15,17 @@ export const registerPushDevice = (token: string, csrfToken: string): Promise<Pu
 export const removePushDevice = (id: string, csrfToken: string): Promise<undefined> =>
   apiFetch(`/api/push/devices/${encodeURIComponent(id)}`, { method: 'DELETE', csrfToken });
 
-/** A matriz de silenciar (T13): os bots ativos e o Chat geral, cada um com os tipos silenciados. */
+/** A matriz de silenciar (T13): os agentes ativos, cada um com os tipos silenciados. */
 export const fetchPushPreferences = async (): Promise<PushMuteTarget[]> => (await apiFetch<PushPreferences>('/api/push/preferences')).targets;
 
-/** Silencia ou volta a receber UM tipo de uma origem (`botId: null` = Chat geral). Devolve a linha da matriz já atualizada. */
+/** Silencia ou volta a receber UM tipo de um agente. Devolve a linha da matriz já atualizada. */
 export const setPushMute = (change: PushMuteSet, csrfToken: string): Promise<PushMuteTarget> =>
   apiFetch<PushMuteTarget>('/api/push/preferences', { method: 'PUT', body: change, csrfToken });
 
-/** Estado das chaves "Mostrar conteúdo" (phase 16): bots e Chat geral, ligadas por padrão. */
+/** Estado da chave "Mostrar conteúdo" dos agentes (phase 16), ligada por padrão. */
 export const fetchPushContent = (): Promise<PushContentSettings> => apiFetch<PushContentSettings>('/api/push/content');
 
-/** Liga ou desliga UMA origem (estado final, idempotente). Devolve o estado das duas chaves já gravado. */
+/** Liga ou desliga a chave (estado final, idempotente). Devolve o estado já gravado. */
 export const setPushContent = (change: PushContentSet, csrfToken: string): Promise<PushContentSettings> =>
   apiFetch<PushContentSettings>('/api/push/content', { method: 'PUT', body: change, csrfToken });
 

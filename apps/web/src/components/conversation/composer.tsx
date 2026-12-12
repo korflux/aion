@@ -36,10 +36,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useAppSettings } from '@/components/settings/settings-provider';
 import { useDictation } from './use-dictation';
 import { useAttachments } from './use-attachments';
-import { FILE_PICKER_ACCEPT, type AttachmentSource } from './use-attachments';
+import { FILE_PICKER_ACCEPT } from './use-attachments';
 import { AttachmentChips } from './attachment-chips';
 import { useFileDrop } from './use-file-drop';
 import type { ActionResult } from './use-conversation';
+import type { ConversationSource } from './conversation-api';
 
 /** O que o composer faz com um pedido de rascunho devolvido quando a tela não tem nenhum (Início): nada a receber. */
 const NO_DRAFT = async (): Promise<DraftView | null> => null;
@@ -48,7 +49,7 @@ const NO_STOP = (): void => undefined;
 export interface ComposerProps {
   /** Faixa de contexto compartilhada por conversa e abertura; não participa do rascunho nem do envio. */
   contextPanel?: ReactNode;
-  /** Não dá para conversar ainda (sem provedor, ou o Chat geral sem modelo padrão): o campo fica desabilitado e a faixa acima explica. */
+  /** Não dá para conversar ainda (sem provedor): o campo fica desabilitado e a faixa acima explica. */
   disabled: boolean;
   /** O que o campo desabilitado diz no lugar de "Escreva uma mensagem" (a mesma frase da faixa). */
   disabledReason: string;
@@ -59,7 +60,7 @@ export interface ComposerProps {
   /** A parada já foi pedida e a execução ainda não terminou. */
   stopping?: boolean;
   /** De quem são os arquivos anexados: a conversa, ou uma função que a abre sob demanda (Início). */
-  source: AttachmentSource;
+  source: ConversationSource;
   onSend: (content: string, attachmentIds?: string[]) => Promise<ActionResult>;
   onStop?: () => void;
   /** Depois de um envio aceito (a tela rola até o fim). */

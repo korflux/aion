@@ -32,7 +32,7 @@ describe('seção Contas do conector no editor do bot', () => {
   it('aponta Configurações → Conexões como o lugar de liberar e revogar', () => {
     for (const load of [ready(PESSOAL), ready(), { status: 'loading' } as const]) {
       const html = render(load);
-      expect(html, load.status).toMatch(/<a [^>]*href="\/configuracoes\/conexoes"[^>]*>Configurações → Conexões<\/a>/);
+      expect(html, load.status).toMatch(/<a [^>]*href="\?config=conexoes"[^>]*>Configurações → Conexões<\/a>/);
     }
   });
 
@@ -51,7 +51,7 @@ describe('seção Contas do conector no editor do bot', () => {
 
   it('sem conta liberada diz que nenhuma está liberada e que o bot fica sem o Composio', () => {
     const html = render(ready());
-    expect(html).toContain('Nenhuma conta liberada a este bot.');
+    expect(html).toContain('Nenhuma conta liberada a este agente.');
     expect(html).not.toContain('<ul');
     expect(html).not.toMatch(EDIT_CONTROLS);
   });
@@ -60,7 +60,7 @@ describe('seção Contas do conector no editor do bot', () => {
     const html = render({ status: 'loading' });
     expect(html).toContain('role="status"');
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('Carregando contas do bot');
+    expect(html).toContain('Carregando contas do agente');
     expect(html).not.toContain('<ul');
   });
 
@@ -91,7 +91,7 @@ describe('estado da carga a partir da resposta 200 da API', () => {
     expect(botAccountsLoadOf({ configured: true, accounts: [PESSOAL] })).toEqual({ status: 'ready', accounts: [PESSOAL] });
     const empty = botAccountsLoadOf({ configured: true, accounts: [] });
     expect(empty).toEqual({ status: 'ready', accounts: [] });
-    expect(render(empty)).toContain('Nenhuma conta liberada a este bot.');
+    expect(render(empty)).toContain('Nenhuma conta liberada a este agente.');
     expect(render(empty)).not.toContain('Conecte o Composio');
   });
 });

@@ -13,9 +13,11 @@ it('GET é somente metadados, POST exige segurança e rejeita parâmetros/corpo 
     const own=await api.login('203.0.113.121');
     const headers={cookie:own.cookie,origin:ORIGIN,'x-csrf-token':own.csrfToken};
     await api.app.inject({method:'POST',url:'/api/credentials/provider',payload:{key:'valid-key-synthetic'},headers});
-    const created=await api.app.inject({method:'POST',url:'/api/bots',payload:{name:'Contrato contexto',color:'#60A5FA',instructions:'TEXTO-PRIVADO-NAO-RETORNAR',model:'opencode/glm-5.1',effort:null,stepLimit:25},headers});
+    const created=await api.app.inject({method:'POST',url:'/api/bots',payload:{name:'Contrato contexto',color:'#60A5FA',model:'opencode/glm-5.1',effort:null,stepLimit:25},headers});
     expect(created.statusCode).toBe(201);
     const id=(created.json() as {id:string}).id,base=`/api/bots/${id}/conversation/context`;
+    // A Alma guarda um texto privado: o estado do contexto nunca o devolve.
+    expect((await api.app.inject({method:'PUT',url:`/api/bots/${id}/soul`,payload:{content:'TEXTO-PRIVADO-NAO-RETORNAR',expectedVersion:0},headers})).statusCode).toBe(200);
     // O resumo exige o perfil do modelo validado (MODEL_UNAVAILABLE sem ele): a validação é feita aqui, antes de contar as chamadas ao provedor.
     expect((await api.app.inject({method:'POST',url:'/api/models/test',payload:{model:'opencode/glm-5.1'},headers})).statusCode).toBe(200);
     const before=upstream.requests.length;
@@ -54,7 +56,7 @@ it('rate limit é compartilhado por sessão de login entre conversas e informa R
     expect((await api.app.inject({method:'POST',url:'/api/models/test',payload:{model:'opencode/glm-5.1'},headers})).statusCode).toBe(200);
     const ids:string[]=[];
     for(let index=0;index<2;index++){
-      const created=await api.app.inject({method:'POST',url:'/api/bots',payload:{name:`Rate ${index}`,color:'#60A5FA',instructions:'',model:'opencode/glm-5.1',effort:null,stepLimit:25},headers});
+      const created=await api.app.inject({method:'POST',url:'/api/bots',payload:{name:`Rate ${index}`,color:'#60A5FA',model:'opencode/glm-5.1',effort:null,stepLimit:25},headers});
       ids.push((created.json() as {id:string}).id);
     }
     for(let index=0;index<5;index++){

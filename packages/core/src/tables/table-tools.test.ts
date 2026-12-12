@@ -11,7 +11,6 @@ import { TableService } from './service';
 import { TABLE_ACTIONS } from './actions';
 import { formatTableQueryForModel } from './model-format';
 import { shortRecordIds } from './record-prefix';
-import { GeneralChatService } from '../general-chat/service';
 import { estimateChatPayload } from '../runs/context-budget';
 import { RESULT_PROMPT_MAX_CHARS } from '../runs/context';
 
@@ -65,7 +64,7 @@ describe('tables ferramentas no motor', () => {
     expect(failure!.message).not.toContain('não ecoar');
   });
   // A28 (phase 14): o rótulo da atividade é a primeira frase COMPLETA da descrição. Quem corta no primeiro ponto deixava o de `table_query` em "(eq/lt/etc", pois o ponto de "etc.)"
-  // não encerra a frase: só o ponto seguido de espaço encerra, a mesma regra do índice de `discover_tools`.
+  // não encerra a frase: só o ponto seguido de espaço encerra.
   it('rótulo da atividade de table_query é a primeira frase inteira da descrição, sem corte em "etc."', () => {
     const labelOf = (name: string, args: unknown) => tableTools.find((tool) => tool.definition.name === name)!.prepare(JSON.stringify(args)).label;
     const tableId = randomUUID();
@@ -278,20 +277,7 @@ describe('tables ferramentas no motor', () => {
     } finally { for (const spy of spies) spy.mockRestore(); await world.cleanup(); }
   });
 
-  it('Chat geral recusa chamada forjada e nunca oferece ferramentas de tabelas', async () => {
-    const world = await createRunsWorld();
-    try {
-      const chat = await new GeneralChatService({ pool: world.pool }).create();
-      await world.conversations.setPreference({ sessionId: chat.id }, 'opencode/glm-5.1', null);
-      const run = (await world.conversations.send({ sessionId: chat.id }, tableMarker('table_create', { name: 'Forjada', operationId: randomUUID() }))).id;
-      world.engine.start(); await world.waitForStatus(run, 'completed');
-      const body = world.conversationRequests()[0]!.body as { tools: { function: { name: string } }[] };
-      expect(body.tools.some((tool) => tool.function.name.startsWith('table_'))).toBe(false);
-      expect((await world.pool.query('SELECT 1 FROM data_tables')).rowCount).toBe(0);
-      expect((await world.pool.query<{ content: string }>("SELECT content FROM messages WHERE run_id=$1 AND kind='activity'", [run])).rows[0]?.content).toContain('"code":"TOOL_NOT_FOUND"');
-    } finally { await world.cleanup(); }
-  });
-  it('catálogo botOnly, validação segura e categorias locais permitir/negar/sempre com impacto real', async () => {
+  it('validação segura e categorias locais permitir/negar/sempre com impacto real', async () => {
     const world = await createRunsWorld();
     try {
       const bot = await world.createBot();

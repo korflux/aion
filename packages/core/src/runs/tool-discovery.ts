@@ -1,6 +1,6 @@
-// Exposição das ferramentas ao modelo (phase 15): duas variantes, escolhidas pela execução (`ensureTools`, `executor.ts`).
+// Exposição das ferramentas ao modelo (phase 15; montada pela execução em `ensureTools`, `executor.ts`).
 //
-// BOT (decisões 3, 23 e 24 da spec; TOOL-01 substituída): a lista `tools` é FIXA dentro da conversa. Ela leva só as portas `abrir_grupo`, `use_tool`, `read_activity` e as duas do conector
+// Decisões 3, 23 e 24 da spec (TOOL-01 substituída): a lista `tools` é FIXA dentro da conversa. Ela leva só as portas `abrir_grupo`, `use_tool`, `read_activity` e as duas do conector
 // (`composio_search_actions` e `composio_execute_action`, com o contrato da CONN-02 intacto), mais as ferramentas "mais usadas" do bot (`botCatalogNames`), que saem do USO REAL do próprio bot nos
 // últimos 30 dias (`selectMostUsed`, `resolveMostUsed`) e só são recalculadas quando o prefixo já se perdeu, nunca com a conversa quente: quando a conversa fica fria (como o bot tem conversa única, "conversa nova"
 // é isso: nenhuma chamada ao modelo há mais de 40 minutos e nenhuma execução ativa ou na fila, `readMostUsedAnchor` em `cold-maintenance.ts`) e a cada compactação aplicada. Bot que ainda não teve nenhum dos dois
@@ -10,73 +10,32 @@
 // invalida o prefixo em cache (sonda da phase 15: esquema no fim do histórico 92,5% de cache contra 58 a 60,5% de uma ferramenta nova no fim de `tools`). Abrir é sem estado: depois de uma
 // compactação ou de uma máscara fria o esquema sai do pedido, e abrir o mesmo caminho de novo devolve os esquemas outra vez (A25).
 //
-// CHAT GERAL (decisão 26, A46): sem árvore. Segue como antes da phase 15: `discover_tools` seleciona as opcionais (a web), as seleções se acumulam e o campo `tools` só cresce
-// (`readToolSelectionHistory`, `selectCatalog`); as ferramentas core dele são `CORE_TOOLS` presentes no registry.
+// Publicar é exposição, nunca permissão: registro, aprovação e autorização continuam decidindo cada chamada (SEC-03).
 //
-// Em ambas, publicar é exposição, nunca permissão: registro, `botOnly`, aprovação e autorização continuam decidindo cada chamada (SEC-03).
-//
-// Catálogo estável por conversa (phase 12, F2; hoje só o Chat geral): o campo `tools` do pedido só CRESCE dentro da conversa. As seleções de `discover_tools` se acumulam
-// (a união delas, na ordem da PRIMEIRA seleção, cada ferramenta nova no FIM) e nada sai até a conversa ser compactada; é o que mantém o prefixo do pedido em cache entre etapas e rodadas. O
-// descarte de opcional pelo teto do orçamento (`CATALOG_SHARE`) só vale depois de uma compactação aplicada, quando o prefixo já se perdeu (`selectCatalog`); a única outra saída é a rede de segurança do
-// executor, que tira as opcionais só do pedido que não caberia de outra forma (CONTEXT_TOO_LARGE). No bot não há opcional publicada, então nada disso se aplica a ele.
-//
-// Mapa do arquivo: constantes e nomes reservados; `discover_tools` (Chat geral); árvore (`TOOL_TREE`, caminhos, índice); `abrir_grupo` e o formato do que ela grava; `use_tool`; seleções do
-// Chat geral; `selectCatalog` (as duas variantes).
+// Mapa do arquivo: constantes e nomes reservados; árvore (`TOOL_TREE`, caminhos, índice); mais usadas; `abrir_grupo` e o formato do que ela grava; `use_tool`; `selectCatalog`.
 import { z } from 'zod';
 import type { Queryable } from '../db/pool';
-import { clipText } from './untrusted-content';
 import { modelJsonSchema, parseToolArguments } from './tool-arguments';
-import { defineTool, ToolFailure, toolFailure, type ToolHandler } from './tools';
+import { defineTool, toolFailure, type ToolHandler } from './tools';
 
-export const DISCOVER_TOOLS = 'discover_tools';
-/** A porta do BOT que abre um galho ou uma folha da árvore de grupos e devolve o esquema de cada ferramenta (phase 15, passo 11; ver `abrirGrupoTool`). Substitui `discover_tools` no bot. */
+/** A porta que abre um galho ou uma folha da árvore de grupos e devolve o esquema de cada ferramenta (phase 15, passo 11; ver `abrirGrupoTool`). */
 export const ABRIR_GRUPO = 'abrir_grupo';
 export const READ_ACTIVITY = 'read_activity';
 /** A porta genérica que chama pelo nome uma ferramenta do registry da execução (phase 15, passo 9; ver `useToolPort`). */
 export const USE_TOOL = 'use_tool';
 /** As duas portas do conector (Composio): sempre publicadas no bot (decisão 24). Nomes literais, e não importados de `composio-tools.ts`, para este arquivo seguir livre de ciclos; `tool-discovery.test.ts` confere que são os mesmos. */
 export const CONNECTOR_PORTS: readonly string[] = ['composio_search_actions', 'composio_execute_action'];
-/** As portas do runtime: nenhum handler fornecido pode usar estes nomes (`assertRuntimeToolNames`) e nenhuma delas entra no catálogo opcional (`selectCatalog`). */
-export const RESERVED_RUNTIME_TOOLS = new Set([DISCOVER_TOOLS, ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL]);
+/** As portas do runtime: nenhum handler fornecido pode usar estes nomes (`assertRuntimeToolNames`) e nenhuma delas é candidata a "mais usada". */
+export const RESERVED_RUNTIME_TOOLS = new Set([ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL]);
 /**
  * O que `use_tool` NUNCA alcança (E4 e E6 da decisão 21): as reservadas do runtime (inclusive a própria porta e `abrir_grupo`) e as duas portas do conector. As do conector ficam de fora por lista própria e NÃO
  * entram em `RESERVED_RUNTIME_TOOLS`, porque `assertRuntimeToolNames` aplica essa lista aos handlers do conector (`executor.ts`) e os recusaria, derrubando o conector. A conta do conector
  * segue só pelo parâmetro `account` da CONN-02, na própria porta `composio_execute_action`; passar por `use_tool` abriria um segundo caminho até o Composio.
  */
 export const USE_TOOL_UNREACHABLE: ReadonlySet<string> = new Set([...RESERVED_RUNTIME_TOOLS, ...CONNECTOR_PORTS]);
-/**
- * Ferramentas CORE do CHAT GERAL (`ToolHandler.core`, marcado pelo motor a partir desta lista quando o catálogo core está ligado): ficam SEMPRE no catálogo publicado, sem depender de `discover_tools`.
- * Só entram as que existem no registry da execução (`run_python` só com o sandbox; as de bot não existem no Chat geral). O bot NÃO usa este conjunto: a lista fixa dele é `botCatalogNames`
- * (portas e as mais usadas), e a marca `core` no registry do bot é ignorada. Fica de fora, para `discover_tools`, a web. Custo: as definições são estáveis, então ficam em cache no provedor;
- * `modelJsonSchema` as enxuga. Os nomes são literais (e não importados) para este arquivo seguir livre de ciclos; um teste confere que cada um existe no registry padrão.
- * O orçamento de contexto NUNCA descarrega uma core (`fitToolCatalog`, regra do dono em 13/10/2026: função antes de custo): só as opcionais selecionadas disputam o espaço restante, e só depois de
- * uma compactação (phase 12, `selectCatalog`); se sistema + core não couberem, quem se compacta é o histórico.
- */
-export const CORE_TOOLS: ReadonlySet<string> = new Set(['search_history', 'read_attachment', 'run_python']);
-const selectionSchema = z.strictObject({ names: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)).max(8).refine((names) => new Set(names).size === names.length) });
 /** Reserva as portas na origem confiável; nenhum handler fornecido pode substituir descoberta/leitura. */
 export function assertRuntimeToolNames(tools: readonly ToolHandler[]): void {
   if (tools.some((tool) => RESERVED_RUNTIME_TOOLS.has(tool.definition.name))) throw new Error('Nome de ferramenta reservado pelo runtime.');
-}
-
-// ---------------------------------------------------------------------------------------------
-// Chat geral: discover_tools
-// ---------------------------------------------------------------------------------------------
-
-/** Índice real e compacto do mesmo registry filtrado, sem as ferramentas já carregadas (core); descrições completas/schemas chegam apenas após selecionar. */
-export function discoveryTool(registry: ReadonlyMap<string, ToolHandler>): ToolHandler {
-  const index = [...registry.values()].filter((tool) => !RESERVED_RUNTIME_TOOLS.has(tool.definition.name) && tool.core !== true).map((tool) => `${tool.definition.name}: ${clipText(tool.definition.description.split(/\.\s/u)[0]!.replace(/\s+/gu, ' '), 140)}`).join('\n');
-  const hasCore = [...registry.values()].some((tool) => tool.core === true);
-  return defineTool({
-    definition: { name: DISCOVER_TOOLS, description: `Seleciona até 8 ferramentas ${hasCore ? 'ADICIONAIS' : 'nativas'} pelo nome${hasCore ? ' (as essenciais já estão sempre disponíveis)' : ''}. A seleção ACRESCENTA às anteriores e nada é descarregado fora da compactação: as selecionadas seguem disponíveis na conversa até o contexto ser compactado (que pode descarregar algumas por espaço, e o aviso de catálogo diz quais), então selecione só o que vai usar. Repetir uma ferramenta ainda publicada não muda nada; selecionar de novo uma que foi descarregada a devolve. Os schemas selecionados estarão disponíveis na PRÓXIMA etapa, sem repetir definições no resultado. Não executa ações nem concede acesso/aprovação. read_activity permanece disponível para recuperar referências. Índice das ${hasCore ? 'ferramentas adicionais' : 'capacidades registradas'} desta execução:\n` + index,
-      parameters: z.toJSONSchema(selectionSchema, { io: 'input' }) },
-    argsSchema: selectionSchema, replayable: true, label: () => 'Selecionar ferramentas',
-    async execute({ names }) {
-      if (names.some((name) => name === DISCOVER_TOOLS || !registry.has(name))) throw new ToolFailure('Ferramenta não disponível neste catálogo. A seleção anterior foi preservada.');
-      const selected = [...registry.keys()].filter((name) => names.includes(name) && !RESERVED_RUNTIME_TOOLS.has(name));
-      return { result: JSON.stringify({ selected, count: selected.length, availableNextStep: true }) };
-    },
-  });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -97,7 +56,7 @@ export interface ToolGroup {
  * aqui), mais o handler na lista do motor (`engine.ts`); o portão de aprovação e `use_tool` a enxergam pelo registry da execução, sem outra edição. `engine.ts` recusa, na partida, um handler
  * padrão que não está aqui (`assertToolTree`), e `tool-discovery.test.ts` confere que todo nome daqui existe no catálogo padrão. Um nome pertence a UM galho só.
  * As portas `abrir_grupo` e `use_tool` ficam fora da árvore (decisão 23); `read_activity` e as do conector estão aqui para o modelo achar o assunto, mas são SEMPRE publicadas (`botCatalogNames`).
- * Conector novo entra como irmão de `composio` (`conector/<nome>`). O Chat geral não tem árvore (decisão 26).
+ * Conector novo entra como irmão de `composio` (`conector/<nome>`).
  */
 export const TOOL_TREE: readonly ToolGroup[] = [
   { path: 'artefatos/docs', when: 'textos longos em Markdown (plano, roteiro, relatório, ata); excluir pede aprovação', tools: ['doc_list', 'doc_read', 'doc_create', 'doc_append', 'doc_replace', 'doc_rewrite', 'doc_versions', 'doc_restore', 'doc_delete'] },
@@ -106,7 +65,7 @@ export const TOOL_TREE: readonly ToolGroup[] = [
   { path: 'artefatos/tabelas/exclusao', when: 'apagar registros, colunas e tabelas; pede aprovação', tools: ['table_prepare_operation', 'table_delete_records', 'table_delete_column', 'table_convert_column', 'table_delete_table'] },
   { path: 'conector/composio', when: 'apps conectados (e-mail, agenda, Notion); já estão na sua lista', tools: CONNECTOR_PORTS },
   { path: 'ferramentas/memoria', when: 'preferências e fatos duradouros do agente', tools: ['edit_memory'] },
-  { path: 'ferramentas/objetivo', when: 'a meta contínua do seu trabalho', tools: ['update_objective'] },
+  { path: 'ferramentas/alma', when: 'quem você é, o objetivo e como o dono quer que você trabalhe', tools: ['edit_soul'] },
   { path: 'ferramentas/rotinas', when: 'lembretes e tarefas agendadas ou recorrentes', tools: ['propose_routine', 'propose_routine_change', 'list_routines', 'get_routine'] },
   { path: 'ferramentas/historico', when: 'recuperar o que saiu do contexto: histórico, atividades e anexos', tools: ['search_history', 'read_activity', 'read_attachment'] },
   { path: 'ferramentas/web', when: 'informação atual ou externa da web', tools: ['web_search', 'web_fetch'] },
@@ -119,8 +78,10 @@ export const TOOL_TREE: readonly ToolGroup[] = [
  * que entram juntas, `MOST_USED_TOGETHER`), ficam FORA da padrão: pesam 8.567 bytes, mais que as três juntas (7.972), e uma rotina é criada em poucas execuções. No banco de testes com o modelo real (passo 12,
  * 8 casos de otimização, `passo-12.md`) a padrão com o par (16.539 bytes) e sem ele (7.972) acertaram 100% (24 de 24 e 16 de 16); sem o par a abertura fria caiu de 9,85 mil para 6,97 mil tokens sem cache e o custo médio
  * por execução de US$ 0,0061 para US$ 0,0051, e os dois casos de rotina custaram mais (+16% e +39%: o modelo abre `ferramentas/rotinas` antes de criar). O bot que usa rotinas ganha o par pelo próprio uso, no recálculo seguinte (conversa fria ou compactação).
+ * `edit_soul` entrou com a Alma (plano "agentes com perfil", passo 3): só no grupo, o modelo gravava na memória, que está sempre à mão, o jeito de trabalhar que o dono pedia (no Haiku 5.5, a correção do dono
+ * foi para a Alma em 0 de 2 sem ela na lista e em 1 de 2 com ela; preferência estável em 2 de 2 depois do ajuste da descrição do `edit_memory`). Pesa 1.164 bytes. Falta a medição no `deepseek-v4.1-flash` (MODEL-01).
  */
-export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory'];
+export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory', 'edit_soul'];
 
 /** Quantas ferramentas, no máximo, a lista das mais usadas publica (decisão 24, "até 5"). Cada ferramenta conta uma, inclusive as de `MOST_USED_TOGETHER`. */
 export const MOST_USED_MAX_TOOLS = 5;
@@ -322,8 +283,8 @@ export function groupOpeningResults(opening: GroupOpening): { summary: string; s
 
 /**
  * A porta `abrir_grupo` do BOT (phase 15, passo 11; decisões 3, 23 e 24): abre um galho ou uma folha da árvore (`resolveTreePath`) e devolve o esquema de cada ferramenta aberta, para o modelo
- * chamá-la depois por `use_tool`. Não executa nada, não concede acesso nem aprovação: só EXPÕE definições que o registry desta execução já tem (o mesmo mapa filtrado que `use_tool` usa, então um
- * galho do Chat geral ou uma conta não liberada nunca aparece). O que já está na lista fixa (`botCatalogNames`) não vem de novo; o que o registry não tem (web desligada, sem Python, sem conta
+ * chamá-la depois por `use_tool`. Não executa nada, não concede acesso nem aprovação: só EXPÕE definições que o registry desta execução já tem (o mesmo mapa filtrado que `use_tool` usa, então uma
+ * conta não liberada nunca aparece). O que já está na lista fixa (`botCatalogNames`) não vem de novo; o que o registry não tem (web desligada, sem Python, sem conta
  * liberada) é omitido, e um caminho sem nenhuma ferramenta disponível responde com a lista dos caminhos que existem. `mostUsed` é a parte variável da lista fixa (`resolveMostUsed`): o executor refaz esta
  * porta quando a lista é recalculada (conversa fria ou compactação).
  * Sem estado: abrir de novo o mesmo caminho devolve os mesmos esquemas, que é como o modelo os recupera depois de uma compactação ou de uma máscara fria (A25). O índice da árvore NÃO está na descrição
@@ -378,15 +339,14 @@ const useToolSchema = z.strictObject({
  * atividade, cartão e retomada. A porta em si não tem `action`, não é externa e não pede aprovação: não decide nada, só repassa.
  *
  * Controles (cada risco da decisão 21 tem teste próprio em `tool-discovery.test.ts` e nos arquivos de aprovação):
- * - E2, alvo vem do mapa FILTRADO da execução (`registry`): o mesmo que a execução inteira usa, sem as `botOnly` no Chat geral, sem outro bot e sem conta do conector. Um alvo que o mapa não tem
+ * - E2, alvo vem do mapa FILTRADO da execução (`registry`): o mesmo que a execução inteira usa, sem outro bot e sem conta do conector. Um alvo que o mapa não tem
  *   (inexistente ou filtrado) devolve `undefined` e o executor responde "ferramenta desconhecida", igual para os dois, sem revelar qual.
  * - E3/E5, a retomada de uma aprovação reencontra o alvo por `target` neste mesmo mapa (`resumedTarget`, `executor.ts`) e confere a ação resolvida contra a gravada no pedido; `unwrap` devolve
  *   os argumentos do alvo já como objeto, e o `via` da atividade é `use_tool` (a auditoria da aprovação chama o dela de `basis`).
  * - E4/E6, `USE_TOOL_UNREACHABLE`: para esses nomes `unwrap` devolve nulo, o executor trata a chamada como da própria porta (atividade `use_tool`, sem alvo) e `execute` recusa sem executar nada.
  *   Argumentos da própria porta que não servem (`unwrap` nulo) caem no `prepare` dela e recusam pelo mesmo caminho.
  * Selecionar/chamar é exposição, não permissão (SEC-03): a regra de aprovação do alvo decide cada chamada.
- * Publicação: o BOT a leva na lista fixa, ao lado de `abrir_grupo` (`botCatalogNames`, passo 11). O Chat geral a tem no registry mas não a publica (decisão 26): lá ela só existe para recusar
- * `botOnly` por nome (A29).
+ * Publicação: vai na lista fixa, ao lado de `abrir_grupo` (`botCatalogNames`, passo 11).
  */
 export function useToolPort(registry: ReadonlyMap<string, ToolHandler>): ToolHandler {
   const gate = defineTool({
@@ -402,7 +362,7 @@ export function useToolPort(registry: ReadonlyMap<string, ToolHandler>): ToolHan
     label: ({ name }) => `Chamar ${name}`,
     async execute({ name }) {
       // Só chega aqui o que `unwrap` não traduziu: as portas que a `use_tool` nunca alcança.
-      throw toolFailure('VALIDATION_FAILED', `A use_tool não chama "${name}": abrir_grupo, discover_tools, read_activity, use_tool e as portas do conector (composio_*) se chamam direto, pelo nome. Nada foi executado.`);
+      throw toolFailure('VALIDATION_FAILED', `A use_tool não chama "${name}": abrir_grupo, read_activity, use_tool e as portas do conector (composio_*) se chamam direto, pelo nome. Nada foi executado.`);
     },
   });
   return {
@@ -417,85 +377,13 @@ export function useToolPort(registry: ReadonlyMap<string, ToolHandler>): ToolHan
 }
 
 // ---------------------------------------------------------------------------------------------
-// Chat geral: as seleções de discover_tools
-// ---------------------------------------------------------------------------------------------
-
-/**
- * As seleções de `discover_tools` da CONVERSA da execução (phase 12, F2): `names` na ordem da PRIMEIRA seleção, sem repetição (a ordem em que as opcionais ficam no campo `tools`), e
- * `lastSelectedId`, o id (`messages.id`) da seleção mais recente que incluiu cada nome. Só o último id decide se uma opcional pode sair numa compactação (`selectCatalog`): selecionar de
- * novo uma ferramenta a protege até a compactação seguinte, sem mudar o lugar dela na lista. Só o Chat geral as usa; o bot abre grupos (`abrir_grupo`) e linhas antigas de `discover_tools` no
- * histórico dele seguem como atividade comum.
- */
-export interface ToolSelectionHistory {
-  names: string[];
-  lastSelectedId: Map<string, string>;
-}
-
-/**
- * Lê as seleções concluídas da conversa da execução, da mais antiga à mais nova; falha não conta (não substitui nem acrescenta) e a ordem numérica não depende do alias id::text.
- * Custo: a seleção valia só para a execução, então toda execução nova gastava uma chamada inteira (contexto completo) só para recarregar os mesmos schemas; depois valia só a última,
- * e cada troca do campo `tools` no meio invalidava o cache do prefixo. Acumular na conversa mantém o catálogo estável entre etapas e execuções, e só cresce no fim.
- * Exposição de schema não é permissão: aprovação, botOnly e registry continuam decidindo cada chamada. O histórico das atividades NUNCA é alterado: quem sai de um catálogo continua
- * registrado como selecionado, e a conta que o motor faz sobre ele é pura (mesma conversa e mesma cobertura dão o mesmo catálogo).
- * ponytail: lê todas as seleções da conversa a cada preparação; trocar por uma leitura incremental se uma conversa passar de alguns milhares de chamadas de `discover_tools`.
- */
-export async function readToolSelectionHistory(db: Queryable, runId: string): Promise<ToolSelectionHistory> {
-  const result = await db.query<{ id: string; tool_arguments: string | null }>("SELECT m.id::text AS id, m.tool_arguments FROM messages m WHERE m.conversation_id=(SELECT conversation_id FROM runs WHERE id=$1) AND m.kind='activity' AND m.status='completed' AND m.data->>'tool'=$2 AND NOT (m.data ? 'via') ORDER BY m.id ASC", [runId, DISCOVER_TOOLS]);
-  const history: ToolSelectionHistory = { names: [], lastSelectedId: new Map() };
-  for (const row of result.rows) {
-    // Mesma leitura da chamada (`parseToolArguments`): `names` enviado como texto com o JSON da lista foi aceito ao selecionar, então vale ao reler.
-    const parsed = parseToolArguments(selectionSchema, row.tool_arguments ?? '');
-    if (!parsed.ok) continue;
-    for (const name of parsed.data.names) {
-      if (!history.lastSelectedId.has(name)) history.names.push(name);
-      history.lastSelectedId.set(name, row.id);
-    }
-  }
-  return history;
-}
-
-/**
- * Quem pode sair do catálogo numa compactação, dado até onde o checkpoint vigente cobre (`coveredThrough`, o maior `messages.id` coberto, nulo sem checkpoint válido): a opcional cuja
- * seleção mais recente é anterior ou igual ao corte. Sem checkpoint nada pode sair; o que foi selecionado DEPOIS do corte (ou selecionado de novo) fica protegido até a compactação seguinte.
- */
-export function selectedBeforeCut(coveredThrough: string | null): (lastSelectedId: string) => boolean {
-  return (lastSelectedId) => coveredThrough !== null && BigInt(lastSelectedId) <= BigInt(coveredThrough);
-}
-
-// ---------------------------------------------------------------------------------------------
 // O catálogo publicado
 // ---------------------------------------------------------------------------------------------
 
-/** O catálogo que a conversa tem direito a publicar nesta preparação, antes do teto do orçamento (ver `selectCatalog`). */
-export interface CatalogPlan {
-  /** Sempre publicadas, nunca candidatas a sair. Bot: a lista fixa (`botCatalogNames`). Chat geral: as duas portas e, depois delas, as core presentes no registry (na ordem do registry). */
-  fixed: ToolHandler['definition'][];
-  /** As opcionais selecionadas que o registry ainda tem, na ordem da primeira seleção: a ordem em que seguem no campo `tools`, depois de `fixed`. Sempre vazia no bot. */
-  optional: ToolHandler['definition'][];
-  /** As opcionais que podem sair nesta preparação, da seleção mais antiga à mais nova: a ordem em que o orçamento as retira (`fitToolCatalog`). Subconjunto de `optional`; vazia no bot. */
-  droppable: ToolHandler['definition'][];
-}
-
 /**
- * Monta o catálogo da conversa. É puro (registry, histórico e corte entram, o mesmo catálogo sai), por isso é o MESMO em toda etapa e rodada enquanto nada novo chega.
- * - BOT (o registry tem `abrir_grupo`): a lista fixa de `botCatalogNames`, sem opcional publicada; `history`, `droppable` e o corte da compactação não se aplicam. `mostUsed` é a parte variável.
- * - CHAT GERAL (phase 12, F2): as portas, as core e a união das seleções de `discover_tools`; uma ferramenta nova entra sempre no fim; `names` fora do registry (pesquisa na web desligada) não aparecem e voltam
- *   ao lugar de origem se o registry voltar a ter a ferramenta. `droppable` diz, por ferramenta, se o orçamento pode retirá-la nesta preparação: ver `selectedBeforeCut` (só o que a compactação já deixou
- *   para trás) ou `() => true` na recarga depois da recusa do provedor e nas redes de segurança contra CONTEXT_TOO_LARGE (exceção aceita pelo dono em 18/10/2026), que descarregam todas as opcionais só daquele
- *   pedido. Core e portas nunca são candidatas.
- * Handlers originais continuam registrados: a publicação é exposição, não permissão.
+ * O campo `tools` do pedido: a lista fixa de `botCatalogNames` (portas e mais usadas), na ordem dela. É puro (registry e `mostUsed` entram, o mesmo catálogo sai), por isso é
+ * o MESMO em toda etapa e rodada até a conversa esfriar ou a próxima compactação aplicada, que recalculam `mostUsed`. Handlers originais continuam registrados: publicar é exposição, não permissão.
  */
-export function selectCatalog(registry: ReadonlyMap<string, ToolHandler>, history: ToolSelectionHistory, droppable: (lastSelectedId: string) => boolean, mostUsed: readonly string[] = []): CatalogPlan {
-  if (registry.has(ABRIR_GRUPO)) return { fixed: botCatalogNames(registry, mostUsed).map((name) => registry.get(name)!.definition), optional: [], droppable: [] };
-  const bootstrap = [registry.get(DISCOVER_TOOLS), registry.get(READ_ACTIVITY)].filter((tool): tool is ToolHandler => tool !== undefined);
-  const core = [...registry.values()].filter((tool) => !RESERVED_RUNTIME_TOOLS.has(tool.definition.name) && tool.core === true);
-  const optional = history.names.flatMap((name) => {
-    const tool = registry.get(name);
-    return tool && !RESERVED_RUNTIME_TOOLS.has(name) && tool.core !== true ? [{ definition: tool.definition, id: history.lastSelectedId.get(name)! }] : [];
-  });
-  return {
-    fixed: [...bootstrap, ...core].map((tool) => tool.definition),
-    optional: optional.map((entry) => entry.definition),
-    droppable: optional.filter((entry) => droppable(entry.id)).sort((a, b) => Number(BigInt(a.id) - BigInt(b.id))).map((entry) => entry.definition),
-  };
+export function catalogDefinitions(registry: ReadonlyMap<string, ToolHandler>, mostUsed: readonly string[] = []): ToolHandler['definition'][] {
+  return botCatalogNames(registry, mostUsed).map((name) => registry.get(name)!.definition);
 }

@@ -7,18 +7,16 @@
 // - a retomada nunca precisa de "offset" de texto: a linha já traz o texto completo até agora.
 // ponytail: eventos nunca são apagados e o SSE consulta o banco a cada 500 ms (ver API). Acrescentar um job de limpeza de
 // eventos antigos e trocar a consulta periódica por LISTEN/NOTIFY se o volume ou o número de abas abertas crescer.
-import type { DraftEvent, MessageView, PathEvent, RunView, ObjectiveView, ContextState } from '@aion/shared';
+import type { DraftEvent, MessageView, RunView, ContextState } from '@aion/shared';
 import { readContextState } from './context-state';
 import type { Pool, Queryable } from '../db/pool';
-import { readBotObjective } from '../bots/objectives';
 import { readDraftById } from './complements';
 import { MESSAGE_COLUMNS, RUN_COLUMNS, readMessageViews, readRunViews, type MessageRow, type RunRow } from './views';
 
 /**
- * draft (phase 4, F5): o rascunho devolvido da conversa mudou ou deixou de existir; `ref` é o id dele. path (phase 4, F1 a F4): o caminho ativo da
- * sessão mudou; `ref` é sempre 0 (eventos seguidos viram um só) e a tela relê o snapshot. Nenhum dos dois é novidade nem aviso.
+ * draft (phase 4, F5): o rascunho devolvido da conversa mudou ou deixou de existir; `ref` é o id dele. Não é novidade nem aviso.
  */
-export type ConversationEventKind = 'message' | 'run' | 'draft' | 'path' | 'objective' | 'context';
+export type ConversationEventKind = 'message' | 'run' | 'draft' | 'context';
 
 /** Registra que uma linha mudou. Aceita o pool ou uma transação, para o evento nascer junto da mudança. */
 export async function recordConversationEvent(
@@ -50,8 +48,6 @@ export type ConversationUpdate = { id: string } & (
   | { event: 'message'; data: MessageView }
   | { event: 'run'; data: RunView }
   | { event: 'draft'; data: DraftEvent }
-  | { event: 'path'; data: PathEvent }
-  | { event: 'objective'; data: ObjectiveView | null }
   | { event: 'context'; data: ContextState }
 );
 
@@ -74,7 +70,7 @@ export async function readConversationUpdates(
   /** Relógio do serviço: decide se o rascunho devolvido ainda vale (24 horas). */
   now: Date = new Date(),
 ): Promise<{ updates: ConversationUpdate[]; cursor: string }> {
-  const changed = await db.query<{ id: string; kind: ConversationEventKind; ref: string }>(
+  const changed = await db.query<{ id: string; kind: ConversationEventKind | 'objective'; ref: string }>(
     `SELECT max(id)::text AS id, kind, ref::text AS ref
      FROM conversation_events
      WHERE conversation_id = $1 AND id > $2
@@ -105,8 +101,6 @@ export async function readConversationUpdates(
     if (row.kind === 'draft') drafts.set(row.ref, { id: row.ref, draft: await readDraftById(db, conversationId, row.ref, now) });
   }
 
-  const bot = changed.rows.some((row) => row.kind === 'objective') ? (await db.query<{ bot_id: string | null }>('SELECT bot_id FROM conversations WHERE id=$1', [conversationId])).rows[0]?.bot_id : null;
-  const objective = bot ? await readBotObjective(db, bot) : null;
   const context = changed.rows.some((row) => row.kind === 'context') ? await readContextState(db, conversationId) : undefined;
   const updates: ConversationUpdate[] = [];
   for (const row of changed.rows) {
@@ -117,11 +111,10 @@ export async function readConversationUpdates(
           ? withData(row.id, 'run', runById.get(row.ref))
           : row.kind === 'context'
             ? withData(row.id, 'context', context)
-          : row.kind === 'objective'
-            ? withData(row.id, 'objective', objective)
-          : row.kind === 'path'
-            ? withData(row.id, 'path', {})
-            : withData(row.id, 'draft', drafts.get(row.ref));
+          : row.kind === 'draft'
+            ? withData(row.id, 'draft', drafts.get(row.ref))
+            // Eventos antigos sem tela (`objective`, do objetivo que virou a Alma, e `path`, das versões do Chat geral): ficam no banco e não viram atualização.
+            : null;
     if (update) updates.push(update);
   }
   return { updates, cursor: changed.rows[changed.rows.length - 1]?.id ?? afterId };

@@ -2,7 +2,7 @@
 
 // Seletor de modelo (F8, design "Seletor de modelo"; phase 17, UI-05): popover de 340 px no desktop e drawer inferior de 70 dvh em 375 px, com busca, chips de provedor, Favoritos, Recentes, um grupo
 // recolhível por provedor, selo do teste, preço, visão e effort de cada modelo e o controle de effort (barra com etapas) na base. É o mesmo componente no editor do bot (T5), na caixa de mensagem
-// da conversa (T6) e no chat geral (T12): quem o usa entrega o gatilho (qualquer botão) como filho e recebe a escolha por `onChange`.
+// da conversa (T6): quem o usa entrega o gatilho (qualquer botão) como filho e recebe a escolha por `onChange`.
 //
 // O que a tela mostra (A25 a A29):
 // - chips "Todos", "Anthropic" e "OpenCode Go" abaixo da busca (só com mais de um provedor na lista) que filtram tudo por provedor;
@@ -42,6 +42,7 @@ import { setModelFavorite, testModel } from './models-api';
 import { EffortControl } from './effort-control';
 import { GROUP_LIST_NAMES, PRICE_HINT, PROVIDER_LABELS, UNAVAILABLE_REASON, buildSections, chipProviders, hasEffort, hasVision, modelFullName, modelName, priceLabel, providerLabelOf } from './model-label';
 import { useModels, type ModelsState } from './use-models';
+import { useSettingsHref } from '@/components/settings/use-settings-href';
 
 /** Escolha do dono: modelo (nulo = sem modelo padrão) e effort (nulo = padrão do modelo). */
 export interface ModelChoice {
@@ -200,6 +201,7 @@ function ListSkeleton() {
 }
 
 function ListError({ state, onRetry }: { state: Extract<ModelsState, { status: 'error' }>; onRetry: () => void }) {
+  const settingsHref = useSettingsHref();
   return (
     <div className="flex flex-col items-start gap-3 p-4">
       <p role="alert" className="text-sm text-danger">
@@ -207,7 +209,7 @@ function ListError({ state, onRetry }: { state: Extract<ModelsState, { status: '
       </p>
       {state.notConfigured ? (
         <Button asChild variant="secondary" size="sm">
-          <Link href="/configuracoes/conexoes">Abrir Conexões</Link>
+          <Link href={settingsHref('conexoes')} scroll={false}>Abrir Conexões</Link>
         </Button>
       ) : (
         <Button variant="secondary" size="sm" onClick={onRetry}>

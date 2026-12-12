@@ -8,6 +8,7 @@
 // no projeto `chromium-models`, depois do de bots (ver playwright.config.ts). O limite é de 10 testes por minuto na API:
 // o arquivo inteiro faz 6 testes reais (o erro de limite do último teste é simulado no navegador). Os resultados de teste
 // persistem no banco da pilha: rodar de novo contra a MESMA pilha (reuseExistingServer) exige uma pilha nova.
+import { randomUUID } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
@@ -46,6 +47,20 @@ const favoriteModels = (page: Page) => picker(page).getByRole('list', { name: 'F
 const rowOf = (list: Locator, id: string) => list.getByRole('button', { name: new RegExp(`^${id.replace('.', '\\.')}( |$)`) });
 const toast = (page: Page, text: string) => page.getByText(text, { exact: true }).first();
 
+/**
+ * Abre o editor de um agente novo sem modelo próprio (criado pela API com nome exclusivo, porque cada teste cria o seu): o editor é só de edição, e o seletor de
+ * modelo mora nele.
+ * Devolve o id do agente.
+ */
+async function openBlankEditor(page: Page): Promise<string> {
+  const headers = await apiHeaders(page);
+  const created = await page.context().request.post(`${ORIGIN}/api/bots`, { headers, data: { name: `Seletor ${randomUUID().slice(0, 8)}`, color: '#60A5FA' } });
+  expect(created.status(), 'criar o agente do editor').toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  await page.goto(`/bots/${id}/editar`);
+  return id;
+}
+
 async function openPicker(page: Page) {
   await modelButton(page).click();
   await expect(picker(page)).toBeVisible();
@@ -77,7 +92,7 @@ test.describe('seletor de modelo no desktop (1440 × 900)', () => {
     const tests = watchTests(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
 
-    await page.goto('/bots/novo');
+    botId = await openBlankEditor(page);
     await expect(modelButton(page)).toBeEnabled();
     await expect(modelButton(page)).toHaveAccessibleName('Modelo padrão Sem modelo padrão');
 
@@ -206,8 +221,7 @@ test.describe('seletor de modelo no desktop (1440 × 900)', () => {
     // Salvar: o bot guarda modelo e effort, e o editor os mostra de volta.
     await page.getByLabel('Nome', { exact: true }).fill('Com modelo');
     await page.getByRole('button', { name: 'Salvar' }).click();
-    await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
-    botId = page.url().split('/').pop() ?? '';
+    await expect(page).toHaveURL(`/bots/${botId}`);
     const saved = await page.evaluate((id) => fetch(`/api/bots/${id}`).then((response) => response.json()), botId);
     expect(saved).toMatchObject({ model: 'opencode/glm-5.1', effort: 'medium' });
     await page.goto(`/bots/${botId}/editar`);
@@ -219,7 +233,7 @@ test.describe('seletor de modelo no desktop (1440 × 900)', () => {
     const problems = watchPage(page);
     const tests = watchTests(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
-    await page.goto('/bots/novo');
+    await openBlankEditor(page);
     await openPicker(page);
 
     // Limite de testes simulado no navegador (o real já foi provado na API): nada é aplicado.
@@ -251,7 +265,7 @@ test.describe('seletor de modelo no mobile (375 × 812)', () => {
     const problems = watchPage(page);
     const tests = watchTests(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
-    await page.goto('/bots/novo');
+    await openBlankEditor(page);
     await expectNoHorizontalScroll(page);
 
     // Erro ao carregar a lista (provedor indisponível): mensagem e saída "Tentar novamente".
@@ -394,7 +408,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
     const setup = await apiHeaders(page);
     expect((await page.context().request.patch(`${ORIGIN}/api/models/favorite`, { headers: setup, data: { model: 'opencode/glm-5.1', favorite: true } })).status()).toBe(200);
     try {
-      await page.goto('/bots/novo');
+      await openBlankEditor(page);
       await expect(modelButton(page)).toBeEnabled();
       await openPicker(page);
 
@@ -504,7 +518,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
     const HAIKU = 'anthropic/claude-haiku-5-5';
     const hide = async (model: string, hidden: boolean) => expect((await request.patch(`${ORIGIN}/api/models/hidden`, { headers, data: { model, hidden } })).status()).toBe(200);
     try {
-      const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Bot Claude'), color: '#60A5FA', instructions: '', model: HAIKU, effort: null, stepLimit: 25 } });
+      const created = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Bot Claude'), color: '#60A5FA', model: HAIKU, effort: null, stepLimit: 25 } });
       expect(created.status(), await created.text()).toBe(201);
       const { id } = (await created.json()) as { id: string };
       const field = (target: Page) => target.getByRole('textbox', { name: 'Mensagem', exact: true });
@@ -535,7 +549,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
       await hide('anthropic/claude-opus-5-5', false);
 
       // A26: o modelo que acabou de rodar entra em Recentes, com o nome completo.
-      await page.goto('/bots/novo');
+      await openBlankEditor(page);
       await modelButton(page).click();
       await expect(picker(page).getByRole('heading', { name: 'Recentes' })).toBeVisible();
       await expect(rowOf(picker(page).getByRole('list', { name: 'Recentes' }), 'anthropic/Claude Haiku 5.5')).toBeVisible();
@@ -546,7 +560,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
       await field(page).fill('[sem-saldo] escreva algo');
       await field(page).press('Enter');
       await expect(page.getByText('Créditos da Anthropic esgotados.').first()).toBeVisible();
-      await page.goto('/bots/novo');
+      await openBlankEditor(page);
       await modelButton(page).click();
       const sonnet = rowOf(groupOf(page, 'Anthropic'), 'Claude Sonnet 5.5');
       await expect(sonnet).toContainText('Indisponível');
@@ -585,7 +599,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
       await field(page).fill('Agora com saldo');
       await field(page).press('Enter');
       await expect(page.getByText('Resposta: Agora com saldo')).toBeVisible();
-      await page.goto('/bots/novo');
+      await openBlankEditor(page);
       await modelButton(page).click();
       await expect(rowOf(groupOf(page, 'Anthropic'), 'Claude Sonnet 5.5')).not.toContainText('Indisponível');
       await expect(rowOf(groupOf(page, 'Anthropic'), 'Claude Sonnet 5.5')).not.toHaveAttribute('aria-disabled', 'true');
@@ -602,7 +616,7 @@ test.describe('seletor com dois provedores (375 × 812)', () => {
     await ensureCredential(page, 'provider', PROVIDER_KEY);
     await ensureCredential(page, 'anthropic', ANTHROPIC_KEY);
     try {
-      await page.goto('/bots/novo');
+      await openBlankEditor(page);
       await modelButton(page).click();
       await expect(picker(page)).toBeVisible();
       await expect(groupOf(page, 'Anthropic')).toBeVisible();

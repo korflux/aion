@@ -159,8 +159,8 @@ export function echoResult(n: number, chars: number): string {
 }
 
 /**
- * A ferramenta que o bot da sonda chama. Interna, sem efeito externo e sem aprovação (como as ferramentas internas do produto); `core: true` a publica no catálogo
- * do modelo sem `discover_tools`. Validação manual dos argumentos (o pacote `tests` não depende de zod): o modelo manda o `n` como número ou texto de dígitos.
+ * A ferramenta que o bot da sonda chama. Interna, sem efeito externo e sem aprovação (como as ferramentas internas do produto); fica fora da lista fixa do bot e o modelo
+ * a alcança pela árvore ou pelo nome. Validação manual dos argumentos (o pacote `tests` não depende de zod): o modelo manda o `n` como número ou texto de dígitos.
  */
 function echoTool(resultChars: number): ToolHandler {
   return {
@@ -170,7 +170,6 @@ function echoTool(resultChars: number): ToolHandler {
       parameters: { type: 'object', properties: { n: { type: 'integer', minimum: 1, description: 'Número desta chamada, a partir de 1.' } }, required: ['n'], additionalProperties: false },
     },
     external: false,
-    core: true,
     prepare(rawArguments) {
       let parsed: unknown;
       try { parsed = JSON.parse(rawArguments); } catch { throw new ToolFailure('Os argumentos não são um JSON válido.'); }
@@ -440,7 +439,7 @@ export async function runProbe(options: ProbeOptions, { adminUrl, apiKey, emit =
     await credentials.save('provider', apiKey, { ip: '127.0.0.1', userAgent: 'validate-compaction' });
     const tested = await models.test(ENGINE_MODEL);
     if (tested.test?.status !== 'ok') throw new ProbeError('COMPACTION_MODEL_UNAVAILABLE');
-    const bot = await bots.create({ name: 'Sonda de compactação', color: '#60A5FA', instructions: '', model: ENGINE_MODEL, effort: null, stepLimit: BOT_STEP_LIMIT }, { ip: '127.0.0.1', userAgent: 'validate-compaction' });
+    const bot = await bots.create({ name: 'Sonda de compactação', color: '#60A5FA', model: ENGINE_MODEL, effort: null, stepLimit: BOT_STEP_LIMIT }, { ip: '127.0.0.1', userAgent: 'validate-compaction' });
     // Tempos curtos de despacho; o teto de tempo ativo é elevado (ver ENGINE_MAX_ACTIVE_MS). O catálogo é só o eco (mais as portas reservadas do motor).
     engine = new RunEngine({ pool, credentials, provider, models, logger, tools: [echoTool(options.resultChars)], coreCatalog: false, config: { pollMs: 100, maxActiveMs: ENGINE_MAX_ACTIVE_MS } });
     const runId = (await conversations.send(bot.id, PROBE_PROMPT.replaceAll('CALLS', String(options.calls)))).id;

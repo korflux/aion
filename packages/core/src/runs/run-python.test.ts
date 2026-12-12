@@ -9,7 +9,6 @@
 import { conversationSnapshotSchema, tableCreateSchema, type Bot, type PythonDetail } from '@aion/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it,vi } from 'vitest';
 import { AttachmentService } from '../attachments/service';
-import { GeneralChatService } from '../general-chat/service';
 import { createLogger } from '../logging';
 import { PythonSandboxClient } from '../python/client';
 import { JPEG_FIXTURE, pdfFixture, pngFixture, xlsxFixture } from '../testing/attachment-fixtures';
@@ -85,7 +84,7 @@ describe('run_python: oferta condicional e sandbox indisponível', () => {
     }
   });
 
-  it('com a configuração: run_python existe no bot (grupo ferramentas/python), no Chat geral (índice de discover_tools) e na rotina', async () => {
+  it('com a configuração: run_python existe no bot (grupo ferramentas/python) e na rotina', async () => {
     const sandbox = await startFakeSandbox();
     const world = await createRunsWorld({ webSearch: true, python: { url: sandbox.url, token: sandbox.token } });
     try {
@@ -101,16 +100,6 @@ describe('run_python: oferta condicional e sandbox indisponível', () => {
       // é livre, o efeito é este: o sistema cita a ferramenta SÓ com o sandbox configurado (sem ele, o teste anterior prova que o pedido inteiro não fala de Python).
       expect((world.conversationRequests().at(-1)?.body as { messages: { content: string }[] }).messages[0]!.content).toContain(RUN_PYTHON_TOOL);
 
-      const chat = new GeneralChatService({ pool: world.pool });
-      const session = await chat.create();
-      await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-      const chatRun = (await world.conversations.send({ sessionId: session.id }, pythonMarker({ code: 'print(1)' }))).id;
-      await world.waitForStatus(chatRun, 'completed');
-      expect(toolNames(world.conversationRequests().at(-1))).toEqual(['discover_tools', 'read_activity']);
-      expect(JSON.stringify(world.conversationRequests().at(-1)?.body)).toContain('run_python:');
-      expect(JSON.stringify(world.conversationRequests().at(-1)?.body)).not.toContain('table_list:');
-      expect((world.conversationRequests().at(-1)?.body as { messages: { content: string }[] }).messages[0]!.content).toContain(RUN_PYTHON_TOOL);
-      expect((await pythonActivities(world, chatRun)).map((row) => row.status)).toEqual(['completed']);
 
       const routine = await world.routines.create(
         { name: 'Cálculo', botId: bot.id, instruction: pythonMarker({ code: 'print(2)' }), schedule: { type: 'daily', times: ['07:00'] }, timezone: 'America/Sao_Paulo', startsAt: null, endsAt: null, maxRuns: null },
@@ -119,7 +108,7 @@ describe('run_python: oferta condicional e sandbox indisponível', () => {
       const routineRun = (await world.routines.runNow(routine.id, ORIGIN)).id;
       await world.waitForStatus(routineRun, 'completed');
       expect((await pythonActivities(world, routineRun)).map((row) => row.status)).toEqual(['completed']);
-      expect(sandbox.requests.map((request) => request.code)).toEqual(['print(1)', 'print(2)']);
+      expect(sandbox.requests.map((request) => request.code)).toEqual(['print(2)']);
     } finally {
       await world.cleanup();
       await sandbox.stop();

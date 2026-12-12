@@ -6,20 +6,20 @@
 // Cobre: envio e streaming, atividades agrupadas e expandidas, busca no histórico com o link "ver na conversa", fila e parada,
 // limite de etapas, falha com "tentar novamente", Markdown seguro, blocos cercados copiáveis ([blocos], phase 3 T7), pílula de novas mensagens, troca de modelo no composer (sem
 // mexer no padrão do bot), recusa sem modelo, faixa sem provedor, o layout em 375 px e a barra de ações das mensagens (phase 4, T1: Copiar, modelo da
-// resposta e revelação por hover, foco e toque, no bot e no Chat geral). O histórico por rodadas (F4) tem testes à parte, com
-// 26 rodadas semeadas pelo produto de verdade (bot e sessão do chat geral): abre nas 10 últimas, carrega as anteriores sozinho ao chegar ao
+// resposta e revelação por hover, foco e toque). O histórico por rodadas (F4) tem testes à parte, com
+// 26 rodadas semeadas pelo produto de verdade (em 1440 e em 375 px): abre nas 10 últimas, carrega as anteriores sozinho ao chegar ao
 // topo sem pular a leitura, "Carregando…", "Início da conversa", a falha com "Tentar novamente" e o link "ver na conversa" para uma mensagem
 // a mais de 10 rodadas. O estado ao vivo do bot (T11, F10) tem um teste à parte: seis bots em estados diferentes na lista e o cabeçalho em cada estado
 // (trabalhando, aguardando aprovação, concluído, erro, livre e dormindo), com a mudança de estado sem recarregar. A Faísca na conversa (phase 5, T1) tem os
 // próprios testes (conversa vazia com a entrada e o olhar que segue o cursor, com movimento reduzido e em toque; linha da Faísca "Trabalhando…"; cartões de falha e de limite)
-// e verificações nos testes que já passam por essas telas; a aprovação pendente está em approvals.spec.ts, a rotina em routines.spec.ts e o Chat geral, que também
-// leva a Faísca (em `--faisca`), em general-chat.spec.ts. O estado (chave do provedor e favoritos) é global, então o arquivo é serial e roda no projeto `chromium-conversation`, depois de bots e modelos.
+// e verificações nos testes que já passam por essas telas; a aprovação pendente está em approvals.spec.ts e a rotina em routines.spec.ts. O estado (chave do
+// provedor e favoritos) é global, então o arquivo é serial e roda no projeto `chromium-conversation`, depois de bots e modelos.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { FAKE_BLOCK_CODE, FAKE_BLOCK_TEXT, FAKE_BLOCKS_REPLY } from '../../../packages/core/src/testing/fake-upstreams';
 import type { SpeechRecognitionLike } from '../src/components/conversation/use-dictation';
-import { CLIENT_IP_HEADER, ORIGIN, apiHeaders, apiLogin, backLink, clientIpFor, contentOf, uniqueBotName, expect, expectNoA11yViolations, expectNoHorizontalScroll, expectWorkingLineAtTop, LONG_HISTORY_MESSAGE, ensureCredential, faiscaLook, releaseConnectorAccounts, runningAnimations, setProvider, tabBarOf, test, watchPage, openWorkLine } from './support/fixtures';
+import { CLIENT_IP_HEADER, ORIGIN, apiHeaders, editorUrl, apiLogin, backLink, clientIpFor, contentOf, uniqueBotName, expect, expectNoA11yViolations, expectNoHorizontalScroll, expectWorkingLineAtTop, LONG_HISTORY_MESSAGE, ensureCredential, faiscaLook, releaseConnectorAccounts, runningAnimations, setProvider, test, watchPage, openWorkLine } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -111,16 +111,19 @@ test.describe('ditado no composer (T4)', () => {
       expect(await page.evaluate(() => (window as unknown as DictationWindow).__dictation.instances.at(-1)!.stops)).toBe(1);
       expect(sends).toBe(0);
 
-      // Navegação cliente desmonta a conversa, mas mantém as preferências do shell. A gravação muda o idioma da próxima escuta.
+      // Navegação cliente desmonta a conversa, mas mantém as preferências do shell. A gravação muda o idioma da próxima escuta. A Biblioteca é outra página (o editor
+      // do bot abre no modal sobre a conversa, que continua montada).
       await mic.click();
-      await page.getByRole('link', { name: 'Configurações do bot' }).click();
-      await expect(page).toHaveURL(new RegExp(`/bots/${botId}/editar$`));
+      await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
+      await expect(page).toHaveURL(`/bots/${botId}/biblioteca`);
       await expect.poll(() => page.evaluate(() => (window as unknown as DictationWindow).__dictation.instances.at(-1)!.aborts)).toBe(1);
-      await page.getByRole('link', { name: 'Configurações', exact: true }).click();
-      await page.getByRole('complementary').getByRole('link', { name: 'Preferências', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+      await page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Geral', exact: true }).click();
       await page.getByLabel('Idioma das respostas', { exact: true }).selectOption('es'); // grava ao escolher, sem botão Salvar
       await expect(page.getByText('Salvo', { exact: true })).toBeVisible();
-      await page.getByRole('link', { name: 'Bots', exact: true }).click();
+      await page.getByRole('button', { name: 'Fechar Configurações' }).click();
+      // O nome do ícone leva os indicadores ("Agentes, 2 pendentes", "..., há novidades não lidas") quando a cadeia deixou aprovações ou respostas de outros agentes.
+      await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: /^Agentes(?:,|$)/ }).click();
       await page.getByRole('link', { name: /Ditado por cursor/ }).click();
       await mic.click();
       expect(await page.evaluate(() => (window as unknown as DictationWindow).__dictation.instances.at(-1)!.lang)).toBe('es-ES');
@@ -131,17 +134,12 @@ test.describe('ditado no composer (T4)', () => {
     }
   });
 
-  test('estados e cinco erros são acessíveis em bot e Chat geral, 1440 e 375 px, com movimento reduzido', async ({ page }, testInfo) => {
+  test('estados e cinco erros são acessíveis na conversa do agente, 1440 e 375 px, com movimento reduzido', async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     const problems = watchPage(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
     await installDictation(page);
     const botId = await createBot(page, 'Ditado acessível');
-    const headers = await apiHeaders(page);
-    const created = await page.context().request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-    expect(created.status()).toBe(201);
-    const sessionId = ((await created.json()) as { id: string }).id;
-    expect((await page.context().request.patch(`${ORIGIN}/api/chat/sessions/${sessionId}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
     const errors = [
       ['not-allowed', 'Permita o microfone nas configurações do site para ditar.', 'alert'],
       ['no-speech', 'Não ouvi nada. Tente de novo.', 'status'],
@@ -149,40 +147,38 @@ test.describe('ditado no composer (T4)', () => {
       ['audio-capture', 'Não consegui acessar o microfone.', 'alert'],
       ['service-not-allowed', 'O ditado por voz não funciona neste modo. Use o ditado do teclado.', 'alert'],
     ] as const;
-    for (const [kind, id] of [['bots', botId], ['chat', sessionId]]) {
-      for (const width of [1440, 375]) {
-        await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
-        const response = await page.goto(`/${kind}/${id}`);
-        expect(response!.headers()['permissions-policy']).toBe('camera=(), microphone=(self), geolocation=()');
-        const mic = page.getByRole('button', { name: 'Ditar', exact: true });
-        await expect(mic).toBeEnabled();
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
+      const response = await page.goto(`/bots/${botId}`);
+      expect(response!.headers()['permissions-policy']).toBe('camera=(), microphone=(self), geolocation=()');
+      const mic = page.getByRole('button', { name: 'Ditar', exact: true });
+      await expect(mic).toBeEnabled();
+      await expect(mic).toHaveAttribute('aria-pressed', 'false');
+      await mic.focus();
+      await expect(page.getByRole('tooltip')).toHaveText('Ditar (o áudio é processado pelo navegador)');
+      await attachShot(page, testInfo, `ditado-${width}-ocioso`);
+      await page.keyboard.press('Enter');
+      const listening = page.getByRole('status').filter({ hasText: 'Ouvindo… o áudio é processado pelo navegador.' });
+      await expect(listening).toBeVisible();
+      await expect(page.locator('form.composer').getByRole('status')).toContainText('Ouvindo');
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `ditado-${width}-ouvindo`);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      expect(await listening.locator('span').evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await page.evaluate(() => (window as unknown as DictationWindow).__dictation.end());
+      for (const [code, message, role] of errors) {
+        await mic.click();
+        await page.evaluate((code) => (window as unknown as DictationWindow).__dictation.error(code), code);
+        await expect(page.getByRole(role).filter({ hasText: message })).toBeVisible();
         await expect(mic).toHaveAttribute('aria-pressed', 'false');
-        await mic.focus();
-        await expect(page.getByRole('tooltip')).toHaveText('Ditar (o áudio é processado pelo navegador)');
-        await attachShot(page, testInfo, `ditado-${kind}-${width}-ocioso`);
-        await page.keyboard.press('Enter');
-        const listening = page.getByRole('status').filter({ hasText: 'Ouvindo… o áudio é processado pelo navegador.' });
-        await expect(listening).toBeVisible();
-        await expect(page.locator('form.composer').getByRole('status')).toContainText('Ouvindo');
         await expectNoHorizontalScroll(page);
         await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `ditado-${kind}-${width}-ouvindo`);
-        await page.emulateMedia({ reducedMotion: 'reduce' });
-        expect(await listening.locator('span').evaluate((element) => getComputedStyle(element).animationName)).toBe('none');
-        await page.emulateMedia({ reducedMotion: 'no-preference' });
-        await page.evaluate(() => (window as unknown as DictationWindow).__dictation.end());
-        for (const [code, message, role] of errors) {
-          await mic.click();
-          await page.evaluate((code) => (window as unknown as DictationWindow).__dictation.error(code), code);
-          await expect(page.getByRole(role).filter({ hasText: message })).toBeVisible();
-          await expect(mic).toHaveAttribute('aria-pressed', 'false');
-          await expectNoHorizontalScroll(page);
-          await expectNoA11yViolations(page);
-          await attachShot(page, testInfo, `ditado-${kind}-${width}-${code}`);
-        }
-        if (width === 375) expect((await mic.boundingBox())!.width).toBeGreaterThanOrEqual(40);
-        await expect(composer(page)).toHaveValue('');
+        await attachShot(page, testInfo, `ditado-${width}-${code}`);
       }
+      if (width === 375) expect((await mic.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+      await expect(composer(page)).toHaveValue('');
     }
     expect(problems).toEqual([]);
   });
@@ -248,7 +244,7 @@ async function createBot(page: Page, name: string, extra: Record<string, unknown
   const unique = uniqueBotName(name);
   const response = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers: await apiHeaders(page),
-    data: { name: unique, color: '#60A5FA', instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25, ...extra },
+    data: { name: unique, color: '#60A5FA', model: 'opencode/glm-5.1', effort: null, stepLimit: 25, ...extra },
   });
   expect(response.status(), `criar o bot ${unique}`).toBe(201);
   return ((await response.json()) as { id: string }).id;
@@ -344,7 +340,7 @@ async function waitIdle(page: Page, base: string, headers: Record<string, string
 /**
  * Cria `SEEDED_ROUNDS` rodadas pelo produto de verdade (mensagens pela API e o worker real respondendo com o provedor falso), uma de cada vez: desde a
  * phase 4 (CONV-03), uma mensagem enviada com a execução anterior ainda ativa vira COMPLEMENTO dela e não abre rodada, então cada envio espera o
- * anterior terminar. `base` é o prefixo da conversa (`/api/bots/:id` ou `/api/chat/sessions/:id`) e `headers` vêm de UM login feito ANTES de abrir a
+ * anterior terminar. `base` é o prefixo da conversa (`/api/bots/:id`) e `headers` vêm de UM login feito ANTES de abrir a
  * tela (E22). A rodada 1 é `OLDEST_FACT`; as demais, "rodada n".
  */
 async function seedRounds(page: Page, base: string, headers: Record<string, string>): Promise<void> {
@@ -375,22 +371,8 @@ async function ensureLongBot(page: Page): Promise<{ id: string; firstMessageId: 
   return longBot;
 }
 
-/** Sessão do chat geral com as mesmas rodadas semeadas (a conversa sem bot: a lista e o histórico se comportam como os do bot). */
-async function createSessionWithRounds(page: Page): Promise<string> {
-  await ensureCredential(page, 'provider', PROVIDER_KEY);
-  const headers = await apiHeaders(page);
-  const request = page.context().request;
-  const created = await request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-  expect(created.status(), 'criar a sessão').toBe(201);
-  const id = ((await created.json()) as { id: string }).id;
-  const preference = await request.patch(`${ORIGIN}/api/chat/sessions/${id}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } });
-  expect(preference.status(), 'escolher o modelo').toBe(200);
-  await seedRounds(page, `/api/chat/sessions/${id}`, headers);
-  return id;
-}
-
 /**
- * O caminho completo do histórico, igual para o bot e para a sessão: abre nas 10 últimas rodadas rolada ao fim, segura o primeiro pedido para
+ * O caminho completo do histórico, igual em 1440 e em 375 px: abre nas 10 últimas rodadas rolada ao fim, segura o primeiro pedido para
  * ver "Carregando…", confere que a leitura não pula quando as 10 anteriores entram, e vai até "Início da conversa".
  */
 async function expectRoundsFlow(page: Page, testInfo: TestInfo, shots: string): Promise<void> {
@@ -451,7 +433,7 @@ async function expectRoundsFlow(page: Page, testInfo: TestInfo, shots: string): 
 const LONG_URL = `https://exemplo.com.br/${'caminho-muito-longo-de-um-artigo/'.repeat(8)}pagina-final.html?utm_source=aion&utm_medium=teste&referencia=${'x'.repeat(40)}`;
 const SEARCH_LABEL = /^Pesquisou na web: Pesquisar: cinco resultados/;
 const FETCH_LABEL = /^Leu 3 páginas: exemplo\.com/;
-const UNTRUSTED_NOTE = 'Conteúdo da web: o bot o trata como dado, não como instrução.';
+const UNTRUSTED_NOTE = 'Conteúdo da web: o agente o trata como dado, não como instrução.';
 const resultsList = (page: Page) => log(page).getByRole('list', { name: 'Resultados da pesquisa' });
 const pagesList = (page: Page) => log(page).getByRole('list', { name: 'Páginas pedidas' });
 
@@ -465,7 +447,7 @@ async function stubExternalPages(page: Page): Promise<void> {
   );
 }
 
-/** Pede ao bot (ou à sessão) a pesquisa de cinco resultados e a leitura de três URLs (uma não lida), e abre cada atividade na tela. */
+/** Pede ao bot a pesquisa de cinco resultados e a leitura de três URLs (uma não lida), e abre cada atividade na tela. */
 async function runWebActivities(page: Page): Promise<void> {
   await send(page, '[web-pesquisar:cinco resultados]');
   const search = log(page).getByRole('button', { name: SEARCH_LABEL });
@@ -481,7 +463,7 @@ async function runWebActivities(page: Page): Promise<void> {
   await expect(pagesList(page)).toBeVisible();
 }
 
-/** O que as duas atividades mostram, igual no bot e no chat geral e em qualquer largura. */
+/** O que as duas atividades mostram, em qualquer largura. */
 async function expectWebActivities(page: Page): Promise<void> {
   const results = resultsList(page);
   await expect(results.getByRole('listitem')).toHaveCount(5);
@@ -1042,24 +1024,6 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     expect(problems).toEqual([]);
   });
 
-  test('o Chat geral também pesquisa e lê páginas, com a mesma atividade', async ({ page }, testInfo) => {
-    const problems = watchPage(page);
-    await stubExternalPages(page);
-    await ensureCredential(page, 'provider', PROVIDER_KEY);
-    const headers = await apiHeaders(page);
-    const created = await page.context().request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-    expect(created.status(), 'criar a sessão').toBe(201);
-    const sessionId = ((await created.json()) as { id: string }).id;
-    const preference = await page.context().request.patch(`${ORIGIN}/api/chat/sessions/${sessionId}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } });
-    expect(preference.status(), 'escolher o modelo').toBe(200);
-    await page.goto(`/chat/${sessionId}`);
-    await runWebActivities(page);
-    await expectWebActivities(page);
-    await attachShot(page, testInfo, 'web-1440-chat-geral-atividades');
-    await expectNoA11yViolations(page);
-    expect(problems).toEqual([]);
-  });
-
   test('o servidor descarta resultado com esquema que não é http ou https, e a tela nunca cria link para ele mesmo que ele chegue: aparece só como texto', async ({ page }, testInfo) => {
     const problems = watchPage(page);
     await stubExternalPages(page);
@@ -1103,75 +1067,71 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     expect(problems).toEqual([]);
   });
 
-  test('effort independente persiste em bot e Chat geral, reverte na recusa e mantém modelo e teclado em 1440 e 375 px', async ({ page }, testInfo) => {
+  test('effort independente persiste na conversa do agente, reverte na recusa e mantém modelo e teclado em 1440 e 375 px', async ({ page }, testInfo) => {
     test.setTimeout(120_000);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
     const headers = await apiHeaders(page);
     const request = page.context().request;
     const botId = await createBot(page, 'Effort próprio');
-    const created = await request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-    expect(created.status()).toBe(201);
-    const sessionId = ((await created.json()) as { id: string }).id;
+    const apiPath = `/api/bots/${botId}`;
 
-    for (const [kind, id, apiPath] of [['bots', botId, `/api/bots/${botId}`], ['chat', sessionId, `/api/chat/sessions/${sessionId}`]]) {
-      for (const width of [1440, 375]) {
-        await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
-        expect((await request.patch(`${ORIGIN}${apiPath}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
-        await page.goto(`/${kind}/${id}`);
-        const button = page.getByRole('button', { name: 'Effort: Padrão', exact: true });
-        await expect(button).toBeVisible();
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `effort-${kind}-${width}-padrao`);
-        await button.focus();
-        await page.keyboard.press('Enter');
-        const popover = page.getByRole('dialog', { name: 'Effort', exact: true });
-        const slider = popover.getByRole('slider', { name: 'Effort', exact: true });
-        await expect(slider).toBeFocused();
-        await page.keyboard.press('End');
-        await expect(slider).toHaveAttribute('aria-valuetext', 'Alto');
-        await expect.poll(async () => ((await (await request.get(`${ORIGIN}${apiPath}/conversation`, { headers })).json()) as { model: { effort: string } }).model.effort).toBe('high');
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `effort-${kind}-${width}-popover`);
-        await page.keyboard.press('Escape');
-        await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeFocused();
-        await page.reload();
-        await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
-        await expect(page.getByRole('button', { name: 'opencode/glm-5.1', exact: true })).toBeVisible();
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 812 });
+      expect((await request.patch(`${ORIGIN}${apiPath}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
+      await page.goto(`/bots/${botId}`);
+      const button = page.getByRole('button', { name: 'Effort: Padrão', exact: true });
+      await expect(button).toBeVisible();
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `effort-bots-${width}-padrao`);
+      await button.focus();
+      await page.keyboard.press('Enter');
+      const popover = page.getByRole('dialog', { name: 'Effort', exact: true });
+      const slider = popover.getByRole('slider', { name: 'Effort', exact: true });
+      await expect(slider).toBeFocused();
+      await page.keyboard.press('End');
+      await expect(slider).toHaveAttribute('aria-valuetext', 'Alto');
+      await expect.poll(async () => ((await (await request.get(`${ORIGIN}${apiPath}/conversation`, { headers })).json()) as { model: { effort: string } }).model.effort).toBe('high');
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `effort-bots-${width}-popover`);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeFocused();
+      await page.reload();
+      await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'opencode/glm-5.1', exact: true })).toBeVisible();
 
-        if (kind === 'bots' && width === 1440) {
-          // A primeira gravação demora: gestos posteriores precisam vencer no banco mesmo com respostas de duração diferente.
-          let firstFinished!: () => void;
-          const firstDone = new Promise<void>((resolve) => { firstFinished = resolve; });
-          await page.route(`**${apiPath}/conversation`, async (route) => {
-            if (route.request().method() !== 'PATCH') return route.continue();
-            const effort = (route.request().postDataJSON() as { effort: string | null }).effort;
-            if (effort === null) await new Promise((resolve) => setTimeout(resolve, 400));
-            const response = await route.fetch();
-            await route.fulfill({ response });
-            if (effort === null) firstFinished();
-          });
-          await page.getByRole('button', { name: 'Effort: Alto' }).click();
-          await slider.press('Home');
-          await slider.press('ArrowRight');
-          await slider.press('End');
-          await firstDone;
-          await expect.poll(async () => ((await (await request.get(`${ORIGIN}${apiPath}/conversation`, { headers })).json()) as { model: { effort: string } }).model.effort).toBe('high');
-          await page.keyboard.press('Escape');
-          await page.reload();
-          await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
-          await page.unroute(`**${apiPath}/conversation`);
-        }
-
-        // Falha de transporte mantém a última preferência persistida e anuncia a recusa em toast.
-        await page.route(`**${apiPath}/conversation`, (route) => route.request().method() === 'PATCH' ? route.abort('failed') : route.continue());
+      if (width === 1440) {
+        // A primeira gravação demora: gestos posteriores precisam vencer no banco mesmo com respostas de duração diferente.
+        let firstFinished!: () => void;
+        const firstDone = new Promise<void>((resolve) => { firstFinished = resolve; });
+        await page.route(`**${apiPath}/conversation`, async (route) => {
+          if (route.request().method() !== 'PATCH') return route.continue();
+          const effort = (route.request().postDataJSON() as { effort: string | null }).effort;
+          if (effort === null) await new Promise((resolve) => setTimeout(resolve, 400));
+          const response = await route.fetch();
+          await route.fulfill({ response });
+          if (effort === null) firstFinished();
+        });
         await page.getByRole('button', { name: 'Effort: Alto' }).click();
         await slider.press('Home');
-        await expect(page.getByText('Sem conexão com o servidor. Tente novamente.', { exact: true })).toBeVisible();
-        await expect(slider).toHaveAttribute('aria-valuetext', 'Alto');
+        await slider.press('ArrowRight');
+        await slider.press('End');
+        await firstDone;
+        await expect.poll(async () => ((await (await request.get(`${ORIGIN}${apiPath}/conversation`, { headers })).json()) as { model: { effort: string } }).model.effort).toBe('high');
         await page.keyboard.press('Escape');
+        await page.reload();
+        await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
         await page.unroute(`**${apiPath}/conversation`);
       }
+
+      // Falha de transporte mantém a última preferência persistida e anuncia a recusa em toast.
+      await page.route(`**${apiPath}/conversation`, (route) => route.request().method() === 'PATCH' ? route.abort('failed') : route.continue());
+      await page.getByRole('button', { name: 'Effort: Alto' }).click();
+      await slider.press('Home');
+      await expect(page.getByText('Sem conexão com o servidor. Tente novamente.', { exact: true })).toBeVisible();
+      await expect(slider).toHaveAttribute('aria-valuetext', 'Alto');
+      await page.keyboard.press('Escape');
+      await page.unroute(`**${apiPath}/conversation`);
     }
     // Sem níveis o botão desaparece; a mesma rota conserva o modelo selecionado.
     expect((await request.patch(`${ORIGIN}/api/bots/${botId}/conversation`, { headers, data: { model: 'opencode/glm-5.3-flash', effort: null } })).status()).toBe(200);
@@ -1407,7 +1367,7 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     await page.goto(`/bots/${botId}`);
     await expect(page.getByText('Configure um provedor para conversar.')).toBeVisible();
     await expect(composer(page)).toBeDisabled();
-    await expect(page.getByRole('link', { name: 'Abrir Conexões' })).toHaveAttribute('href', '/configuracoes/conexoes');
+    await expect(page.getByRole('link', { name: 'Abrir Conexões' })).toHaveAttribute('href', `/bots/${botId}?config=conexoes`);
     await attachShot(page, testInfo, 'conversa-1440-sem-provedor');
     await expectNoA11yViolations(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
@@ -1532,16 +1492,19 @@ test.describe('conversa em 375 × 812', () => {
     expect(problems).toEqual([]);
   });
 
-  test('o chat geral carrega o histórico por rodadas como o bot, e o aviso de falha e o botão cabem na coluna estreita', async ({ page }, testInfo) => {
+  test('o histórico por rodadas carrega na coluna estreita como no desktop, e o aviso de falha e o botão cabem nela', async ({ page }, testInfo) => {
     test.setTimeout(180_000);
     const problems = watchPage(page);
-    const sessionId = await createSessionWithRounds(page);
-    await page.goto(`/chat/${sessionId}`);
-    await expectRoundsFlow(page, testInfo, 'historico-375-chat-geral');
+    // Agente próprio com as rodadas semeadas: o `longBot` ganha uma rodada no teste do "ver na conversa", e o fluxo precisa de exatamente `SEEDED_ROUNDS`.
+    await ensureCredential(page, 'provider', PROVIDER_KEY);
+    const botId = await createBot(page, 'Rodadeiro estreito');
+    await seedRounds(page, `/api/bots/${botId}`, await apiHeaders(page));
+    await page.goto(`/bots/${botId}`);
+    await expectRoundsFlow(page, testInfo, 'historico-375-bot');
     await expectNoHorizontalScroll(page);
 
     // A falha de carga também cabe em 375 px: o texto quebra linha e o botão fica ao alcance do toque (44 px de altura, largura da coluna).
-    await page.goto(`/chat/${sessionId}`);
+    await page.goto(`/bots/${botId}`);
     await expect(log(page).getByText(`Resposta: rodada ${SEEDED_ROUNDS}`)).toBeVisible();
     await page.route(MESSAGES_PAGE, (route) => route.abort('failed'));
     await scrollLogTo(page, 0);
@@ -1551,7 +1514,7 @@ test.describe('conversa em 375 × 812', () => {
     expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.width).toBeGreaterThan(300);
     await expectNoHorizontalScroll(page);
-    await attachShot(page, testInfo, 'historico-375-chat-geral-erro');
+    await attachShot(page, testInfo, 'historico-375-bot-erro');
     await expectNoA11yViolations(page);
     await page.unroute(MESSAGES_PAGE);
     expect(problems).toEqual([]);
@@ -1593,7 +1556,7 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
     }
     const make = async (name: string, color: string): Promise<Fixture> => {
       const unique = uniqueBotName(name);
-      const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unique, color, instructions: '', model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
+      const response = await request.post(`${ORIGIN}/api/bots`, { headers, data: { name: unique, color, model: 'opencode/glm-5.1', effort: null, stepLimit: 25 } });
       expect(response.status(), `criar o bot ${unique}`).toBe(201);
       return { id: ((await response.json()) as { id: string }).id, name: unique, color };
     };
@@ -1688,7 +1651,8 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
 
       // --- O cabeçalho em cada estado, navegando pela própria lista (sem recarregar) ---
       const header = page.getByRole('main').locator('header').first();
-      const headerFaisca = header.locator('svg.faisca');
+      // O avatar do cabeçalho existe em duas cópias (link do perfil na conversa estreita, botão do perfil ao lado na larga); só uma aparece.
+      const headerFaisca = header.locator('svg.faisca').filter({ visible: true });
       // Só trabalhando e aguardando se mexem; a Faísca do cabeçalho não leva `still` do chamador, então os demais estados ficam parados sozinhos.
       const headerLook = (bot: Fixture, state: string) => ({ state, detail: 'small', still: state !== 'working' && state !== 'waiting', decorative: true, size: [32, 32], body: bot.color.toUpperCase() });
       expect(await faiscaLook(headerFaisca), 'cabeçalho de um bot livre').toMatchObject(headerLook(bots.transition, 'idle'));
@@ -1743,14 +1707,14 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
       await attachShot(page, testInfo, 'cabecalho-1440-concluido-transicao');
       expect(await page.evaluate(() => (window as unknown as { __semRecarga?: boolean }).__semRecarga), 'a página não recarregou').toBe(true);
 
-      // --- 375 × 812: o cabeçalho estreito (Voltar, nome com a segunda linha de estado e "Mais ações do bot") e o Início com os seis estados ---
+      // --- 375 × 812: o cabeçalho estreito (Voltar, nome com a segunda linha de estado e "Mais ações do agente") e o Início com os seis estados ---
       await reach(bots.working, 'working', '[demorar]'); // a execução longa do primeiro passo pode ter acabado (o provedor falso fala por 60 s)
       await reach(bots.done, 'done', 'Oi de novo'); // e o concluído tem só 60 s de janela
       await page.setViewportSize({ width: 375, height: 812 });
       await page.goto(`/bots/${bots.waiting.id}`);
-      await expect(tabBarOf(page), 'a conversa não tem barra inferior').toHaveCount(0);
       await expect(headerFaisca).toHaveAttribute('data-state', 'waiting');
-      expect(await faiscaLook(headerFaisca)).toMatchObject(headerLook(bots.waiting, 'waiting'));
+      // No celular o avatar do cabeçalho é a Faísca viva de 40 px (plano "agentes com perfil", A10), que abre o perfil.
+      expect(await faiscaLook(headerFaisca)).toMatchObject({ ...headerLook(bots.waiting, 'waiting'), size: [40, 40] });
       // A segunda linha do cabeçalho é o selo de estado (no desktop ele fica à direita do nome; só um está visível por largura).
       await expect(header.getByRole('status')).toHaveText('Aguardando aprovação');
       await expect(header.getByText('Aguardando aprovação', { exact: true }), 'o estado não se repete fora do selo').toHaveCount(1);
@@ -1765,20 +1729,21 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
       });
       expect(geometry.titleWidth, JSON.stringify(geometry)).toBeGreaterThan(150);
       expect(geometry.titleBottom, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.stateTop);
-      expect(geometry.actions.map((action) => action.name), 'no celular só o Voltar e o menu').toEqual(['Voltar', 'Mais ações do bot']);
+      // O avatar é o link do perfil (plano "agentes com perfil", A10), entre o Voltar e o nome.
+      expect(geometry.actions.map((action) => action.name), 'no celular só o Voltar, o perfil e o menu').toEqual(['Voltar', `Abrir o perfil de ${bots.waiting.name}`, 'Mais ações do agente']);
       for (const action of geometry.actions) { expect(action.width).toBeGreaterThanOrEqual(40); expect(action.height).toBeGreaterThanOrEqual(40); expect(action.x).toBeGreaterThanOrEqual(0); expect(action.right).toBeLessThanOrEqual(geometry.viewport); }
       await testInfo.attach('cabecalho-375-geometria', { body: JSON.stringify(geometry), contentType: 'application/json' });
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, 'cabecalho-375-aguardando');
-      // "Mais ações do bot": Artefatos (phase 14, A3: no lugar do item Tabelas da phase 6), Arquivos, Memória e Editar bot, com as mesmas portas do desktop.
-      await page.getByRole('button', { name: 'Mais ações do bot' }).click();
+      // "Mais ações do agente": Biblioteca (os docs, tabelas e arquivos deste agente, no lugar da antiga área Artefatos), Arquivos, Memória e Editar bot, com as mesmas portas do desktop.
+      await page.getByRole('button', { name: 'Mais ações do agente' }).click();
       const actionsMenu = page.getByRole('menu');
-      await expect(actionsMenu.getByRole('menuitem')).toHaveText(['Artefatos', 'Arquivos', 'Memória', 'Editar bot']);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Artefatos' })).toHaveAttribute('href', '/artefatos');
+      await expect(actionsMenu.getByRole('menuitem')).toHaveText(['Biblioteca', 'Arquivos', 'Memória', 'Editar agente']);
+      await expect(actionsMenu.getByRole('menuitem', { name: 'Biblioteca' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/biblioteca`);
       await expect(actionsMenu.getByRole('menuitem', { name: 'Arquivos' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/arquivos`);
       await expect(actionsMenu.getByRole('menuitem', { name: 'Memória' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/memoria`);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Editar bot' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/editar`);
+      await expect(actionsMenu.getByRole('menuitem', { name: 'Editar agente' })).toHaveAttribute('href', editorUrl(bots.waiting.id));
       // Sem axe com o menu aberto: o Radix modal aplica `aria-hidden` ao resto da página e o axe acusa `aria-hidden-focus` em qualquer menu do kit (registrado em .erros-encontrados/2026-10-09-axe-aria-hidden-focus-com-menu-aberto-em-arquivos.md).
       await attachShot(page, testInfo, 'cabecalho-375-menu-aberto');
       await page.keyboard.press('Escape');
@@ -1843,82 +1808,71 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
     const headers = await apiHeaders(page);
-    const request = page.context().request;
     const botId = await createBot(page, 'Barra');
     await seedTwoRounds(page, `/api/bots/${botId}`, headers);
-    const created = await request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-    expect(created.status(), 'criar a sessão').toBe(201);
-    const sessionId = ((await created.json()) as { id: string }).id;
-    expect((await request.patch(`${ORIGIN}/api/chat/sessions/${sessionId}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
-    await seedTwoRounds(page, `/api/chat/sessions/${sessionId}`, headers);
     const clipboard = await trackCopies(page);
-    const surfaces = [
-      { kind: 'bot', url: `/bots/${botId}` },
-      { kind: 'chat-geral', url: `/chat/${sessionId}` },
-    ];
+    const url = `/bots/${botId}`;
 
-    for (const { kind, url } of surfaces) {
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await page.goto(url);
-      await expect(log(page).locator('[data-code-block="code"]')).toBeVisible();
-      // Dono, resposta, dono, resposta: uma barra em cada; Copiar em todas, o modelo só nas respostas.
-      await expect(groups(page)).toHaveCount(4);
-      const owner = groups(page).nth(0);
-      const firstAnswer = groups(page).nth(1);
-      const lastAnswer = groups(page).nth(3);
-      for (const answer of [firstAnswer, lastAnswer]) await expect(barOf(answer).getByText('opencode/glm-5.1', { exact: true })).toHaveAttribute('title', 'opencode/glm-5.1');
-      await expect(barOf(owner).getByText('opencode/glm-5.1')).toHaveCount(0);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(url);
+    await expect(log(page).locator('[data-code-block="code"]')).toBeVisible();
+    // Dono, resposta, dono, resposta: uma barra em cada; Copiar em todas, o modelo só nas respostas.
+    await expect(groups(page)).toHaveCount(4);
+    const owner = groups(page).nth(0);
+    const firstAnswer = groups(page).nth(1);
+    const lastAnswer = groups(page).nth(3);
+    for (const answer of [firstAnswer, lastAnswer]) await expect(barOf(answer).getByText('opencode/glm-5.1', { exact: true })).toHaveAttribute('title', 'opencode/glm-5.1');
+    await expect(barOf(owner).getByText('opencode/glm-5.1')).toHaveCount(0);
 
-      // Desktop: sem hover nem foco, só a barra da última resposta aparece; o espaço das outras fica reservado.
-      await page.mouse.move(1, 1);
-      await expect(barOf(owner)).toHaveCSS('opacity', '0');
-      await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
-      await expect(barOf(lastAnswer)).toHaveCSS('opacity', '1');
-      expect((await barOf(owner).boundingBox())!.height, 'o espaço da barra escondida é reservado').toBeGreaterThanOrEqual(32);
-      await attachShot(page, testInfo, `barra-${kind}-1440-repouso`);
-      // Hover sobre a mensagem revela a barra dela, e só a dela.
-      await owner.locator('[id^="message-"]').hover();
-      await expect(barOf(owner)).toHaveCSS('opacity', '1');
-      await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
-      await attachShot(page, testInfo, `barra-${kind}-1440-hover`);
-      // Foco por teclado: Tab a partir da lista chega ao Copiar da primeira mensagem, e a barra dela aparece sem o mouse.
-      await page.mouse.move(1, 1);
-      await expect(barOf(owner)).toHaveCSS('opacity', '0');
-      await log(page).focus();
-      await page.keyboard.press('Tab');
-      const ownerCopy = barOf(owner).getByRole('button', { name: 'Copiar' });
-      await expect(ownerCopy).toBeFocused();
-      await expect(barOf(owner)).toHaveCSS('opacity', '1');
-      await attachShot(page, testInfo, `barra-${kind}-1440-foco`);
+    // Desktop: sem hover nem foco, só a barra da última resposta aparece; o espaço das outras fica reservado.
+    await page.mouse.move(1, 1);
+    await expect(barOf(owner)).toHaveCSS('opacity', '0');
+    await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
+    await expect(barOf(lastAnswer)).toHaveCSS('opacity', '1');
+    expect((await barOf(owner).boundingBox())!.height, 'o espaço da barra escondida é reservado').toBeGreaterThanOrEqual(32);
+    await attachShot(page, testInfo, `barra-bot-1440-repouso`);
+    // Hover sobre a mensagem revela a barra dela, e só a dela.
+    await owner.locator('[id^="message-"]').hover();
+    await expect(barOf(owner)).toHaveCSS('opacity', '1');
+    await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
+    await attachShot(page, testInfo, `barra-bot-1440-hover`);
+    // Foco por teclado: Tab a partir da lista chega ao Copiar da primeira mensagem, e a barra dela aparece sem o mouse.
+    await page.mouse.move(1, 1);
+    await expect(barOf(owner)).toHaveCSS('opacity', '0');
+    await log(page).focus();
+    await page.keyboard.press('Tab');
+    const ownerCopy = barOf(owner).getByRole('button', { name: 'Copiar' });
+    await expect(ownerCopy).toBeFocused();
+    await expect(barOf(owner)).toHaveCSS('opacity', '1');
+    await attachShot(page, testInfo, `barra-bot-1440-foco`);
 
-      // Copiar na mensagem do dono (pelo teclado): o texto como foi digitado, "Copiado" por 2 s e o anúncio.
-      await page.keyboard.press('Enter');
-      await expect(barOf(owner).getByRole('button', { name: 'Copiado' })).toBeVisible();
-      await expect(barOf(owner).getByRole('status')).toHaveText('Mensagem copiada');
-      expect(await clipboard()).toBe(OWNER_TEXT);
-      await expect(barOf(owner).getByRole('button', { name: 'Copiar' }), '"Copiado" volta a "Copiar" em 2 s').toBeVisible({ timeout: 3_000 });
-      await expect(barOf(owner).getByRole('status')).toHaveText('');
-      // Copiar na resposta: o Markdown bruto (cercas, crases), não o texto renderizado.
-      await barOf(lastAnswer).getByRole('button', { name: 'Copiar' }).click();
-      await expect(barOf(lastAnswer).getByRole('button', { name: 'Copiado' })).toBeVisible();
-      await expect(barOf(lastAnswer).getByRole('status')).toHaveText('Mensagem copiada');
-      expect(await clipboard()).toBe(FAKE_BLOCKS_REPLY);
-      await expectNoA11yViolations(page);
-      await attachShot(page, testInfo, `barra-${kind}-1440-copiado`);
+    // Copiar na mensagem do dono (pelo teclado): o texto como foi digitado, "Copiado" por 2 s e o anúncio.
+    await page.keyboard.press('Enter');
+    await expect(barOf(owner).getByRole('button', { name: 'Copiado' })).toBeVisible();
+    await expect(barOf(owner).getByRole('status')).toHaveText('Mensagem copiada');
+    expect(await clipboard()).toBe(OWNER_TEXT);
+    await expect(barOf(owner).getByRole('button', { name: 'Copiar' }), '"Copiado" volta a "Copiar" em 2 s').toBeVisible({ timeout: 3_000 });
+    await expect(barOf(owner).getByRole('status')).toHaveText('');
+    // Copiar na resposta: o Markdown bruto (cercas, crases), não o texto renderizado.
+    await barOf(lastAnswer).getByRole('button', { name: 'Copiar' }).click();
+    await expect(barOf(lastAnswer).getByRole('button', { name: 'Copiado' })).toBeVisible();
+    await expect(barOf(lastAnswer).getByRole('status')).toHaveText('Mensagem copiada');
+    expect(await clipboard()).toBe(FAKE_BLOCKS_REPLY);
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, `barra-bot-1440-copiado`);
 
-      // Telas estreitas: a barra cabe na coluna, sem rolagem horizontal da página.
-      for (const width of [375, 320]) {
-        await page.setViewportSize({ width, height: 812 });
-        for (const group of [owner, lastAnswer]) {
-          const box = (await barOf(group).boundingBox())!;
-          expect(box.x).toBeGreaterThanOrEqual(0);
-          expect(box.x + box.width, `barra dentro da tela em ${width} px`).toBeLessThanOrEqual(width);
-        }
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await lastAnswer.scrollIntoViewIfNeeded();
-        await attachShot(page, testInfo, `barra-${kind}-${width}`);
+    // Telas estreitas: a barra cabe na coluna, sem rolagem horizontal da página.
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 812 });
+      for (const group of [owner, lastAnswer]) {
+        const box = (await barOf(group).boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width, `barra dentro da tela em ${width} px`).toBeLessThanOrEqual(width);
       }
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await lastAnswer.scrollIntoViewIfNeeded();
+      await attachShot(page, testInfo, `barra-bot-${width}`);
     }
 
     // Cópia negada: o toast de erro da phase 3, que fica até ser fechado.
@@ -1926,41 +1880,38 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new DOMException('negado', 'NotAllowedError'));
     });
-    const owner = groups(page).nth(0);
     await owner.locator('[id^="message-"]').hover();
     await barOf(owner).getByRole('button', { name: 'Copiar' }).click();
     await expect(page.getByText('Não foi possível copiar. Selecione o texto e copie manualmente.', { exact: true })).toBeVisible();
     await expect(barOf(owner).getByRole('button', { name: 'Copiar' })).toBeVisible();
-    await attachShot(page, testInfo, 'barra-chat-geral-1440-falha');
+    await attachShot(page, testInfo, 'barra-bot-1440-falha');
     expect(problems).toEqual([]);
 
-    // Toque (celular, sem hover real): a barra da mensagem do dono e da última resposta sempre visível, a das respostas antigas só depois do toque, nas duas superfícies.
+    // Toque (celular, sem hover real): a barra da mensagem do dono e da última resposta sempre visível, a das respostas antigas só depois do toque.
     const touch = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 }, extraHTTPHeaders: { [CLIENT_IP_HEADER]: clientIpFor(`${testInfo.testId}:toque`) } });
     try {
       await apiLogin(touch);
       const phone = await touch.newPage();
       const phoneProblems = watchPage(phone);
-      for (const { kind, url } of surfaces) {
-        await phone.goto(url);
-        await expect(log(phone).locator('[data-code-block="code"]')).toBeVisible();
-        expect(await phone.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), 'o celular não tem ponteiro preciso').toBe(false);
-        await expect(groups(phone)).toHaveCount(4);
-        // A16 (phase 18): só a última resposta e as mensagens do dono mostram a barra; a resposta antiga a mostra depois do toque nela (e a esconde no segundo toque).
-        for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toBeVisible();
-        for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toHaveCSS('opacity', '1');
-        const oldAnswer = groups(phone).nth(1);
-        await expect(barOf(oldAnswer)).toBeHidden();
-        await oldAnswer.locator('.markdown').first().tap();
-        await expect(barOf(oldAnswer)).toBeVisible();
-        await expect(barOf(oldAnswer)).toHaveCSS('opacity', '1');
-        await oldAnswer.locator('.markdown').first().tap();
-        await expect(barOf(oldAnswer)).toBeHidden();
-        await oldAnswer.locator('.markdown').first().tap();
-        expect((await barOf(groups(phone).nth(0)).getByRole('button', { name: 'Copiar' }).boundingBox())!.height, 'alvo de 40 px no toque').toBeGreaterThanOrEqual(40);
-        await expectNoHorizontalScroll(phone);
-        await expectNoA11yViolations(phone);
-        await attachShot(phone, testInfo, `barra-${kind}-375-toque`);
-      }
+      await phone.goto(url);
+      await expect(log(phone).locator('[data-code-block="code"]')).toBeVisible();
+      expect(await phone.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), 'o celular não tem ponteiro preciso').toBe(false);
+      await expect(groups(phone)).toHaveCount(4);
+      // A16 (phase 18): só a última resposta e as mensagens do dono mostram a barra; a resposta antiga a mostra depois do toque nela (e a esconde no segundo toque).
+      for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toBeVisible();
+      for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toHaveCSS('opacity', '1');
+      const oldAnswer = groups(phone).nth(1);
+      await expect(barOf(oldAnswer)).toBeHidden();
+      await oldAnswer.locator('.markdown').first().tap();
+      await expect(barOf(oldAnswer)).toBeVisible();
+      await expect(barOf(oldAnswer)).toHaveCSS('opacity', '1');
+      await oldAnswer.locator('.markdown').first().tap();
+      await expect(barOf(oldAnswer)).toBeHidden();
+      await oldAnswer.locator('.markdown').first().tap();
+      expect((await barOf(groups(phone).nth(0)).getByRole('button', { name: 'Copiar' }).boundingBox())!.height, 'alvo de 40 px no toque').toBeGreaterThanOrEqual(40);
+      await expectNoHorizontalScroll(phone);
+      await expectNoA11yViolations(phone);
+      await attachShot(phone, testInfo, `barra-bot-375-toque`);
       expect(phoneProblems).toEqual([]);
     } finally {
       await touch.close();
@@ -1977,71 +1928,55 @@ test.describe('complemento durante a execução (phase 4, T2; F5)', () => {
   /** A linha "Rascunho devolvido" dentro da caixa do composer. */
   const draftLine = (page: Page) => page.getByRole('group', { name: 'Rascunho devolvido' });
 
-  /** Sessão do Chat geral nova, com o modelo escolhido, e o prefixo dela na API. */
-  async function createSession(page: Page, headers: Record<string, string>): Promise<string> {
-    const created = await page.context().request.post(`${ORIGIN}/api/chat/sessions`, { headers });
-    expect(created.status(), 'criar a sessão').toBe(201);
-    const id = ((await created.json()) as { id: string }).id;
-    expect((await page.context().request.patch(`${ORIGIN}/api/chat/sessions/${id}/conversation`, { headers, data: { model: 'opencode/glm-5.1', effort: null } })).status()).toBe(200);
-    return id;
-  }
-
-  test('aguardando com Cancelar, lido com a legenda "complemento" e Cancelar devolvendo ao composer, no bot e no Chat geral, em 1440 e 375 px', async ({ page }, testInfo) => {
+  test('aguardando com Cancelar, lido com a legenda "complemento" e Cancelar devolvendo ao composer, em 1440 e 375 px', async ({ page }, testInfo) => {
     test.setTimeout(150_000);
     const problems = watchPage(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
-    const headers = await apiHeaders(page);
     const botId = await createBot(page, 'Complementado');
-    const sessionId = await createSession(page, headers);
-    const surfaces = [
-      { kind: 'bot', url: `/bots/${botId}` },
-      { kind: 'chat-geral', url: `/chat/${sessionId}` },
-    ];
+    const url = `/bots/${botId}`;
 
-    for (const { kind, url } of surfaces) {
-      for (const width of [1440, 375]) {
-        await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
-        await page.goto(url);
-        // Uma etapa que escreve devagar e ainda chama uma ferramenta: o complemento enviado no meio é lido antes da chamada seguinte ao modelo.
-        const tag = `${kind}-${width}`;
-        await send(page, `[lento-pesquisar:x] pedido ${tag}`);
-        await expect(page.getByRole('button', { name: 'Parar execução' })).toBeVisible();
-        await send(page, `complemento ${tag}`);
-        await expect(pendingBubble(page)).toContainText(`complemento ${tag}`);
-        await expect(pendingBubble(page).getByText('Complemento · aguardando')).toBeVisible();
-        await expect(pendingBubble(page).getByRole('button', { name: 'Cancelar' })).toBeVisible();
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `complemento-${tag}-aguardando`);
-
-        // Lido: a bolha vira mensagem do dono com a legenda "complemento", e a resposta segue considerando-o.
-        await expect(log(page).getByText(`Resposta: complemento ${tag}`)).toBeVisible({ timeout: 20_000 });
-        await expect(pendingBubble(page)).toHaveCount(0);
-        const read = log(page).locator('.message-group').filter({ hasText: `complemento ${tag}` }).filter({ hasNot: page.getByText(`Resposta: complemento ${tag}`) });
-        await expect(read.getByText('complemento', { exact: true })).toBeVisible();
-        await expect(read.getByRole('button', { name: 'Copiar' })).toHaveCount(1); // Copiar continua, sem Editar (complemento não é rodada)
-        await expect(workingBadge(page)).toHaveCount(0);
-        await expectNoHorizontalScroll(page);
-        await expectNoA11yViolations(page);
-        await attachShot(page, testInfo, `complemento-${tag}-lido`);
-      }
-
-      // Cancelar: o complemento sai da execução (que segue) e volta ao composer vazio, com o aviso.
-      await page.setViewportSize({ width: 1440, height: 900 });
-      await send(page, '[demorar] segura');
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
+      await page.goto(url);
+      // Uma etapa que escreve devagar e ainda chama uma ferramenta: o complemento enviado no meio é lido antes da chamada seguinte ao modelo.
+      const tag = `bot-${width}`;
+      await send(page, `[lento-pesquisar:x] pedido ${tag}`);
       await expect(page.getByRole('button', { name: 'Parar execução' })).toBeVisible();
-      await send(page, `para cancelar ${kind}`);
-      await expect(pendingBubble(page)).toContainText(`para cancelar ${kind}`);
-      await pendingBubble(page).getByRole('button', { name: 'Cancelar' }).click();
-      await expect(composer(page)).toHaveValue(`para cancelar ${kind}`);
-      await expect(page.getByText('Seu complemento voltou para o campo de mensagem.').first()).toBeVisible();
+      await send(page, `complemento ${tag}`);
+      await expect(pendingBubble(page)).toContainText(`complemento ${tag}`);
+      await expect(pendingBubble(page).getByText('Complemento · aguardando')).toBeVisible();
+      await expect(pendingBubble(page).getByRole('button', { name: 'Cancelar' })).toBeVisible();
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `complemento-${tag}-aguardando`);
+
+      // Lido: a bolha vira mensagem do dono com a legenda "complemento", e a resposta segue considerando-o.
+      await expect(log(page).getByText(`Resposta: complemento ${tag}`)).toBeVisible({ timeout: 20_000 });
       await expect(pendingBubble(page)).toHaveCount(0);
-      await expect(workingBadge(page)).toBeVisible(); // nada foi interrompido
-      await attachShot(page, testInfo, `complemento-${kind}-1440-devolvido`);
-      await composer(page).fill('');
-      await page.getByRole('button', { name: 'Parar execução' }).click();
-      await expect(page.getByRole('region', { name: 'Execução interrompida' }).last()).toBeVisible();
+      const read = log(page).locator('.message-group').filter({ hasText: `complemento ${tag}` }).filter({ hasNot: page.getByText(`Resposta: complemento ${tag}`) });
+      await expect(read.getByText('complemento', { exact: true })).toBeVisible();
+      await expect(read.getByRole('button', { name: 'Copiar' })).toHaveCount(1); // Copiar continua, sem Editar (complemento não é rodada)
+      await expect(workingBadge(page)).toHaveCount(0);
+      await expectNoHorizontalScroll(page);
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, `complemento-${tag}-lido`);
     }
+
+    // Cancelar: o complemento sai da execução (que segue) e volta ao composer vazio, com o aviso.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await send(page, '[demorar] segura');
+    await expect(page.getByRole('button', { name: 'Parar execução' })).toBeVisible();
+    await send(page, 'para cancelar');
+    await expect(pendingBubble(page)).toContainText('para cancelar');
+    await pendingBubble(page).getByRole('button', { name: 'Cancelar' }).click();
+    await expect(composer(page)).toHaveValue('para cancelar');
+    await expect(page.getByText('Seu complemento voltou para o campo de mensagem.').first()).toBeVisible();
+    await expect(pendingBubble(page)).toHaveCount(0);
+    await expect(workingBadge(page)).toBeVisible(); // nada foi interrompido
+    await attachShot(page, testInfo, 'complemento-bot-1440-devolvido');
+    await composer(page).fill('');
+    await page.getByRole('button', { name: 'Parar execução' }).click();
+    await expect(page.getByRole('region', { name: 'Execução interrompida' }).last()).toBeVisible();
     expect(problems).toEqual([]);
   });
 

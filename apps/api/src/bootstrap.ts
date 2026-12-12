@@ -12,7 +12,6 @@ import {
   ConnectorAccountService,
   ConversationService,
   CredentialService,
-  GeneralChatService,
   createAnthropicClient,
   createComposioClient,
   createCreditsState,
@@ -47,7 +46,6 @@ export interface ApiRuntime {
   credentials: CredentialService;
   models: ModelService;
   conversations: ConversationService;
-  chat: GeneralChatService;
   approvals: ApprovalService;
   activities: ActivityService;
   memory: MemoryService;
@@ -100,8 +98,6 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
     void models.warmCapacity();
     // Conversa do bot (T6): a API só enfileira, lê e transmite; quem chama o modelo é o worker.
     const conversations = new ConversationService({ pool, credentials, models });
-    // Chat geral (T12): sessões temporárias (conversa sem bot). A conversa dentro delas usa o serviço acima; a retenção de 7 dias roda no worker.
-    const chat = new GeneralChatService({ pool });
     // Aprovações (T7): a API só registra a decisão do dono e edita regras; quem retoma a execução é o worker.
     const approvals = new ApprovalService({ pool });
     // Catálogo da tela Aprovações: a MESMA fonte do conector que o worker usa (um cache próprio de 60 s por processo). A tela pré-registra as ações
@@ -126,7 +122,6 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
       credentials,
       models,
       conversations,
-      chat,
       approvals,
       toolCatalog,
       activities,
@@ -150,7 +145,6 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
       credentials,
       models,
       conversations,
-      chat,
       approvals,
       activities,
       memory,

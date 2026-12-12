@@ -38,8 +38,8 @@ export function greetingText(at: number | Date, timeZone: string, ownerName: str
   return name === '' ? word : `${word}, ${name}`;
 }
 
-/** "1 bot trabalhando" ou "2 bots trabalhando" (nunca "0 ..."; quem chama só pergunta com n > 0). */
-const workingText = (count: number): string => `${count} ${count === 1 ? 'bot trabalhando' : 'bots trabalhando'}`;
+/** "1 agente trabalhando" ou "2 agentes trabalhando" (nunca "0 ..."; quem chama só pergunta com n > 0). */
+const workingText = (count: number): string => `${count} ${count === 1 ? 'agente trabalhando' : 'agentes trabalhando'}`;
 /** "1 aprovação" ou "3 aprovações". */
 const approvalsText = (count: number): string => `${count} ${count === 1 ? 'aprovação' : 'aprovações'}`;
 

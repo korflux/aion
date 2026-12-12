@@ -1,9 +1,9 @@
 // Prova do bloco `# Dados` gravado por execução e reenviado igual (phase 10, T1; PERF-01 substituída; A1 a A6, spec decisões 1 a 7). Mundo real: PostgreSQL embarcado, motor
 // real e provedor falso, com um relógio de domínio que o teste move. Cada prova olha o que o provedor RECEBEU (os pedidos capturados) e o que ficou no banco:
-// - A1 e A2: o pedido anterior é prefixo exato do seguinte entre etapas da mesma execução, na virada de rodada e no Chat geral; trocar o modelo e a hora no meio da execução
+// - A1 e A2: o pedido anterior é prefixo exato do seguinte entre etapas da mesma execução e na virada de rodada; trocar o modelo e a hora no meio da execução
 //   não muda o bloco gravado, e a rodada seguinte leva o modelo novo no bloco dela;
 // - A3: depois de uma aprovação decidida e de uma posse retomada por outro worker (com a hora adiantada) o pedido segue idêntico, porque a hora nunca é lida de novo;
-// - A4: "Tentar novamente" (bot) e "Gerar outra resposta" com troca de versão (Chat geral) gravam o bloco da execução nova, e o pedido usa o da execução em vigor; no bot, uma execução
+// - A4: "Tentar novamente" grava o bloco da execução nova, e o pedido usa o da execução em vigor; uma execução
 //   mais nova que terminou sem gravar bloco (falha ou parada antes da primeira preparação) não tira da rodada o bloco da anterior;
 // - A5: rodadas gravadas antes da migration entram sem bloco, nenhuma linha antiga muda e a execução em andamento no deploy recebe o bloco na próxima preparação;
 // - A6: o bloco não aparece na tela, em `search_history`, em nenhuma linha de `messages` (de onde `read_activity` lê) nem na entrada do resumo da compactação;
@@ -13,10 +13,8 @@
 import { randomUUID } from 'node:crypto';
 import type { Bot } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
-import type { SessionRef } from '../conversation/service';
 import { MIGRATIONS } from '../db/migrations';
 import { createPool } from '../db/pool';
-import { GeneralChatService } from '../general-chat/service';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
 import { migrateTestDatabase } from '../testing/migrate';
 import { createTestDatabase } from '../testing/postgres';
@@ -45,7 +43,7 @@ const HEADER = /^# Dados\n[\s\S]*?\n\n# Mensagem\n/;
 const bodiesSince = (world: RunsWorld, since: number): ModelBody[] => world.conversationRequests().slice(since).map((request) => request.body as unknown as ModelBody);
 /** Turnos do dono do pedido (sem o objetivo do bot nem o marcador de evidência), com o bloco `# Dados` quando há. */
 const ownerTurns = (body: ModelBody): string[] =>
-  body.messages.filter((turn) => turn.role === 'user' && !turn.content?.startsWith('# Objetivo do bot (')).map((turn) => (turn.content ?? '').replace(/\[Evidência do dono: messageId=\d+\]\n\n/g, ''));
+  body.messages.filter((turn) => turn.role === 'user').map((turn) => turn.content ?? '');
 /** O bloco que cada turno de abertura do pedido leva, na ordem (turnos sem bloco não entram). */
 const blocksOf = (body: ModelBody): string[] => ownerTurns(body).flatMap((text) => HEADER.exec(text)?.[0] ?? []);
 /** O turno de abertura do pedido que termina na mensagem dada. */
@@ -59,18 +57,11 @@ function expectPrefix(previous: ModelBody, next: ModelBody): void {
 /** O bloco gravado numa execução (nulo se ela nunca o gravou). */
 const storedBlock = async (world: RunsWorld, runId: string): Promise<string | null> => (await world.pool.query<{ request_data: string | null }>('SELECT request_data FROM runs WHERE id = $1', [runId])).rows[0]!.request_data;
 
-/** Envia uma mensagem e espera a execução concluir; devolve o id dela. Aceita bot ou sessão do Chat geral. */
-async function say(world: RunsWorld, target: Bot | SessionRef, text: string): Promise<string> {
-  const id = 'sessionId' in target ? (await world.conversations.send(target, text)).id : await world.send(target, text);
+/** Envia uma mensagem ao bot e espera a execução concluir; devolve o id dela. */
+async function say(world: RunsWorld, target: Bot, text: string): Promise<string> {
+  const id = await world.send(target, text);
   await world.waitForStatus(id, 'completed');
   return id;
-}
-
-/** Sessão nova do Chat geral com modelo escolhido (a sessão não tem padrão de bot). */
-async function openSession(world: RunsWorld): Promise<SessionRef> {
-  const session = await new GeneralChatService({ pool: world.pool }).create();
-  await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-  return { sessionId: session.id };
 }
 
 describe('bloco de dados por execução, no relógio do domínio (A1, A3, A4, A5, A6)', () => {
@@ -112,22 +103,6 @@ describe('bloco de dados por execução, no relógio do domínio (A1, A3, A4, A5
     // O texto que vai ao modelo é exatamente o gravado: nenhum turno de abertura é remontado.
     expect([await storedBlock(world, first), await storedBlock(world, second), await storedBlock(world, third)]).toEqual([b1, b2, b3]);
     expect(ownerTurns(requests[4]!).map((text) => text.replace(HEADER, ''))).toEqual(['[pesquisar:zzz] procure', 'e agora?', '[pesquisar:aaa] de novo']);
-  });
-
-  it('A1 (Chat geral): o mesmo vale numa sessão, com o marcador "Novo chat aberto" no começo enquanto ela tem menos de cinco rodadas', async () => {
-    startAt(300);
-    const ref = await openSession(world);
-    const since = world.conversationRequests().length;
-    await say(world, ref, '[pesquisar:zzz] procure');
-    advance(20);
-    await say(world, ref, 'e agora?');
-    advance(5);
-    await say(world, ref, 'obrigado');
-    const requests = bodiesSince(world, since);
-    expect(requests).toHaveLength(4);
-    for (let index = 1; index < requests.length; index += 1) expectPrefix(requests[index - 1]!, requests[index]!);
-    expect(ownerTurns(requests[3]!)[0]).toBe('[Sistema] Novo chat aberto.');
-    expect(blocksOf(requests[3]!)).toEqual([blockAt('glm-5.1', 300), blockAt('glm-5.1', 320), blockAt('glm-5.1', 325)]);
   });
 
   it('A3 (aprovação decidida): o primeiro pedido depois da decisão tem o anterior como prefixo exato, com o mesmo bloco, mesmo três horas depois', async () => {
@@ -207,39 +182,6 @@ describe('bloco de dados por execução, no relógio do domínio (A1, A3, A4, A5
     expect(openingOf(next!, 'primeira')).toBe(`${blockAt('glm-5.1', 1050)}primeira`);
     expect(openingOf(next!, 'terceira')).toBe(`${blockAt('glm-5.1', 1070)}terceira`);
     expectPrefix(previous!, next!);
-  });
-
-  it('A4 (Chat geral): "Gerar outra resposta" e a troca de versão levam o bloco da execução em vigor no caminho ativo', async () => {
-    startAt(1200);
-    const ref = await openSession(world);
-    const r1 = await say(world, ref, 'm1');
-    advance(60);
-    const regenerated = await world.conversations.regenerate(ref, r1);
-    await world.waitForStatus(regenerated.id, 'completed');
-    const [block1, block1b] = [blockAt('glm-5.1', 1200), blockAt('glm-5.1', 1260)];
-    expect([await storedBlock(world, r1), await storedBlock(world, regenerated.id)]).toEqual([block1, block1b]);
-    /** O último pedido ao provedor (cada envio abaixo faz uma única chamada). */
-    const lastRequest = (): ModelBody => bodiesSince(world, world.conversationRequests().length - 1)[0]!;
-
-    // A resposta em vigor é a gerada agora: m2 pende dela, e o pedido leva o bloco dela na rodada de m1.
-    advance(5);
-    await say(world, ref, 'm2');
-    expect(openingOf(lastRequest(), 'm1')).toBe(`${block1b}m1`);
-
-    // Voltar à primeira resposta (m2 sai do caminho): a rodada de m1 volta a levar o bloco da primeira execução.
-    await world.conversations.chooseVersion(ref, { runId: r1 });
-    advance(5);
-    await say(world, ref, 'm3');
-    expect(openingOf(lastRequest(), 'm1')).toBe(`${block1}m1`);
-    expect(openingOf(lastRequest(), 'm2')).toBe('');
-
-    // E de volta à gerada: o caminho com m2 reaparece e m1 leva de novo o bloco da execução gerada.
-    await world.conversations.chooseVersion(ref, { runId: regenerated.id });
-    advance(5);
-    await say(world, ref, 'm4');
-    expect(openingOf(lastRequest(), 'm1')).toBe(`${block1b}m1`);
-    expect(blocksOf(lastRequest())).toHaveLength(3); // m1, m2 e m4 (m3 está noutro ramo)
-    expect(openingOf(lastRequest(), 'm3')).toBe('');
   });
 
   it('A5: rodadas gravadas antes da migration entram sem bloco, nenhuma linha antiga muda e a execução em andamento no deploy recebe o bloco na próxima preparação', async () => {
@@ -431,7 +373,7 @@ describe('A6: entrada do resumo da compactação', () => {
       const users = mains.at(-1)!.turns.filter((turn) => turn.role === 'user').map((turn) => turn.text);
       expect(users.some((text) => text.includes('# Resumo derivado'))).toBe(true);
       expect(users.some((text) => text.includes('Pedido anterior'))).toBe(false);
-      expect(users.filter((text) => text.startsWith('# Dados')).map((text) => text.replace(HEADER, '').replace(/^\[Evidência do dono: messageId=\d+\]\n\n/, ''))).toEqual(['Pedido atual', 'Pedido depois']);
+      expect(users.filter((text) => text.startsWith('# Dados')).map((text) => text.replace(HEADER, ''))).toEqual(['Pedido atual', 'Pedido depois']);
     } finally {
       vi.restoreAllMocks();
       await world.cleanup();

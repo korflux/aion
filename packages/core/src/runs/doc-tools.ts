@@ -6,7 +6,7 @@
 // (aprovação, recibo e evidência).
 //
 // Regras:
-// - Todas são `botOnly` (o Chat geral não recebe docs, DOC-01) e entram SÓ pelo grupo `artefatos/docs` da árvore de grupos (`TOOL_TREE`, `tool-discovery.ts`; phase 15, decisão 25): nenhuma está na lista fixa `tools`,
+// - Todas entram SÓ pelo grupo `artefatos/docs` da árvore de grupos (`TOOL_TREE`, `tool-discovery.ts`; phase 15, decisão 25): nenhuma está na lista fixa `tools`,
 //   o bot abre o galho com `abrir_grupo`, recebe o esquema de cada uma e as chama por `use_tool` (o portão de aprovação é o do alvo). O guia do turno de sistema (`context.ts`) diz QUANDO usar
 //   docs; cada descrição aqui diz COMO (CTX-01, CTX-03). Registrar as `doc_*` em `engine.ts` e nomeá-las em `TOOL_TREE` é tudo; o pedido de quem não abre o grupo não muda.
 // - O bot é SEMPRE o da execução (`context.botId`) e a posse é a dela (`runId`, `signal`, `leaseOwner`): nenhum argumento escolhe bot, ator ou os bots de um doc. Sem o `leaseOwner` a checagem de posse do serviço
@@ -85,7 +85,7 @@ async function safe<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Primeira frase COMPLETA de uma descrição (até o primeiro ponto seguido de espaço), sem o ponto final: a mesma regra do índice de `discover_tools` (Chat geral) e o rótulo da atividade na tela. */
+/** Primeira frase COMPLETA de uma descrição (até o primeiro ponto seguido de espaço), sem o ponto final: o rótulo da atividade na tela. */
 const firstSentence = (description: string): string => description.split(/\.\s/u)[0]!.replace(/\.$/u, '');
 
 // ---------------------------------------------------------------------------------------------
@@ -94,7 +94,7 @@ const firstSentence = (description: string): string => description.split(/\.\s/u
 
 /**
  * Serviço e ator reconstruídos do contexto CONFIÁVEL da execução, nunca dos argumentos do modelo. A evidência de cada leitura autorizada (a revisão de acesso lida na mesma transação) vai ao coletor
- * do contexto como o campo `docs` da proveniência (A33). Sem bot (Chat geral, que nem recebe estas ferramentas), recusa como acesso negado.
+ * do contexto como o campo `docs` da proveniência (A33). Sem bot dono, recusa como acesso negado (rede de segurança).
  */
 function scope(context: ToolContext): { service: DocService; actor: DocActor } {
   if (!context.botId) throw failure('DOC_ACCESS_DENIED');
@@ -171,7 +171,7 @@ const written = ({ doc, changed }: { doc: DocSummary; changed: boolean }) => ({ 
 const docRef = (doc: { id: string; title: string }, changed = true): ArtifactRef[] | undefined => (changed ? [{ type: 'doc', id: doc.id, title: doc.title }] : undefined);
 
 /**
- * Monta uma ferramenta de doc: handler estrito e `botOnly`, com o JSON Schema (só para o modelo) derivado do mesmo schema Zod que valida os argumentos. O rótulo da atividade é a primeira frase da
+ * Monta uma ferramenta de doc: handler estrito, com o JSON Schema (só para o modelo) derivado do mesmo schema Zod que valida os argumentos. O rótulo da atividade é a primeira frase da
  * descrição: quem escreve uma descrição nova decide o rótulo pela frase de abertura, que precisa fazer sentido sozinha. A evidência do que foi lido ou escrito sai no resultado (proveniência, A33).
  * `artifacts` é de quem escreve (criar, editar, restaurar): devolve o doc alterado a partir do resultado da escrita, e a leitura, a lista e as versões não o passam, então não deixam referência.
  */
@@ -184,7 +184,6 @@ function docTool<S extends z.ZodType, R>(
 ): ToolHandler {
   return defineTool({
     definition: { name, description, parameters: modelJsonSchema(schema, { io: 'input', unrepresentable: 'any' }) },
-    botOnly: true,
     replayable: true,
     resultLimitBytes: RESULT_LIMIT_BYTES,
     argsSchema: schema,
@@ -261,7 +260,6 @@ const DOC_DELETE_DESCRIPTION =
  */
 const docDeleteTool: ToolHandler = defineTool({
   definition: { name: DOC_DELETE_TOOL, description: DOC_DELETE_DESCRIPTION, parameters: modelJsonSchema(deleteArgs, { io: 'input', unrepresentable: 'any' }) },
-  botOnly: true,
   replayable: true,
   resultLimitBytes: RESULT_LIMIT_BYTES,
   argsSchema: deleteArgs,
@@ -287,8 +285,7 @@ const docDeleteTool: ToolHandler = defineTool({
  * tivesse terminado, antes de qualquer regra nova de aprovação (reconhecer o efeito confirmado não é uma autorização nova), e sem excluir de novo. Usa o próprio serviço: sem a prova de aprovação, `delete` só
  * devolve o recibo (a repetição) e nunca apaga; sem recibo recusa (a prova falta, ou o doc não existe), e então `null` deixa o fluxo comum decidir. Só o recibo do PRÓPRIO bot vale.
  */
-export async function readDocRemovalReceipt(pool: ToolContext['pool'], botId: string | null, rawArguments: string): Promise<ToolOutcome | null> {
-  if (!botId) return null;
+export async function readDocRemovalReceipt(pool: ToolContext['pool'], botId: string, rawArguments: string): Promise<ToolOutcome | null> {
   const parsed = parseToolArguments(deleteArgs, rawArguments);
   if (!parsed.ok) return null;
   try {
@@ -304,8 +301,7 @@ export async function readDocRemovalReceipt(pool: ToolContext['pool'], botId: st
  * A atividade de exclusão pode fechar sem o doc na evidência? Só se o recibo durável da exclusão do PRÓPRIO bot confirma o mesmo doc e a mesma operação, e o resultado fechado é o do recibo: um
  * handler (ou um resultado adulterado) não afirma uma exclusão que não houve para escapar da validação da evidência. Chamada pelo executor sob a posse, na transação do fechamento (`settleActivity`).
  */
-export async function docRemovalConfirmed(db: Queryable, botId: string | null, rawArguments: string | null, removal: { docId: string; operationId: string }, result: string): Promise<boolean> {
-  if (!botId) return false;
+export async function docRemovalConfirmed(db: Queryable, botId: string, rawArguments: string | null, removal: { docId: string; operationId: string }, result: string): Promise<boolean> {
   const args = parseToolArguments(deleteArgs, rawArguments ?? '');
   if (!args.ok || args.data.docId.toLowerCase() !== removal.docId.toLowerCase() || args.data.operationId.toLowerCase() !== removal.operationId.toLowerCase()) return false;
   const receipt = (

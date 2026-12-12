@@ -368,12 +368,9 @@ describe('manifesto: cores do app e atalhos', () => {
     expect(String(viewport.themeColor).toLowerCase()).toBe(BG_APP);
   });
 
-  it('abre no Início em `standalone` e oferece os atalhos "Novo chat" (/chat) e "Aprovações" (/aprovacoes)', () => {
+  it('abre no Início em `standalone`, sem atalhos no ícone (o "Novo chat" saiu com o Chat geral e "Aprovações" com a tela)', () => {
     expect(app.start_url).toBe('/');
     expect(app.display).toBe('standalone');
-    expect(app.shortcuts?.map(({ name, url }) => ({ name, url }))).toEqual([
-      { name: 'Novo chat', url: '/chat' },
-      { name: 'Aprovações', url: '/aprovacoes' },
-    ]);
+    expect(app.shortcuts).toBeUndefined();
   });
 });

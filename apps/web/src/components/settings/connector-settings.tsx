@@ -69,7 +69,7 @@ type EditMode = 'idle' | 'name' | 'bots';
 type FocusTarget = 'name-input' | 'first-bot' | 'rename-button' | 'bots-button';
 
 /**
- * Uma conta: nome (ou rótulo), app, estado e bots liberados, com dois editores em linha, um por vez: "Renomear" e "Escolher bots". A linha só mostra o que o servidor devolveu: uma gravação recusada
+ * Uma conta: nome (ou rótulo), app, estado e bots liberados, com dois editores em linha, um por vez: "Renomear" e "Escolher agentes". A linha só mostra o que o servidor devolveu: uma gravação recusada
  * (nome em uso, nome inválido, versão antiga) mostra o erro no editor e deixa o nome e os bots como estavam. `onSaved` troca a conta pela resposta (com a versão nova) e `onStale` pede
  * a recarga das contas quando a tela ficou desatualizada, descartando os rascunhos.
  * A conta DESCONECTADA tem também "Remover" (R8), com confirmação: `onRemoved` tira a linha da lista depois que o servidor apagou a conta; uma remoção recusada mostra o erro na própria
@@ -215,17 +215,17 @@ export function AccountRow({
       </div>
       {account.status === 'disconnected' ? (
         <p className="mt-1 text-xs text-muted">
-          O Composio não lista mais esta conta. O nome e os bots liberados ficam guardados, mas nenhum bot consegue usá-la. Reconectar o app no Composio cria outra conta, então esta pode ser removida.
+          O Composio não lista mais esta conta. O nome e os agentes liberados ficam guardados, mas nenhum agente consegue usá-la. Reconectar o app no Composio cria outra conta, então esta pode ser removida.
         </p>
       ) : null}
 
       <div className="mt-2">
-        <p className="text-xs font-medium text-muted">Bots liberados</p>
+        <p className="text-xs font-medium text-muted">Agentes liberados</p>
         {account.botIds.length === 0 ? (
-          <p className="text-sm text-muted">Nenhum bot pode usar esta conta.</p>
+          <p className="text-sm text-muted">Nenhum agente pode usar esta conta.</p>
         ) : bots.status === 'idle' || bots.status === 'loading' ? (
           <p role="status" className="text-sm text-muted">
-            Carregando bots…
+            Carregando agentes…
           </p>
         ) : (
           <>
@@ -242,7 +242,7 @@ export function AccountRow({
             {/* A lista de bots do navegador pode estar desatualizada ou ter falhado: o servidor é quem sabe quantos bots estão liberados. */}
             {released.length < account.botIds.length ? (
               <p className="text-sm text-muted">
-                {bots.status === 'error' ? 'Não foi possível carregar os bots. Use Atualizar.' : 'Há bots liberados que a lista não mostra. Use Atualizar.'}
+                {bots.status === 'error' ? 'Não foi possível carregar os agentes. Use Atualizar.' : 'Há agentes liberados que a lista não mostra. Use Atualizar.'}
               </p>
             ) : null}
           </>
@@ -255,8 +255,8 @@ export function AccountRow({
             <Button ref={renameButtonRef} aria-label={`Renomear ${account.label}`} onClick={() => openEditor('name')}>
               Renomear
             </Button>
-            <Button ref={botsButtonRef} aria-label={`Escolher bots de ${account.label}`} onClick={() => openEditor('bots')}>
-              Escolher bots
+            <Button ref={botsButtonRef} aria-label={`Escolher agentes de ${account.label}`} onClick={() => openEditor('bots')}>
+              Escolher agentes
             </Button>
             {/* Só a conta que o Composio não lista mais: a que ele lista segue em uso e o servidor também recusaria a remoção. */}
             {account.status === 'disconnected' ? (
@@ -273,7 +273,7 @@ export function AccountRow({
           open={confirmingRemoval}
           onOpenChange={setConfirmingRemoval}
           title={`Remover a conta “${account.label}”?`}
-          description="O nome e a liberação aos bots serão apagados do Aion. Se você reconectar o app no Composio, a conta volta como uma conta nova, sem este nome nem estas liberações."
+          description="O nome e a liberação aos agentes serão apagados do Aion. Se você reconectar o app no Composio, a conta volta como uma conta nova, sem este nome nem estas liberações."
           confirmLabel="Remover conta"
           pending={removing}
           onConfirm={() => void removeAccount()}
@@ -302,7 +302,7 @@ export function AccountRow({
               readOnly={saving}
             />
             <p id={`${baseId}-name-hint`} className="mt-1 text-xs text-muted">
-              Até {CONNECTOR_ACCOUNT_NAME_MAX} caracteres, único neste app. Vazio volta ao nome automático. É o nome que o bot usa para escolher a conta.
+              Até {CONNECTOR_ACCOUNT_NAME_MAX} caracteres, único neste app. Vazio volta ao nome automático. É o nome que o agente usa para escolher a conta.
             </p>
           </div>
           {errorBlock}
@@ -320,9 +320,9 @@ export function AccountRow({
       {mode === 'bots' ? (
         <form onSubmit={(event) => void saveBots(event)} noValidate className="mt-3 flex flex-col gap-2">
           <fieldset className="min-w-0">
-            <legend className="mb-1.5 text-sm font-medium text-fg">Bots que podem usar esta conta</legend>
+            <legend className="mb-1.5 text-sm font-medium text-fg">Agentes que podem usar esta conta</legend>
             {bots.bots.length === 0 ? (
-              <p className="text-sm text-muted">{bots.status === 'error' ? 'Não foi possível carregar os bots. Use Atualizar.' : 'Nenhum bot criado ainda.'}</p>
+              <p className="text-sm text-muted">{bots.status === 'error' ? 'Não foi possível carregar os agentes. Use Atualizar.' : 'Nenhum agente criado ainda.'}</p>
             ) : (
               <ul className="flex flex-col gap-2">
                 {bots.bots.map((bot, index) => (
@@ -473,8 +473,8 @@ export function ConnectorSettings() {
         Ferramentas · Composio
       </h2>
       <p className="mb-4 mt-1 text-sm text-muted">
-        Dá aos bots as ferramentas das contas conectadas na sua conta do Composio. Cada conta só é usada pelos bots que você liberar, e um bot com mais de uma conta do mesmo app escolhe a
-        conta pelo nome. O Chat geral não usa essas contas. A chave é validada no Composio, guardada cifrada no servidor e nunca volta para o navegador.
+        Dá aos agentes as ferramentas das contas conectadas na sua conta do Composio. Cada conta só é usada pelos agentes que você liberar, e um agente com mais de uma conta do mesmo app escolhe a
+        conta pelo nome. A chave é validada no Composio, guardada cifrada no servidor e nunca volta para o navegador.
       </p>
       {error ? (
         <div className="flex flex-col items-start gap-3">
@@ -492,7 +492,7 @@ export function ConnectorSettings() {
             serviceName="Composio"
             status={status}
             onStatusChange={setStatus}
-            disconnectEffect="Nenhum bot recebe ferramentas do Composio a partir da próxima chamada."
+            disconnectEffect="Nenhum agente recebe ferramentas do Composio a partir da próxima chamada."
           />
           {status.configured ? <ConnectedAccounts savedAt={status.updatedAt} /> : null}
         </div>

@@ -17,15 +17,15 @@ export async function eraseConversationAttachments(tx: Queryable, conversationId
 
 /**
  * Pendentes envelhecidos não têm vínculo a mensagem, execução nem complemento (o do complemento pendente espera a execução, e o do rascunho
- * devolvido vence com ele, em purgeExpiredDrafts); um envio concorrente ganha pela trava da linha.
+ * devolvido vence com ele, em purgeExpiredDrafts) e não foram guardados na Biblioteca (`kept_at`); um envio concorrente ganha pela trava da linha.
  */
 export async function purgePendingAttachments(pool: Queryable, now = new Date()): Promise<number> {
   let total = 0;
   const cutoff = new Date(now.getTime() - 24 * 3600_000);
   for (;;) {
     const batch = await pool.query(`DELETE FROM attachments WHERE id IN (
-      SELECT id FROM attachments WHERE run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND created_at < $1 ORDER BY id LIMIT 100
-    ) AND run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND created_at < $1`, [cutoff]);
+      SELECT id FROM attachments WHERE run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND kept_at IS NULL AND created_at < $1 ORDER BY id LIMIT 100
+    ) AND run_id IS NULL AND message_id IS NULL AND complement_id IS NULL AND kept_at IS NULL AND created_at < $1`, [cutoff]);
     const removed = batch.rowCount ?? 0;
     total += removed;
     if (removed < 100) return total;

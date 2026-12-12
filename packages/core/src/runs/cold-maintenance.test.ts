@@ -1,7 +1,7 @@
 // Prova da manutenção fria (phase 11, T7; A9, A10, A11, A14, C4 e C5; spec F4 e F6, decisões 13 e 15 a 17 e 23). Mundo real: PostgreSQL embarcado, motor real e provedor falso,
 // com um relógio do domínio que o teste move para esfriar a conversa sem esperar. Cada prova olha o que o provedor RECEBEU (os pedidos capturados) e o que ficou no banco:
 // - A9: numa conversa fria, os resultados grandes fora das 2 rodadas mais recentes viram o marcador da decisão 15; mensagens do dono, respostas do bot, resultados curtos e as 2
-//   rodadas recentes ficam como estão; no Chat geral vale só o caminho ativo; o banco conserva tudo e `read_activity` devolve o original;
+//   rodadas recentes ficam como estão; o banco conserva tudo e `read_activity` devolve o original;
 // - A10 e C5: o pedido seguinte começa igual ao último pedido limpo e, com o cache quente, cada pedido é prefixo exato do próximo; o checkpoint existente continua válido;
 // - A11 e C4: com a conversa quente (dentro de T, exatamente T, execução ativa ou na fila, mensagens depois da limpeza) nada é gravado e o pedido anterior segue prefixo exato;
 //   a mesma limpeza nunca é gravada duas vezes;
@@ -17,8 +17,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AttachmentService } from '../attachments/service';
 import { readContextRevision } from '../conversation/context-state';
 import { queueRun } from '../conversation/run-queue';
-import type { SessionRef } from '../conversation/service';
-import { GeneralChatService } from '../general-chat/service';
 import type { Logger } from '../logging';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
 import { activityReadTool } from './activity-read';
@@ -103,27 +101,20 @@ function expectPrefix(previous: ModelBody, next: ModelBody): void {
   expect(next.tools).toEqual(previous.tools);
 }
 
-/** Envia uma mensagem e espera a execução concluir; devolve o id da execução. Aceita bot ou sessão do Chat geral. */
-async function say(world: RunsWorld, target: Bot | SessionRef, text: string): Promise<string> {
-  const id = 'sessionId' in target ? (await world.conversations.send(target, text)).id : await world.send(target, text);
+/** Envia uma mensagem e espera a execução concluir; devolve o id da execução. */
+async function say(world: RunsWorld, target: Bot, text: string): Promise<string> {
+  const id = await world.send(target, text);
   await world.waitForStatus(id, 'completed');
   return id;
 }
 
-/** Sessão nova do Chat geral com modelo escolhido. */
-async function openSession(world: RunsWorld): Promise<SessionRef> {
-  const session = await new GeneralChatService({ pool: world.pool }).create();
-  await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-  return { sessionId: session.id };
-}
-
-const conversationOf = async (world: RunsWorld, target: Bot | SessionRef): Promise<string> => ('sessionId' in target ? target.sessionId : world.conversations.conversationIdOf(target.id));
+const conversationOf = async (world: RunsWorld, target: Bot): Promise<string> => world.conversations.conversationIdOf(target.id);
 
 /**
  * Quatro rodadas, a um minuto uma da outra (a conversa fica quente): a 1ª com um resultado grande (g1) e um curto (p1), a 2ª e a 3ª com um grande cada (g2 e g3) e a 4ª sem
  * ferramenta. As duas rodadas mais recentes são a 3ª e a 4ª, então os elegíveis ao mascaramento são g1 e g2.
  */
-async function converse(world: RunsWorld, clock: Clock, target: Bot | SessionRef): Promise<void> {
+async function converse(world: RunsWorld, clock: Clock, target: Bot): Promise<void> {
   for (const text of ['[pesquisar:g1|p1] primeira', '[pesquisar:g2] segunda', '[pesquisar:g3] terceira', 'quarta']) {
     await say(world, target, text);
     clock.advance(1);
@@ -415,45 +406,6 @@ describe('bot em anthropic/ com a conversa fria (phase 17, A19)', () => {
   });
 });
 
-describe('Chat geral (A9)', () => {
-  it('só o caminho ativo é mascarado: o resultado da versão de resposta que saiu do caminho fica como está e nunca entra no pedido', async () => {
-    const { world, clock, sweeper } = await scenario();
-    const ref = await openSession(world);
-    const conversationId = ref.sessionId;
-    const first = await say(world, ref, '[pesquisar:g1|p1] primeira');
-    clock.advance(1);
-    const regenerated = await world.conversations.regenerate(ref, first); // a resposta gerada agora é a em vigor; a primeira sai do caminho
-    await world.waitForStatus(regenerated.id, 'completed');
-    clock.advance(1);
-    for (const text of ['[pesquisar:g2] segunda', '[pesquisar:g3] terceira', 'quarta']) {
-      await say(world, ref, text);
-      clock.advance(1);
-    }
-    // O "Novo chat aberto" sai do pedido na 5ª mensagem da sessão por regra própria do Chat geral (nada a ver com a limpeza); o resto do pedido anterior tem de continuar igual.
-    const prior = bodiesSince(world, 0).at(-1)!;
-    prior.messages = prior.messages.filter((turn) => turn.content !== '[Sistema] Novo chat aberto.');
-    const all = await activities(world, conversationId);
-    const offPath = all.filter((row) => row.runId === first);
-    const onPath = all.filter((row) => row.runId !== first);
-    expect(offPath.map(queryOf)).toEqual(['g1', 'p1']);
-    expect(onPath.map(queryOf)).toEqual(['g1', 'p1', 'g2', 'g3']);
-    const [g1, , g2] = onPath as [ActivityRow, ActivityRow, ActivityRow];
-
-    clock.set(after(await lastCall(world, conversationId), 41));
-    expect(await sweeper.tickOnce()).toBe(1);
-    expect((await maskedRows(world)).map((mask) => mask.id)).toEqual([g1.id, g2.id]); // nenhum resultado da versão fora do caminho
-
-    const since = world.conversationRequests().length;
-    await say(world, ref, 'quinta');
-    const [request] = bodiesSince(world, since) as [ModelBody];
-    expect(request.messages.slice(0, prior.messages.length)).toEqual(withMarkers(prior, [g1, g2]));
-    const text = JSON.stringify(request.messages);
-    expect(text).toContain(markerOf(g1));
-    expect(text).toContain(markerOf(g2));
-    for (const row of offPath) expect(text).not.toContain(`#${row.id};`);
-  });
-});
-
 describe('abertura da execução numa conversa fria (A14)', () => {
   it('sem passagem do laço, a abertura grava a mesma limpeza antes do primeiro pedido e sem chamada extra ao modelo; a conversa quente não é tocada', async () => {
     const { world, clock } = await scenario();
@@ -597,9 +549,9 @@ describe('anexo lido por read_attachment (decisão 15; a deduplicação da mensa
 });
 
 describe('trava da fila (concorrência)', () => {
-  it.each(['bot', 'sessão'] as const)('%s: com uma transação segurando a trava de queueRun a limpeza desiste sem gravar; solta a trava, a passagem seguinte grava', async (kind) => {
+  it('com uma transação segurando a trava de queueRun a limpeza desiste sem gravar; solta a trava, a passagem seguinte grava', async () => {
     const { world, clock, sweeper } = await scenario();
-    const target = kind === 'bot' ? await world.createBot() : await openSession(world);
+    const target = await world.createBot();
     const conversationId = await conversationOf(world, target);
     await converse(world, clock, target);
     const cold = after(await lastCall(world, conversationId), 41);
@@ -609,7 +561,7 @@ describe('trava da fila (concorrência)', () => {
     try {
       // Um envio em andamento: a mesma trava e inserção de `queueRun`, ainda sem commit (a execução enfileirada não existe para quem lê de fora).
       await holder.query('BEGIN');
-      await queueRun(holder, { botId: 'sessionId' in target ? null : target.id, conversationId, input: 'envio em andamento', at: cold, enforceLimit: true });
+      await queueRun(holder, { botId: target.id, conversationId, input: 'envio em andamento', at: cold, enforceLimit: true });
       expect(await maskColdResults(world.pool, { conversationId, now: cold, origin: 'sweep', logger: world.logger })).toBe(0);
       expect(await sweeper.tickOnce()).toBe(0);
       expect(await maskedRows(world)).toEqual([]);
@@ -766,16 +718,6 @@ async function heavyBot(world: RunsWorld, clock: Clock) {
   await seedHistory(world, conversationId);
   await converse(world, clock, bot);
   return { bot, conversationId };
-}
-
-/** Uma sessão do Chat geral com sete rodadas de 4.000 caracteres: com o piso de cerca de 8 mil tokens o pedido fica em cerca de 36 mil tokens, entre os 50% e os 90% do orçamento. */
-async function heavySession(world: RunsWorld, clock: Clock): Promise<SessionRef> {
-  const ref = await openSession(world);
-  for (let index = 0; index < 7; index += 1) {
-    await say(world, ref, `Rodada ${index}: ${'a'.repeat(4000)}`);
-    clock.advance(1);
-  }
-  return ref;
 }
 
 /** A manutenção de contexto SEM sessão do dono (a fria, migration 0048) de uma conversa, com o desfecho da execução e o recibo. */
@@ -1003,8 +945,8 @@ describe('compactação fria em segundo plano (A12, A13, C6)', () => {
     expect(script.summaries).toHaveLength(calls);
     expect(errors).not.toHaveBeenCalled();
 
-    // Outra passagem sobre o MESMO conjunto: outra revisão (o dono editou as instruções do bot, o que não muda nenhuma linha coberta). A recusa registrada vale: nenhuma chamada.
-    await world.pool.query("UPDATE bots SET instructions = 'Responda com objetividade.' WHERE id = $1", [bot.id]);
+    // Outra passagem sobre o MESMO conjunto: outra revisão (o dono editou a Alma do bot, o que não muda nenhuma linha coberta). A recusa registrada vale: nenhuma chamada.
+    await world.writeSoul(bot.id, 'Responda com objetividade.');
     await sweeper.tickOnce();
     const [, second] = await settledCold(world, conversationId, 2);
     expect(second).toMatchObject({ runStatus: 'completed', outcome: 'completed', result: { changed: false, summaryUsage: { calls: 0 } } });
@@ -1026,7 +968,7 @@ describe('compactação fria em segundo plano (A12, A13, C6)', () => {
     const [queued] = await coldOperations(world, conversationId);
     expect(queued).toMatchObject({ runStatus: 'queued', outcome: null });
     expect(queued!.requestId).toBe(coldRequestId(conversationId, await readContextRevision(world.pool, conversationId))); // a identidade é a da revisão em que foi enfileirada
-    await world.pool.query("UPDATE bots SET instructions = 'Mudou depois de enfileirar.' WHERE id = $1", [bot.id]);
+    await world.writeSoul(bot.id, 'Mudou depois de enfileirar.');
     expect(queued!.requestId).not.toBe(coldRequestId(conversationId, await readContextRevision(world.pool, conversationId)));
 
     const resumed = world.createEngine();
@@ -1072,7 +1014,7 @@ describe('compactação fria em segundo plano (A12, A13, C6)', () => {
     const [operation] = await coldOperations(world, conversationId);
     expect(operation).toMatchObject({ runStatus: 'queued', outcome: null });
     expect(operation!.requestId).toBe(coldRequestId(conversationId, await readContextRevision(world.pool, conversationId)));
-    await world.pool.query("UPDATE bots SET instructions = 'Outra revisão.' WHERE id = $1", [bot.id]);
+    await world.writeSoul(bot.id, 'Outra revisão.');
     expect(await enqueue()).toBe(false);
     expect(await coldOperations(world, conversationId)).toHaveLength(1);
   }, 60_000);
@@ -1171,43 +1113,13 @@ describe('compactação fria em segundo plano (A12, A13, C6)', () => {
     await say(world, bot, 'depois da parada');
     expect(script.summaries).toHaveLength(1);
   }, 60_000);
-
-  it('no Chat geral a compactação fria vale para o caminho ativo da sessão, sem nada a mascarar', async () => {
-    const { world, clock, sweeper } = await scenario();
-    const script = watchSummaries(world);
-    const ref = await openSession(world);
-    const conversationId = ref.sessionId;
-    // Sete rodadas de 4.000 caracteres: com o piso de cerca de 8 mil tokens o pedido fica em cerca de 36 mil tokens, entre os 50% e os 90% do orçamento.
-    for (let index = 0; index < 7; index += 1) {
-      await say(world, ref, `Rodada ${index}: ${'a'.repeat(4000)}`);
-      clock.advance(1);
-    }
-    const warm = await world.conversations.contextState(ref);
-    expect(warm.measurement!.inputTokens).toBeGreaterThanOrEqual(COLD_COMPACTION_SHARE * BUDGET);
-    expect(warm.measurement!.inputTokens).toBeLessThan(COMPACTION_THRESHOLD * BUDGET);
-
-    clock.set(after(await lastCall(world, conversationId), 41));
-    expect(await sweeper.tickOnce()).toBe(0); // nenhum resultado de ferramenta a mascarar
-    const [operation] = await settledCold(world, conversationId);
-    expect(operation).toMatchObject({ outcome: 'completed', result: { changed: true, summaryUsage: { calls: 1 } } });
-    expect(script.summaries).toHaveLength(1);
-    expect(await checkpointOf(world, conversationId)).toMatchObject({ revision: 1 });
-    expect((await world.conversations.contextState(ref)).operation).toBeNull();
-
-    const since = world.conversationRequests().length;
-    await say(world, ref, 'depois da compactação fria');
-    const requests = bodiesSince(world, since);
-    expect(requests.filter(isSummaryBody)).toHaveLength(0);
-    expect((requests[0] as ModelBody).messages.filter((turn) => turn.role === 'user').some((turn) => (turn.content ?? '').includes('# Resumo derivado'))).toBe(true);
-    expect(script.summaries).toHaveLength(1);
-  }, 60_000);
 });
 
 describe('trava da fila na compactação fria (concorrência)', () => {
-  it.each(['bot', 'sessão'] as const)('%s: com uma transação segurando a trava de queueRun a compactação fria desiste sem enfileirar; solta a trava, a passagem seguinte enfileira', async (kind) => {
+  it('com uma transação segurando a trava de queueRun a compactação fria desiste sem enfileirar; solta a trava, a passagem seguinte enfileira', async () => {
     const { world, clock, sweeper } = await scenario();
     watchSummaries(world);
-    const target = kind === 'bot' ? (await heavyBot(world, clock)).bot : await heavySession(world, clock);
+    const target = (await heavyBot(world, clock)).bot;
     const conversationId = await conversationOf(world, target);
     await world.engine.stop(); // nada executa: o que importa é o que entra na fila
     const cold = after(await lastCall(world, conversationId), 41);
@@ -1218,7 +1130,7 @@ describe('trava da fila na compactação fria (concorrência)', () => {
     try {
       // Um envio em andamento: a mesma trava e inserção de `queueRun`, ainda sem commit (a execução enfileirada não existe para quem lê de fora, então a conversa ainda parece fria).
       await holder.query('BEGIN');
-      await queueRun(holder, { botId: 'sessionId' in target ? null : target.id, conversationId, input: 'envio em andamento', at: cold, enforceLimit: true });
+      await queueRun(holder, { botId: target.id, conversationId, input: 'envio em andamento', at: cold, enforceLimit: true });
       expect(await enqueue()).toBe(false);
       await sweeper.tickOnce();
       expect(await coldOperations(world, conversationId)).toEqual([]);
@@ -1230,7 +1142,7 @@ describe('trava da fila na compactação fria (concorrência)', () => {
     // Trava solta: a passagem seguinte grava a limpeza (só o bot tem resultado a mascarar) e enfileira a compactação.
     await sweeper.tickOnce();
     expect(await coldOperations(world, conversationId)).toHaveLength(1);
-    expect(await maskedRows(world)).toHaveLength(kind === 'bot' ? 2 : 0);
+    expect(await maskedRows(world)).toHaveLength(2);
   }, 60_000);
 });
 

@@ -4,7 +4,7 @@
 // Mapa do arquivo:
 //  1. criar, editar, arquivar e desarquivar (F5), e a ausência do personagem do mascote (removido na phase 5);
 //  2. exclusão definitiva, recusas e travas (F6): bancos leves, sem motor de execução, com execuções semeadas por SQL;
-//  3. exclusão definitiva com dados reais (F6, A7): dois bots e uma sessão do chat geral semeados pelo motor e pelos serviços de verdade,
+//  3. exclusão definitiva com dados reais (F6, A7): dois bots semeados pelo motor e pelos serviços de verdade, mais uma sessão antiga do Chat geral (semeada por SQL),
 //     com o catálogo do banco guiando o que "tudo do bot" significa (ver o apoio logo antes desse bloco).
 //  4. estado ao vivo da lista de bots (F10, A12): cada linha da precedência com execuções semeadas e relógio simulado, a manutenção de contexto (fria e manual)
 //     que não conta como trabalho do bot (phase 11, T11), e o motor real;
@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { Bot, BotCreate } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { queueContextMaintenance } from '../conversation/run-queue';
-import { GeneralChatService } from '../general-chat/service';
+import { createLegacyChatSession } from '../testing/legacy-chat-approval';
 import { migrateTestDatabase } from '../testing/migrate';
 import { createPool, withTransaction, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
@@ -50,7 +50,6 @@ const models: ModelSelectionValidator = {
 const input = (name: string, overrides: Partial<BotCreate> = {}): BotCreate => ({
   name,
   color: '#60A5FA',
-  instructions: '',
   model: null,
   effort: null,
   stepLimit: 25,
@@ -89,11 +88,10 @@ afterAll(async () => {
 describe('jornada de um bot: criar, nome único, editar, arquivar e desarquivar', () => {
   it('percorre o ciclo completo com as regras de nome e os efeitos no banco e na auditoria', async () => {
     // --- criar: nasce com conversa única e memória vazia, na mesma transação ---
-    const created = await service.create(input('Financeiro', { instructions: 'Controle o caixa.', stepLimit: 40 }), ORIGIN);
+    const created = await service.create(input('Financeiro', { stepLimit: 40 }), ORIGIN);
     expect(created).toMatchObject({
       name: 'Financeiro',
       color: '#60A5FA',
-      instructions: 'Controle o caixa.',
       model: null,
       effort: null,
       stepLimit: 40,
@@ -104,6 +102,8 @@ describe('jornada de um bot: criar, nome único, editar, arquivar e desarquivar'
     expect(await count('conversations', 'bot_id = $1', [created.id])).toBe(1);
     const memory = await pool.query<{ content: string }>('SELECT content FROM bot_memories WHERE bot_id = $1', [created.id]);
     expect(memory.rows).toEqual([{ content: '' }]);
+    // As instruções do editor antigo saíram do contrato (a Alma as substitui): o bot não as devolve.
+    expect(Object.keys(created)).not.toContain('instructions');
 
     // --- nome único sem diferenciar maiúsculas entre bots não arquivados ---
     for (const clash of ['financeiro', 'FINANCEIRO', 'FinanCeiro']) {
@@ -124,7 +124,7 @@ describe('jornada de um bot: criar, nome único, editar, arquivar e desarquivar'
     // --- editar: parcial, só o que mudou ---
     advance(60_000);
     const renamed = await service.update(created.id, { name: 'Contábil', color: '#F472B6' }, ORIGIN);
-    expect(renamed).toMatchObject({ name: 'Contábil', color: '#F472B6', instructions: 'Controle o caixa.', stepLimit: 40 });
+    expect(renamed).toMatchObject({ name: 'Contábil', color: '#F472B6', stepLimit: 40 });
     expect(renamed.createdAt).toBe(created.createdAt);
     expect(renamed.updatedAt).toBe(now.toISOString());
     // O nome antigo ficou livre; o novo já está em uso por este bot; trocar só a caixa do próprio nome é permitido.
@@ -175,7 +175,7 @@ describe('jornada de um bot: criar, nome único, editar, arquivar e desarquivar'
     expect(Object.keys(created)).not.toContain('mascot');
     expect(Object.keys(await service.get(created.id))).not.toContain('mascot');
     expect(Object.keys((await service.list()).find((bot) => bot.id === created.id) ?? {})).not.toContain('mascot');
-    expect(Object.keys(await service.update(created.id, { instructions: 'Outra.' }, ORIGIN))).not.toContain('mascot');
+    expect(Object.keys(await service.update(created.id, { color: '#F472B6' }, ORIGIN))).not.toContain('mascot');
     // Segunda barreira, do banco: a migration 0028 removeu a coluna, então nada consegue gravá-la nem lê-la.
     const columns = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'bots' AND column_name = 'mascot'");
     expect(columns.rowCount).toBe(0);
@@ -227,7 +227,7 @@ describe('bordas do serviço', () => {
   });
 
   it('arquivar e desarquivar são idempotentes, e editar sem mudança real não altera nada nem audita', async () => {
-    const bot = await service.create(input('Idempotente', { instructions: 'igual' }), ORIGIN);
+    const bot = await service.create(input('Idempotente'), ORIGIN);
     const auditBefore = (await auditRows()).length;
 
     advance(1000);
@@ -243,16 +243,16 @@ describe('bordas do serviço', () => {
 
     // Enviar os mesmos valores (ou nada) é um no-op: sem nova `updated_at` e sem auditoria.
     advance(1000);
-    const untouched = await service.update(bot.id, { name: 'Idempotente', instructions: 'igual', stepLimit: 25 }, ORIGIN);
+    const untouched = await service.update(bot.id, { name: 'Idempotente', color: '#60A5FA', stepLimit: 25 }, ORIGIN);
     const empty = await service.update(bot.id, {}, ORIGIN);
     expect(untouched.updatedAt).toBe(again.updatedAt);
     expect(empty).toEqual(untouched);
     expect((await auditRows()).length - auditBefore).toBe(2);
 
-    // Edição parcial mexe só no que foi enviado, inclusive voltando as instruções a vazio.
+    // Edição parcial mexe só no que foi enviado.
     advance(1000);
-    const cleared = await service.update(bot.id, { instructions: '' }, ORIGIN);
-    expect(cleared).toMatchObject({ name: 'Idempotente', instructions: '', stepLimit: 25, updatedAt: now.toISOString() });
+    const changed = await service.update(bot.id, { stepLimit: 30 }, ORIGIN);
+    expect(changed).toMatchObject({ name: 'Idempotente', stepLimit: 30, updatedAt: now.toISOString() });
   });
 
   it('modelo e effort: o validador só é consultado quando a escolha muda, e uma recusa não grava nada', async () => {
@@ -270,7 +270,7 @@ describe('bordas do serviço', () => {
 
     // Editar outros campos não consulta, mesmo que o modelo gravado saia do catálogo depois.
     consulted.length = 0;
-    await service.update(chosen.id, { name: 'Com modelo 2', instructions: 'nova' }, ORIGIN);
+    await service.update(chosen.id, { name: 'Com modelo 2', stepLimit: 30 }, ORIGIN);
     await service.update(chosen.id, { model: 'opencode/glm-5.1', effort: 'high' }, ORIGIN); // valores iguais aos gravados
     expect(consulted).toEqual([]);
 
@@ -361,6 +361,7 @@ const BOT_TABLES = [
   'bot_approval_rules',
   'bot_memories',
   'bot_objectives',
+  'bot_souls',
   'complements',
   'connector_account_bots',
   'context_cold_masks',
@@ -701,7 +702,7 @@ describe('exclusão definitiva: recusas, estados de execução, ordem de travas 
 });
 
 // --- Bloco 3: dados reais, o catálogo do banco como gabarito -------------------------------------------------------------------
-describe('exclusão definitiva com dados reais: dois bots, regras globais e uma sessão do chat geral (A7)', () => {
+describe('exclusão definitiva com dados reais: dois bots, regras globais e uma sessão antiga do Chat geral (A7)', () => {
   const ALPHA = 'Alfa Confidencial';
   const BETA = 'Beta Vizinho';
   let world: RunsWorld;
@@ -771,7 +772,7 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
       [routine.id, missed.rows[0]!.id],
     );
     await world.pool.query("INSERT INTO attachments (conversation_id, kind, name, original_bytes, stored_bytes, extracted_text) SELECT id, 'document', 'semente.txt', 7, 7, 'semente' FROM conversations WHERE bot_id = $1", [bot.id]);
-    // Vínculo extra de anexo a uma mensagem (phase 4, ATT-01): no uso real só a edição do Chat geral o cria, mas a tabela depende das mensagens do bot
+    // Vínculo extra de anexo a uma mensagem (phase 4, ATT-01): no uso real só a edição do antigo Chat geral o criava, mas a tabela depende das mensagens do bot
     // e precisa sair com elas (cascata da chave para `messages`).
     await world.pool.query(
       `INSERT INTO message_attachment_links (message_id, attachment_id)
@@ -805,9 +806,10 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
     expect(pushEvent.rowCount, `um aviso de push gravado para ${name}`).toBe(1);
     await world.pool.query("INSERT INTO push_deliveries (event_id, device_id, attempt, http_status, outcome, created_at) VALUES ($1, gen_random_uuid(), 1, 404, 'rejected_token', now())", [pushEvent.rows[0]!.id]);
     await world.pool.query("INSERT INTO push_receipts (event_id, device_id, state, created_at) VALUES ($1, gen_random_uuid(), 'received', now())", [pushEvent.rows[0]!.id]);
-    // Objetivo e revisão são dados independentes da memória e entram no inventário de exclusão cheio.
+    // Objetivo legado (tabelas mantidas até a migration destrutiva C4; a criação deixou de gravá-lo): bots antigos ainda têm as linhas, então a semente as
+    // grava à mão e elas entram no inventário de exclusão cheio.
     await world.pool.query("INSERT INTO objective_versions(bot_id,version,content,source_message_ids,author,created_at) VALUES($1,1,'Direção sintética da semente','{}','bot',now())", [bot.id]);
-    await world.pool.query("UPDATE bot_objectives SET content='Direção sintética da semente',version=1,updated_at=now() WHERE bot_id=$1", [bot.id]);
+    await world.pool.query("INSERT INTO bot_objectives(bot_id,content,version,updated_at) VALUES($1,'Direção sintética da semente',1,now())", [bot.id]);
     // Estado de contexto/usage já nasce dos runs reais; manutenção também precisa de linha própria na prova de cascata. "Compactar agora" é a única manutenção
     // (a elisão saiu na phase 9) e exige o perfil do modelo validado, então o modelo é testado antes de ler a revisão esperada.
     await world.models.test('opencode/glm-5.1');
@@ -860,14 +862,11 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
     await world.pool.query('INSERT INTO doc_bot_access (doc_id, bot_id) VALUES ($1, $2), ($1, $3), ($4, $2)', [sharedDoc, alpha.id, beta.id, alphaDoc]);
     await world.pool.query("INSERT INTO doc_mutation_receipts (actor, operation_id, doc_id, action, payload_hash, result) VALUES ($1, $2, $3, 'doc.update', 'hash', '{}'::jsonb)", [`bot:${alpha.id}`, randomUUID(), sharedDoc]);
 
-    // Uma sessão do chat geral com conversa de verdade, salva, e um silenciado do Chat geral: nada disso é de nenhum bot.
-    await world.conversations.setSessionDefault('opencode/glm-5.1', null, ORIGIN);
-    const chat = new GeneralChatService({ pool: world.pool });
-    const session = await chat.create();
-    const sessionRun = await world.conversations.send({ sessionId: session.id }, 'Olá do chat geral');
-    await world.waitForStatus(sessionRun.id, 'completed');
-    await chat.setSaved(session.id, true);
-    await push.setMute(null, 'run_failed', true, ORIGIN);
+    // Uma sessão antiga do Chat geral (sem agente, no banco até a limpeza C4), salva e com uma mensagem, e um silenciado dela: nada disso é de nenhum bot.
+    const session = await createLegacyChatSession(world.pool);
+    await world.pool.query("UPDATE conversations SET saved = true, title = 'Sessão antiga' WHERE id = $1", [session]);
+    await world.pool.query("INSERT INTO messages (conversation_id, role, kind, status, opens_round, content, created_at) VALUES ($1, 'user', 'text', 'done', true, 'Olá do chat geral', now())", [session]);
+    await world.pool.query("INSERT INTO push_mutes (bot_id, kind, created_at) VALUES (NULL, 'run_failed', now())");
 
     await world.engine.stop(); // nenhum processo do motor mexe no banco durante as provas
     await world.bots.archive(alpha.id, ORIGIN);
@@ -931,7 +930,7 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
     expect(await survivors(world.pool, catalog, owned)).toEqual({});
     expect((await ownedRows(world.pool, catalog, alpha.id)).size).toBe(0);
     // 2. O resto do banco é exatamente o de antes menos as linhas do bot: outros bots, Regras Globais, perfis de modelo, dispositivos de
-    //    push, credenciais, configurações e a sessão do chat geral, com contagens e conteúdos idênticos.
+    //    push, credenciais, configurações e a sessão antiga do Chat geral, com contagens e conteúdos idênticos.
     expect(await dumpTables(world.pool, catalog, ['audit_log'])).toEqual(withoutOwned(dumpBefore, owned, catalog));
     expect(await ownedRows(world.pool, catalog, beta.id)).toEqual(ownedBeta);
     // Docs (A25): os três docs, as três versões e o recibo continuam; o compartilhado com os dois bots segue com o beta, e o que era só do alfa ficou sem bot.
@@ -1189,7 +1188,7 @@ describe('estado ao vivo na lista de bots (A12)', () => {
     const bot = await fresh('contrato');
     expect(Object.keys(bot)).not.toContain('runState');
     expect(Object.keys(await service.get(bot.id))).not.toContain('runState');
-    expect(Object.keys(await service.update(bot.id, { instructions: 'x' }, ORIGIN))).not.toContain('runState');
+    expect(Object.keys(await service.update(bot.id, { stepLimit: 26 }, ORIGIN))).not.toContain('runState');
     expect(Object.keys((await live.list()).find((item) => item.id === bot.id) ?? {}).sort()).toEqual(['archivedAt', 'color', 'id', 'name', 'preview', 'runState', 'unread']);
   });
 
@@ -1340,7 +1339,7 @@ describe('prévia da última novidade na lista de bots (phase 5, T5; spec F4, Su
       finishedAt: '2026-03-01T10:05:00.000Z',
       failureCode: null,
     });
-    expect(await previewOfBot(bot)).toBe('Rotina “Resumo diário” concluída');
+    expect(await previewOfBot(bot)).toBe('Tarefa “Resumo diário” concluída');
   });
 
   it('corta em 120 caracteres (reticências incluídas, emoji contando 1) e só o começo da resposta sai do banco', async () => {

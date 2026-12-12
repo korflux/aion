@@ -84,7 +84,6 @@ async function createBot(): Promise<string> {
   const created = await call('POST', '/api/bots', {
     name: `Bot ${Math.random().toString(36).slice(2, 8)}`,
     color: '#60A5FA',
-    instructions: '',
     model: 'opencode/glm-5.1',
     effort: null,
     stepLimit: 25,

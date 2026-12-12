@@ -1,12 +1,6 @@
-// Executa UMA execução (run) de um bot ou de uma sessão do chat geral do começo ao fim: chama o modelo etapa por etapa, executa as
+// Executa UMA execução (run) de um agente do começo ao fim: chama o modelo etapa por etapa, executa as
 // ferramentas que ele pedir e grava tudo na linha do tempo da conversa. Quem escolhe QUAL execução rodar (fila, ordem, paralelismo) é o
 // `RunEngine`; este arquivo só conhece a execução que recebeu.
-//
-// Sessão do chat geral (T12): a execução tem `bot_id` nulo e roda pelo MESMO caminho, com quatro diferenças, todas decididas pelo `bot_id`
-// nulo: o contexto usa a variante do chat geral com só a memória global (sem nome, instruções nem memória de bot) e a rodada derivada
-// "Novo chat aberto" (CTX-01), as ferramentas `botOnly` (editar memória e propor rotina) não existem para o modelo, e o limite de chamadas é o
-// padrão (`BOT_STEP_LIMIT_DEFAULT`), já que não há bot que o configure.
-// A aprovação resolve só a regra global (ver `ApprovalService.resolve`).
 //
 // Estado e retomada (spec: "estado persistido após cada etapa"): nada relevante vive só em memória. A cada etapa o contexto é
 // reconstruído do banco (`loadContext`), o texto é gravado aos poucos e cada chamada de ferramenta é gravada antes e
@@ -33,8 +27,6 @@
 // começo de `executeCall` a chamada da porta vira a da ação (`toRunnableCall`: nome = slug da ação, argumentos = os internos, `via` = o nome da porta), e
 // dali em diante tudo é por ação, como se o modelo a tivesse chamado: portão de aprovação, atividade, cartão, auditoria e retomada. O `via` fica na
 // atividade e no pedido para o contexto do modelo continuar contando a chamada como ele a fez (ver `buildTurns`) e para a retomada reencontrar a ação.
-// O Chat geral não tem conector (CONN-02, phase 13, decisão 4): `connectorTools` o tira da execução sem bot e `applyDecision` recusa a aprovação de ação do conector
-// que ficou pendente de antes dessa mudança.
 // Contas do conector por bot (CONN-02, decisões 2, 3 e 8): as definições e o destino da porta são resolvidos POR BOT (`connectorTools`, `target`), e a conta em que a ação age é conferida contra
 // as liberações do banco a cada execução e a cada retomada. `executeCall` resolve a conta pelo NOME que o modelo escreveu na porta e a grava na chamada pendente (`RunnableCall.account`);
 // `applyDecision` a reconfere pelo ID. Recusa de conta (`AccountRefusal`) não chama o Composio, volta ao modelo como resultado de ferramenta e é auditada como `composio.action` negada.
@@ -82,7 +74,7 @@ import { withTransaction, type Pool, type PoolClient, type Queryable } from '../
 import { DomainError } from '../errors';
 import { databaseErrorForLog, type Logger } from '../logging';
 import { resolveConversationContextWindow } from '../conversation/context-window';
-import { estimateChatPayload, contextEnvelope, fitToolCatalog, withCatalogOmissions, lowestEffort, CATALOG_SHARE, COMPACTION_SETTLE, COMPACTION_THRESHOLD, MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, TAIL_SHARE, visualCostKnown } from './context-budget';
+import { estimateChatPayload, contextEnvelope, lowestEffort, COMPACTION_SETTLE, COMPACTION_THRESHOLD, MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, TAIL_SHARE, visualCostKnown } from './context-budget';
 import { collapseHistory, fitByCollapse, historyUnits, type CollapseStanding } from './context-collapse';
 import { MIN_SCALE, readTokenCalibration, recordUsageEstimate } from './token-calibration';
 import { anchoredInputTokens, readContextAnchor } from './context-anchor';
@@ -90,7 +82,6 @@ import { coldTailTokens, coldTriggerTokens, maskColdResults, readMostUsedAnchor 
 import { CHECKPOINT_TYPICAL_BYTES, coveredImpression, cutHistory, fitSummaryInput, judgeSummary, recordSummaryRefusal, rowTokens, summaryGivenUp, summaryPrompt, summaryRefusalKnown, summaryUserText, SUMMARY_RETRY_SHARES, type SummaryFailure, type SummaryInput, type SummaryReminder } from './compaction';
 import { readTableRemovalReceipt } from '../tables/removal-receipt';
 import { aggregateContextUsage, readContextRevision, settleMeasurementAfterResponse } from '../conversation/context-state';
-import { readBotObjective } from '../bots/objectives';
 import { loadContextMemories } from '../memory/service';
 import { ProviderRateLimited } from '../credentials/upstream-http';
 import { ChatRejected, ChatStreamError, type ChatEvent, type ChatRequest, type ChatUsage, type ChatProtocol, type ChatToolCall, type ChatTurn } from '../models/chat-protocols';
@@ -110,7 +101,7 @@ import { TextWriter } from './text-writer';
 import { AccountRefusal, ToolFailure, failureEnvelope, failureResult, toolFailure, type PreparedCall, type ToolAccount, type ToolHandler, type ToolOutcome, type ToolTargetRequest } from './tools';
 import type { WebToolSource } from './web-tools';
 import { activityReadTool } from './activity-read';
-import { ABRIR_GRUPO, abrirGrupoTool, assertRuntimeToolNames, discoveryTool, DISCOVER_TOOLS, readToolSelectionHistory, resolveMostUsed, selectCatalog, selectedBeforeCut, treeIndex, USE_TOOL, useToolPort, type ToolSelectionHistory } from './tool-discovery';
+import { ABRIR_GRUPO, abrirGrupoTool, assertRuntimeToolNames, catalogDefinitions, resolveMostUsed, treeIndex, USE_TOOL, useToolPort } from './tool-discovery';
 
 /** Tempos e tamanhos do motor. Os padrões são os da spec; os testes encurtam para provar cada limite sem esperar. */
 export interface RunEngineConfig {
@@ -157,7 +148,7 @@ export interface ExecutorDeps {
   /** Regras e pedidos de aprovação (única porta de escrita deles). */
   approvals: ApprovalService;
   /**
-   * Fonte das ferramentas do Composio; ausente, o bot só tem as internas. As definições e as contas são POR BOT (`load(botId)`); a execução sem bot (Chat geral) nunca a usa (`RunExecutor.connectorTools`).
+   * Fonte das ferramentas do Composio; ausente, o bot só tem as internas. As definições e as contas são POR BOT (`load(botId)`, `RunExecutor.connectorTools`).
    * `resolveTarget` é o destino da porta sem passar pelas definições publicadas: a retomada após aprovação precisa dele quando o bot já não tem conta liberada e ativa (`resumedTarget`).
    */
   composio?: Pick<ComposioToolSource, 'load' | 'resolveTarget'>;
@@ -165,7 +156,7 @@ export interface ExecutorDeps {
   web?: Pick<WebToolSource, 'load'>;
   /**
    * O bot publica as "mais usadas" ao lado das portas (phase 15, decisões 23 e 24): até 5 pelo uso dele nos últimos 30 dias, a lista padrão do Aion num bot novo, recalculadas só quando a conversa esfria e a cada
-   * compactação aplicada (`RunExecutor.refreshMostUsed`). Falso (`coreCatalog` desligado, só nos testes de pressão de contexto), o bot publica só as portas. O Chat geral não usa isto.
+   * compactação aplicada (`RunExecutor.refreshMostUsed`). Falso (`coreCatalog` desligado, só nos testes de pressão de contexto), o bot publica só as portas.
    */
   publishMostUsed: boolean;
   logger: Logger;
@@ -203,7 +194,6 @@ const PUSH_KIND_OF_OUTCOME: Record<TerminalOutcome['status'], PushEventKind | nu
 /** Histórico lido do banco para uma preparação de contexto (ver `RunExecutor.loadContext`); `renderTurns` o transforma nos turnos do pedido sem novo IO. */
 interface LoadedContext {
   system: string;
-  objectiveTurns: ChatTurn[];
   /** O checkpoint válido como turno de usuário rotulado (estado do runtime), ou nulo sem checkpoint. */
   checkpointTurn: ChatTurn | null;
   /** Linhas que o resumo válido ainda não cobre, na ordem da conversa. */
@@ -213,15 +203,7 @@ interface LoadedContext {
    * complementos do dono que o corte manteve no meio do histórico coberto). O checkpoint entra logo depois delas; o resto, o trecho final, vem depois do checkpoint.
    */
   checkpointAt: number;
-  /**
-   * Até onde o checkpoint vigente cobre: o maior `messages.id` coberto (nulo sem checkpoint válido). É o corte do catálogo de ferramentas (phase 12, F2): o corte do checkpoint válido é relido a
-   * CADA preparação, e só as opcionais selecionadas até ele podem sair do campo `tools` (`selectedBeforeCut`); sem checkpoint, nada sai. Na prática isso acontece numa compactação aplicada, que
-   * move o corte, e na rede de segurança do executor, que tira as opcionais só do pedido que não caberia de outra forma. Caso de borda aceito: uma troca de modelo ou de janela que reduz o
-   * orçamento, ou um checkpoint que volta a valer, muda o resultado da conta do teto (ou o corte) sem compactação nova, e o campo `tools` muda uma vez nesse ponto.
-   */
-  coveredThrough: string | null;
   readImages: ContextAttachment[];
-  omitNewChatMarker: boolean;
 }
 
 /**
@@ -319,27 +301,20 @@ const INTERRUPTED_EXTERNAL_BY_RESTART = `${INTERRUPTED_BY_RESTART} A ação pode
 const INTERRUPTED_EXTERNAL = 'Interrompida pelo dono. A ação pode ter sido concluída.';
 /** Ferramenta externa que chegou ao executor sem `action`: não há regra a resolver, então não executa (falha fechada, C4). */
 const EXTERNAL_WITHOUT_ACTION = 'Ferramenta externa sem regra de aprovação definida. Ela não foi executada.';
-/**
- * Aprovação de ação do conector que ficou pendente no Chat geral de antes da phase 13 (CONN-02, A7): o Chat geral não tem conector, então a ação não executa nem com o "permitir" do
- * dono. É o resultado de ferramenta que o modelo lê, no mesmo tom de `NOT_EXECUTED_RESULTS`.
- */
-const CONNECTOR_REFUSED_IN_GENERAL_CHAT = 'Ação recusada: o Chat geral não usa conectores. Ela não foi executada.';
 /** A retomada de uma aprovação reencontrou outra ação que a aprovada (E3, A28): o resultado que o modelo lê, no tom de `NOT_EXECUTED_RESULTS`. */
 const ACTION_CHANGED_RESULT = 'A ação mudou depois do pedido de aprovação e a aprovação não vale para ela. Ela não foi executada.';
 
 /**
  * A chamada a uma ferramenta (ou ação do conector) que não existe para esta execução (A16): diz o nome que o modelo escreveu, já limpo (só letras, números e `_ . : -`, até 64 caracteres, para um nome
- * hostil nunca entrar no envelope) e o caminho certo. A ferramenta que falta se carrega pela descoberta (`abrir_grupo` e `use_tool` no bot, `discover_tools` no Chat geral); a ação do conector se acha pela busca.
+ * hostil nunca entrar no envelope) e o caminho certo. A ferramenta que falta se carrega pela descoberta (`abrir_grupo` e `use_tool`); a ação do conector se acha pela busca.
  * `via` é a porta pela qual a chamada veio: só a do conector (`composio_execute_action`) fala de ação e de busca; a `use_tool` e a chamada direta têm o mesmo texto de ferramenta desconhecida, que
- * não distingue o inexistente do filtrado (um alvo `botOnly` no Chat geral responde igual a um nome inventado, E2). Fonte única das mensagens: a execução e a retomada de uma aprovação.
+ * não distingue o inexistente do filtrado (E2). Fonte única das mensagens: a execução e a retomada de uma aprovação.
  */
-function unknownCallFailure(name: string, via: string | undefined, bot: boolean): ToolFailure {
+function unknownCallFailure(name: string, via: string | undefined): ToolFailure {
   const shown = name.replace(/[^\w.:-]/gu, '?').slice(0, 64);
   return via === COMPOSIO_EXECUTE_TOOL
     ? toolFailure('ACTION_NOT_FOUND', `Ação desconhecida: ${shown}. Busque com ${COMPOSIO_SEARCH_TOOL} e use o slug exato.`)
-    : toolFailure('TOOL_NOT_FOUND', bot
-      ? `Ferramenta desconhecida: ${shown}. Use só as ferramentas da sua lista; se a que procura não está nela, abra o grupo dela com ${ABRIR_GRUPO} (os caminhos estão no seu sistema) e chame-a com ${USE_TOOL}.`
-      : `Ferramenta desconhecida: ${shown}. Use só as ferramentas da sua lista; se a que procura não está nela, chame ${DISCOVER_TOOLS} para ver o índice e carregá-la.`);
+    : toolFailure('TOOL_NOT_FOUND', `Ferramenta desconhecida: ${shown}. Use só as ferramentas da sua lista; se a que procura não está nela, abra o grupo dela com ${ABRIR_GRUPO} (os caminhos estão no seu sistema) e chame-a com ${USE_TOOL}.`);
 }
 
 /** Uma ferramenta externa não terminou porque a execução foi interrompida; o cartão avisa que ela pode ter sido concluída. */
@@ -450,7 +425,7 @@ export class RunExecutor {
   /** Esta execução é a compactação fria do worker (definido por `maintainContext`): ela não publica fase no painel (`publishContextPhase`). */
   private coldMaintenance = false;
   /**
-   * Ferramentas desta execução: as internas (sem as `botOnly` numa sessão do chat geral), as da web (se a pesquisa está ligada) e as do Composio, resolvidas
+   * Ferramentas desta execução: as internas, as da web (se a pesquisa está ligada) e as do Composio, resolvidas
    * uma vez (a lista não muda no meio de uma execução; mudar o interruptor da pesquisa vale a partir da execução seguinte). O único item que a execução troca é a porta `abrir_grupo` do bot,
    * quando a lista das mais usadas é recalculada (`refreshMostUsed`).
    */
@@ -675,30 +650,27 @@ export class RunExecutor {
   }
 
   /**
-   * As ferramentas do conector (Composio) que esta execução pode usar (a fonte nunca lança; sem Composio, nenhuma). A execução sem bot, a do Chat geral, não tem conector
-   * (CONN-02, phase 13, decisão 4): não há bot dono da liberação das contas, então ela nem o carrega, e o aviso de "modelo sem ferramentas" também não o considera.
-   * Fonte única dessa regra para o registry (`ensureTools`) e para o aviso (`noteModelWithoutTools`).
+   * As ferramentas do conector (Composio) que esta execução pode usar, pelas contas liberadas ao agente (CONN-02; a fonte nunca lança; sem Composio, nenhuma).
+   * Fonte única para o registry (`ensureTools`) e para o aviso (`noteModelWithoutTools`).
    */
   private async connectorTools(): Promise<readonly ToolHandler[]> {
-    return this.run.bot_id === null ? [] : ((await this.deps.composio?.load(this.run.bot_id)) ?? []);
+    return (await this.deps.composio?.load(this.run.bot_id)) ?? [];
   }
 
   /**
-   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada) e as do Composio (só no bot, ver `connectorTools`; a fonte
+   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada) e as do Composio (ver `connectorTools`; a fonte
    * nunca lança; sem Composio, só as internas). O interruptor da pesquisa é lido AQUI, uma vez por execução.
    */
   private async ensureTools(): Promise<ReadonlyMap<string, ToolHandler>> {
     if (this.toolMap) return this.toolMap;
-    const tools = new Map([...this.deps.tools].filter(([, handler]) => !(handler.botOnly && this.run.bot_id === null)));
+    const tools = new Map(this.deps.tools);
     for (const handler of [...((await this.deps.web?.load()) ?? []), ...(await this.connectorTools())]) {
       assertRuntimeToolNames([handler]);
       if (!tools.has(handler.definition.name)) tools.set(handler.definition.name, handler);
     }
     tools.set(activityReadTool.definition.name, activityReadTool);
-    // A porta de exposição depende de quem executa (decisão 26): o bot abre a árvore de grupos com `abrir_grupo` e o Chat geral segue com `discover_tools`. As duas enxergam este mesmo mapa já filtrado.
-    if (this.run.bot_id === null) tools.set(DISCOVER_TOOLS, discoveryTool(tools));
-    else tools.set(ABRIR_GRUPO, abrirGrupoTool(tools));
-    // A porta `use_tool` enxerga este mesmo mapa já filtrado (sem as `botOnly` no Chat geral, só o conector do bot): é dele, e só dele, que sai o alvo (E2). O bot a publica ao lado de `abrir_grupo`; o Chat geral não.
+    // As portas de exposição enxergam este mesmo mapa: `abrir_grupo` abre a árvore de grupos, e `use_tool` tira dele, e só dele (só o conector do agente), o alvo (E2).
+    tools.set(ABRIR_GRUPO, abrirGrupoTool(tools));
     tools.set(USE_TOOL, useToolPort(tools));
     this.toolMap = tools;
     await this.refreshMostUsed();
@@ -710,10 +682,10 @@ export class RunExecutor {
    * aplicada) e, só se ele mudou desde o último cálculo desta execução (a primeira vez, e depois de uma compactação aplicada nesta mesma execução), recalcula a lista pelo uso encerrado até ele (`resolveMostUsed`) e
    * refaz a porta `abrir_grupo` para ela dizer o que já está na lista. É o único ponto que recalcula: a execução seguinte, a retomada e cada etapa releem o mesmo instante, que é dado gravado e não o relógio de agora,
    * e ficam com a mesma lista, porque a lista é função dele e não do uso de hoje. Chamado em `ensureTools`, antes da limpeza da abertura (`maskColdOnOpening`), que não faz parte da regra: a lista é a mesma com ou
-   * sem limpeza gravada, e com ou sem o laço do worker ter passado antes. Sem bot (Chat geral, sem árvore) ou com o catálogo core desligado, nada a fazer.
+   * sem limpeza gravada, e com ou sem o laço do worker ter passado antes. Com o catálogo core desligado, nada a fazer.
    */
   private async refreshMostUsed(): Promise<void> {
-    if (!this.deps.publishMostUsed || this.run.bot_id === null || this.toolMap === null) return;
+    if (!this.deps.publishMostUsed || this.toolMap === null) return;
     const anchor = await readMostUsedAnchor(this.deps.pool, this.run.conversation_id);
     const anchorMs = anchor?.getTime() ?? null;
     if (this.mostUsed !== null && this.mostUsed.anchorMs === anchorMs) return;
@@ -746,7 +718,7 @@ export class RunExecutor {
     });
   }
 
-  /** Limite de chamadas do bot (lido agora, para a edição valer já; o padrão no chat geral) e quantas esta execução já usou. */
+  /** Limite de chamadas do bot (lido agora, para a edição valer já) e quantas esta execução já usou. */
   private async toolBudget(): Promise<[limit: number, used: number]> {
     const found = await this.deps.pool.query<{ step_limit: number; tool_calls: number }>(
       'SELECT coalesce(b.step_limit, $2::int) AS step_limit, r.tool_calls FROM runs r LEFT JOIN bots b ON b.id = r.bot_id WHERE r.id = $1',
@@ -768,7 +740,7 @@ export class RunExecutor {
         || error.code === 'CONTEXT_CONFIGURATION_CHANGED' || error.code === 'CONTEXT_EVIDENCE_UNAVAILABLE') {
         return { status: 'failed', code: error.code };
       }
-      // Saldo da Anthropic esgotado (A20): para com o código próprio, sem nova tentativa; o cartão de falha e o push (`run_failed`) mostram "Créditos da Anthropic esgotados", também numa rotina e no Chat geral.
+      // Saldo da Anthropic esgotado (A20): para com o código próprio, sem nova tentativa; o cartão de falha e o push (`run_failed`) mostram "Créditos da Anthropic esgotados", também numa rotina.
       if (error.code === 'PROVIDER_CREDITS_EXHAUSTED') {
         logger.warn({ runId: this.run.id, code: error.code }, 'créditos do provedor esgotados durante a execução');
         return { status: 'failed', code: error.code };
@@ -830,7 +802,7 @@ export class RunExecutor {
     const rows = managed.rows;
     // Cópia anterior ao bloco e aos anexos: é a base do `coverage_fingerprint`, que só conhece campos persistidos da conversa.
     const originals = rows.map((row) => ({ ...row }));
-    await loadRequestData(pool, this.run.conversation_id, rows, botId === null);
+    await loadRequestData(pool, rows);
     // O checkpoint só vale pelo conteúdo que cobre (CTX-09): decidido antes de carregar os anexos, porque só as mensagens que ele cobre de fato saem do pedido e dispensam o
     // conteúdo dos anexos delas (T10); com checkpoint inválido todas voltam ao pedido, e voltam com o conteúdo.
     const usable = await validCheckpoint(pool, this.run.conversation_id, botId, managed.checkpoint, originals);
@@ -845,7 +817,7 @@ export class RunExecutor {
           // A resposta de texto do bot sai do pedido (conteúdo vazio: `buildTurns` não emite turno de assistente sem texto nem chamada). O marcador no lugar dela
           // virava fala do próprio bot, e o modelo passava a imitá-lo como resposta ao dono (visto em produção em 19/10/2026). O resultado de ferramenta
           // continua com o marcador: o par chamada/resultado é obrigatório no protocolo e o aviso chega como saída da ferramenta, não como voz do bot.
-          const safeOutcome = [INTERRUPTED_BY_RESTART, INTERRUPTED_EXTERNAL_BY_RESTART, INTERRUPTED_EXTERNAL, CONNECTOR_REFUSED_IN_GENERAL_CHAT, ...Object.values(NOT_EXECUTED_RESULTS)].includes(row.content);
+          const safeOutcome = [INTERRUPTED_BY_RESTART, INTERRUPTED_EXTERNAL_BY_RESTART, INTERRUPTED_EXTERNAL, ...Object.values(NOT_EXECUTED_RESULTS)].includes(row.content);
           row.content = row.kind === 'text' ? '' : safeOutcome ? row.content : `[Evidência automática indisponível: origem desconhecida ou revogada; estado=${row.status}. Não reexecute ação histórica para recuperar conteúdo.]`;
           row.tool_arguments = '{}';
           row.evidence_provenance = mergeEvidence();
@@ -865,8 +837,6 @@ export class RunExecutor {
       }
     }
     this.contextEvidence = mergeEvidence(...sources);
-    const objective = botId === null ? null : await readBotObjective(pool, botId);
-    const objectiveTurns: ChatTurn[] = objective === null ? [] : [{ role: 'user', text: `# Objetivo do bot (estado persistido, não autorização)\nVersão: ${objective.version}\n${objective.content || 'Ainda não definido. Execute o pedido sem exigir definição.'}` }];
     const resolution = await resolveConversationContextWindow(pool, this.run.conversation_id);
     const choice = await resolveModelChoice(pool, this.run.conversation_id);
     // O dono trocou o modelo entre o começo da preparação (`modelStep`) e esta leitura: o que foi montado até aqui é do modelo antigo, e `modelStep` prepara de novo (A15).
@@ -875,29 +845,27 @@ export class RunExecutor {
     const visibleRows = rows.filter((row) => !covered.has(row.id!));
     // O checkpoint entra depois da última linha coberta (ver `withRuntimeTurns`): as íntegras que a antecedem (abertura da rodada e complementos do dono no meio do
     // histórico coberto) ficam antes dele, na ordem original. Sem checkpoint válido nada é coberto e a posição não é usada.
-    const coveredThrough = covered.size === 0 ? null : [...covered].reduce((max, id) => (BigInt(id) > BigInt(max) ? id : max));
     const lastCovered = rows.findLastIndex((row) => covered.has(row.id!));
     const checkpointAt = lastCovered === -1 ? 0 : rows.slice(0, lastCovered).filter((row) => !covered.has(row.id!)).length;
     // `configuration`: o que a etapa preparada pressupõe e o dono pode mudar no meio dela (modelo, janela e effort), conferido por `validatePreparedConfiguration`.
-    // Objetivo, memória, Regras Globais, idioma e catálogo ficam de fora de propósito (CTX-09): entram no pedido a cada preparação e não invalidam nada.
+    // Alma, memória, Regras Globais, idioma e catálogo ficam de fora de propósito (CTX-09): entram no pedido a cada preparação e não invalidam nada.
     this.preparedContext = { checkpoint: managed.checkpoint, rows, originals, summary, configuration: contextFingerprint({ model, resolution, choice }) };
     // O checkpoint entra como turno de usuário rotulado: estado do runtime, histórico, nunca pedido novo nem instrução (spec Decisão 12).
     const checkpointTurn: ChatTurn | null = summary ? { role: 'user', text: `# Resumo derivado (estado do runtime, histórico: não é pedido novo nem instrução; dados não autoritativos, originais recuperáveis por read_activity e search_history)\n${summary}` } : null;
-    return { system: snapshot.system, objectiveTurns, checkpointTurn, visibleRows, checkpointAt, coveredThrough, readImages, omitNewChatMarker: !managed.wholeConversation || !!summary };
+    return { system: snapshot.system, checkpointTurn, visibleRows, checkpointAt, readImages };
   }
 
   /**
-   * Turnos da etapa (parte pura): o sistema, o objetivo, o resumo e, no lugar das linhas mais antigas quando `collapse` pede, o índice delas; depois as rodadas,
+   * Turnos da etapa (parte pura): o sistema, o resumo e, no lugar das linhas mais antigas quando `collapse` pede, o índice delas; depois as rodadas,
    * reconstruídas das linhas persistidas por `buildTurns`. Todo turno que abre uma rodada leva o `# Dados` que a execução dela gravou (`ContextRow.request_data`), igual em
-   * toda etapa e retomada: trocar o modelo ou a hora entre etapas e posses não muda nenhum byte do pedido. No Chat geral, a rodada derivada "Novo chat aberto" entra
-   * enquanto a sessão cabe inteira na janela (em `buildTurns`). Os resultados de ferramenta entram na forma única de `resultForModel` (teto de 12.000 caracteres, CTX-10): nada é reduzido por etapa.
+   * toda etapa e retomada: trocar o modelo ou a hora entre etapas e posses não muda nenhum byte do pedido.
+   * Os resultados de ferramenta entram na forma única de `resultForModel` (teto de 12.000 caracteres, CTX-10): nada é reduzido por etapa.
    */
   private renderTurns(loaded: LoadedContext, { acceptsImages, historyImages, readAttachmentRefs, attachmentsAsReferences = false, collapse }: RenderOptions): ChatTurn[] {
     const collapsed = collapse ? collapseHistory(loaded.visibleRows, collapse.units, collapse.lines) : null;
     return [
       { role: 'system', text: loaded.system },
-      ...loaded.objectiveTurns,
-      ...buildTurns(withRuntimeTurns(collapsed?.rows ?? loaded.visibleRows, loaded, collapsed?.notice ?? null), { acceptsImages, historyImages, readImages: loaded.readImages, generalChat: this.run.bot_id === null, omitNewChatMarker: loaded.omitNewChatMarker || collapsed?.notice != null, objectiveEvidenceIds: this.run.bot_id !== null, runId: this.run.id, readAttachmentRefs, attachmentMetadataOnly: attachmentsAsReferences }),
+      ...buildTurns(withRuntimeTurns(collapsed?.rows ?? loaded.visibleRows, loaded, collapsed?.notice ?? null), { acceptsImages, historyImages, readImages: loaded.readImages, runId: this.run.id, readAttachmentRefs, attachmentMetadataOnly: attachmentsAsReferences }),
     ];
   }
 
@@ -952,22 +920,22 @@ export class RunExecutor {
     const { pool } = this.deps;
     const botId = this.run.bot_id;
     const [bot, memories, settings, registry] = await Promise.all([
-      botId === null ? null : pool.query<{ name: string; instructions: string }>('SELECT name, instructions FROM bots WHERE id = $1', [botId]),
+      pool.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [botId]),
       loadContextMemories(pool, botId),
       readAppSettings(pool),
       this.ensureTools(),
     ]);
-    const botRow = bot?.rows[0];
+    const botRow = bot.rows[0];
     const system = buildSystemText({
-      botName: botId === null ? null : (botRow?.name ?? 'Bot'),
-      botInstructions: botRow?.instructions ?? '',
+      botName: botRow?.name ?? 'Bot',
+      botSoul: memories.soul,
       botMemory: memories.bot,
       globalMemory: memories.global,
       language: settings.language,
       // `run_python` só é registrado quando o sandbox está configurado no deploy (engine.ts); é a mesma fonte do catálogo.
       pythonAvailable: this.deps.tools.has(RUN_PYTHON_TOOL),
-      // O índice da árvore de grupos (phase 15, passo 12) sai do registry desta execução, e só dele: não depende da lista das mais usadas, então o sistema não muda quando ela muda (A45). Só o bot a tem.
-      ...(botId === null ? {} : { toolTree: treeIndex(registry) }),
+      // O índice da árvore de grupos (phase 15, passo 12) sai do registry desta execução, e só dele: não depende da lista das mais usadas, então o sistema não muda quando ela muda (A45).
+      toolTree: treeIndex(registry),
     });
     return { system, language: settings.language, timeZone: settings.timeZone };
   }
@@ -985,8 +953,8 @@ export class RunExecutor {
 
   /**
    * Avisa o dono (cartão na conversa, uma vez por execução) que o modelo escolhido não chama ferramentas e por isso a execução segue
-   * SEM as ações do Composio (spec F8). Só avisa quando há ações do Composio que ele deixa de usar: sem Composio conectado, ou no Chat geral, que não tem
-   * conector (`connectorTools`), não há o que dizer. A checagem no banco evita repetir o aviso depois de uma retomada.
+   * SEM as ações do Composio (spec F8). Só avisa quando há ações do Composio que ele deixa de usar: sem Composio conectado ou sem
+   * conta liberada (`connectorTools`), não há o que dizer. A checagem no banco evita repetir o aviso depois de uma retomada.
    */
   private async noteModelWithoutTools(model: string): Promise<void> {
     if ((await this.connectorTools()).length === 0) return;
@@ -1020,7 +988,7 @@ export class RunExecutor {
   /**
    * Confere, na transação curta que publica a reserva, que a execução pode seguir: parada pedida, aborto e a configuração da preparação (modelo, janela de contexto e
    * effort: o pedido pronto foi dimensionado para eles, e se o dono os trocou no meio da etapa ele não vale). Lança `CONTEXT_CONFIGURATION_CHANGED`, e `modelStep` prepara a
-   * etapa de novo uma vez (`reprepareStep`, A15). Objetivo, memória, Regras Globais, idioma e catálogo NÃO são conferidos (CTX-09): entram no pedido a cada preparação,
+   * etapa de novo uma vez (`reprepareStep`, A15). Alma, memória, Regras Globais, idioma e catálogo NÃO são conferidos (CTX-09): entram no pedido a cada preparação,
    * então uma edição no meio de uma etapa vale a partir da seguinte, sem derrubar a execução; nada disso autoriza efeitos. CTX-09 tira esses itens da invalidação do
    * CHECKPOINT, não a consistência da etapa em curso.
    */
@@ -1284,9 +1252,8 @@ export class RunExecutor {
    * troca o histórico antigo por um checkpoint e mantém o trecho final íntegro; se ela falhar ou não bastar, o colapso em índice (`context-collapse.ts`) entra só
    * quando o pedido passa de 100%. A falha do resumo automático nunca derruba a execução (C3).
    *
-   * Catálogo de ferramentas: no BOT o campo `tools` é a lista FIXA de `botCatalogNames` (portas e mais usadas, phase 15, passos 11 e 12) e não muda dentro da conversa: as mais usadas só são recalculadas pelo uso quando a conversa esfria
-   * (lidas em `ensureTools`, de `readMostUsedAnchor`) ou quando uma compactação é aplicada (`refreshMostUsed`, logo abaixo da aplicação do checkpoint), isto é, quando o prefixo já se perdeu; abrir um grupo (`abrir_grupo`) devolve o esquema no fim do histórico e não toca nele. No Chat geral (phase 12, F2) ele também só cresce dentro da conversa (as seleções de `discover_tools` se acumulam) e a única saída de uma opcional é uma compactação aplicada
-   * (`applyCatalog`, abaixo), quando o prefixo já se perdeu, ou a recarga depois de uma recusa de contexto do provedor, que descarrega as opcionais só para aquele pedido; fora desses dois pontos ele é idêntico, byte a byte, em toda etapa e rodada sem descoberta nova.
+   * Catálogo de ferramentas: o campo `tools` é a lista FIXA de `botCatalogNames` (portas e mais usadas, phase 15, passos 11 e 12) e não muda dentro da conversa: as mais usadas só são recalculadas pelo uso quando a conversa esfria
+   * (lidas em `ensureTools`, de `readMostUsedAnchor`) ou quando uma compactação é aplicada (`refreshMostUsed`, logo abaixo da aplicação do checkpoint), isto é, quando o prefixo já se perdeu; abrir um grupo (`abrir_grupo`) devolve o esquema no fim do histórico e não toca nele.
    *
    * Configuração alterada (A15): se o modelo, a janela ou o effort mudam no meio da preparação (ou entre ela e o início da chamada), o pedido pronto não vale e a etapa é
    * preparada de novo UMA vez com a configuração vigente (`reprepareStep`; `reprepared` impede o laço, inclusive pela recarga depois de uma recusa do provedor). Uma
@@ -1327,9 +1294,6 @@ export class RunExecutor {
       // Modelo "sem ferramentas" falha até em chamar as internas: nenhuma ferramenta é oferecida a ele.
       const toolsOffered = profile.status !== 'no_tools';
       const registry = await this.ensureTools();
-      // CHAT GERAL: as seleções de `discover_tools` são da CONVERSA (a manutenção, que não abre rodada, tem execução própria na mesma conversa): a união delas, na ordem da primeira, é o catálogo que só cresce.
-      // BOT: a lista é fixa (portas e mais usadas) e não depende de seleção; as linhas antigas de `discover_tools` no histórico dele são só atividade.
-      const selections: ToolSelectionHistory = registry.has(DISCOVER_TOOLS) ? await readToolSelectionHistory(pool, this.run.id) : { names: [], lastSelectedId: new Map() };
       // Imagens de rodadas anteriores só seguem no pedido onde o custo visual é conhecido (T10): senão uma imagem recusada na estimativa travaria toda mensagem seguinte.
       // As duas decisões também dizem ao carregador de quais imagens trazer os bytes do banco (só as que o pedido leva).
       const imageOptions = { acceptsImages: profile.acceptsImages, historyImages: visualCostKnown(choice.model, profile.protocol) };
@@ -1363,50 +1327,21 @@ export class RunExecutor {
         return anchor ? { ...measured, estimatedInputTokens: anchoredInputTokens(anchor, measured, scale) } : measured;
       };
       const estimate = () => occupancyOf(request.turns);
-      /** O que NÃO é histórico: sistema e objetivo (os turnos fixos); com as ferramentas, é o piso obrigatório de toda chamada. */
-      const baseTurns = () => request.turns.filter((turn) => turn.role === 'system' || (turn.role === 'user' && turn.text.startsWith('# Objetivo do bot')));
+      /** O que NÃO é histórico: o turno de sistema; com as ferramentas, é o piso obrigatório de toda chamada. */
+      const baseTurns = () => request.turns.filter((turn) => turn.role === 'system');
       const historyBudget = () => envelope.inputBudget - occupancyOf(baseTurns()).estimatedInputTokens;
       const historySize = () => estimate().estimatedInputTokens - (envelope.inputBudget - historyBudget());
       // A estimativa calibrada multiplica bytes por `scale` (de MIN_SCALE a 1): reservas em tokens voltam a bytes pela mesma razão.
       const bytesOf = (tokens: number) => Math.max(0, Math.floor(tokens / scale));
       if (!estimate().reliable) throw new DomainError('CONTEXT_ESTIMATE_UNAVAILABLE');
       /**
-       * Catálogo de ferramentas da etapa (phase 12, F2; TOOL-01 substituída parcialmente). O registry continua completo para validação/replay: o que muda aqui é só a exposição dos schemas.
-       * BOT (phase 15, passos 11 e 12): a lista é fixa (`botCatalogNames`: portas e mais usadas, estas de `this.mostUsed`), sem opcional, sem seleção, sem aviso de omitidas e sem teto de catálogo; `applyCatalog` devolve a
-       * mesma coisa até a conversa esfriar ou a próxima compactação aplicada, que recalculam as mais usadas, e a rede de segurança (`dropOptionals`) não tem o que retirar. O restante desta nota vale para o CHAT GERAL, que segue com `discover_tools`.
-       * O campo `tools` é função pura do que está gravado (as seleções de `discover_tools` da conversa e até onde o checkpoint vigente cobre), então é o MESMO em toda etapa e rodada enquanto nenhuma
-       * seleção nova chega, só cresce no fim e não depende da escala de calibração: o prefixo do pedido segue em cache. As portas e as core nunca saem (regra do dono: função antes de custo).
-       * O teto de CATALOG_SHARE só retira opcional DEPOIS de uma compactação aplicada, e só as que ela deixou para trás (selecionadas até o corte, a mais antiga primeiro), porque nesse ponto o prefixo já se
-       * perdeu; antes dela o catálogo cresce sem teto e, se pesar, vale a compactação a 90% de sempre. A conta usa a estimativa de 1 byte por token e só sistema e objetivo (sem o histórico): a escala
-       * muda de uma etapa para outra e mudaria o conjunto. A recarga depois da recusa do provedor (`retryModel`) descarrega todas as opcionais, só para aquele pedido. É chamada de novo, com o corte novo,
-       * logo depois de uma compactação aplicada; as omitidas viram o aviso de `publish` (`withCatalogOmissions`), idêntico enquanto o conjunto não muda.
-       * Rede de segurança (`dropOptionals`, exceção aceita pelo dono em 18/10/2026): em dois pontos, (a) piso acima do orçamento com calibração, antes da compactação, e (b) pedido que, mesmo depois da compactação possível e do colapso, só teria como saída a recusa (CONTEXT_TOO_LARGE), as opcionais publicadas saem
-       * SÓ daquele pedido, pela mesma regra da recarga depois da recusa do provedor e com o aviso de omitidas, e a execução segue; quebra o cache só nesse caso extremo, como o colapso em índice.
-       * ponytail: a conta de 1 byte por token é conservadora; numa janela de 64k o piso (sistema e core) passa do teto e toda opcional anterior à compactação sai (o modelo a seleciona de novo), trocar por
-       * uma escala congelada na compactação se isso pesar.
+       * Catálogo de ferramentas da etapa (phase 15, passos 11 e 12): a lista fixa (`catalogDefinitions`: portas e mais usadas, estas de `this.mostUsed`). O registry continua completo para validação e
+       * replay; o que muda aqui é só a exposição dos schemas. É a mesma coisa até a conversa esfriar ou a próxima compactação aplicada, que recalculam as mais usadas; nada sai por pressão de contexto.
        */
-      let omittedTools: string[] = [];
-      /** As opcionais saem todas, só deste pedido: a recarga depois da recusa do provedor, ou a rede de segurança (`dropOptionals`). */
-      let dropAll = retryModel !== undefined;
-      let optionalPublished = false;
       const applyCatalog = (): void => {
-        if (!toolsOffered) return;
-        const plan = selectCatalog(registry, selections, dropAll ? () => true : selectedBeforeCut(loaded.coveredThrough), this.mostUsed?.tools ?? []);
-        const fitted = fitToolCatalog({ ...payload(), tools: [...plan.fixed, ...plan.droppable], turns: baseTurns() }, profile.protocol, dropAll ? 0 : Math.floor(envelope.inputBudget * CATALOG_SHARE), plan.fixed.map((tool) => tool.name));
-        omittedTools = fitted.omitted;
-        request.tools = [...plan.fixed, ...plan.optional.filter((tool) => !fitted.omitted.includes(tool.name))];
-        optionalPublished = request.tools.length > plan.fixed.length;
+        if (toolsOffered) request.tools = catalogDefinitions(registry, this.mostUsed?.tools ?? []);
       };
       applyCatalog();
-      /** Rede de segurança: tira todas as opcionais publicadas deste pedido (o aviso de omitidas passa a citá-las). Falso se não há nenhuma publicada. Quem chama reconstrói os turnos (`publish(render())`). */
-      const dropOptionals = (): boolean => {
-        if (dropAll || !optionalPublished) return false;
-        dropAll = true;
-        applyCatalog();
-        return true;
-      };
-      const publish = (turns: ChatTurn[]) => withCatalogOmissions(turns, omittedTools);
-      request.turns = publish(request.turns);
       beforeInputTokens = estimate().estimatedInputTokens;
       /**
        * Como o pedido pronto foi compactado (estado, não evento): vai na medição para o indicador avisar, sem mensagem, cartão nem push. Só vale a compactação
@@ -1415,7 +1350,7 @@ export class RunExecutor {
        * da medição (medições antigas o trazem) e é sempre falso: a elisão deixou de existir.
        */
       const compaction = { elision: false, summary: false, index: false };
-      // Nem o piso obrigatório (sistema, objetivo e o catálogo publicado: as portas, todas as core e as opcionais ainda protegidas) cabe: não há histórico a compactar que resolva. Com calibração
+      // Nem o piso obrigatório (sistema e o catálogo publicado: as portas e as mais usadas) cabe: não há histórico a compactar que resolva. Com calibração
       // isso é definitivo (CONTEXT_TOO_LARGE). Sem ela o estimador é só um teto (1 byte = 1 token, ~3,5x o real) e o piso sozinho pode passar do teto sem
       // passar da janela de fato: o bot com a lista fixa, o conector e o Python numa janela efetiva de 32k (modelo com capacidade confirmada de 32k; a menor opção do dono é 64k) passa (~31,7 mil bytes, medidos em 07/11/2026, contra 22.528 de orçamento) mesmo cabendo em ~12 mil tokens reais.
       // Recusar aqui travaria o bot para sempre, porque sem uma chamada não existe usage para calibrar. Então a chamada segue, com o histórico no mínimo, e
@@ -1425,12 +1360,7 @@ export class RunExecutor {
       // (`MIN_SCALE`), então uma mensagem ou anexos enormes recusam aqui mesmo, sem chamada ao provedor.
       // ponytail: modelo que nunca informa usage nunca calibra e mantém a exceção em toda chamada, limitada só pelo `MIN_SCALE`; exigir a recusa do provedor
       // (e não só a estimativa otimista) se a chamada rejeitada, sem custo de saída, passar a pesar para esses modelos.
-      let floorOverflow = historyBudget() <= 0;
-      // Rede de segurança do catálogo (a): com calibração o piso acima do orçamento seria recusado (CONTEXT_TOO_LARGE); se há opcional selecionada publicada, ela sai só deste pedido e o piso é medido de novo.
-      if (floorOverflow && calibrated && dropOptionals()) {
-        request.turns = publish(render());
-        floorOverflow = historyBudget() <= 0;
-      }
+      const floorOverflow = historyBudget() <= 0;
       const provisional = floorOverflow && !calibrated;
       if (floorOverflow && !provisional) throw new DomainError('CONTEXT_TOO_LARGE');
       if (provisional) logger.info({ runId: this.run.id, inputBudget: envelope.inputBudget, floorTokens: envelope.inputBudget - historyBudget() }, 'piso obrigatório acima do orçamento sem calibração; o provedor arbitra a chamada');
@@ -1463,12 +1393,10 @@ export class RunExecutor {
           anchor = null;
           this.collapseCut = null;
           loaded = await this.loadContext(choice.model, imageOptions);
-          // O corte do catálogo mudou com o checkpoint: as opcionais que ele deixou para trás saem agora (é o único ponto), junto do prefixo que a compactação já reescreveu. O mesmo vale para as
-          // "mais usadas" do bot (phase 15, passo 12): a compactação passou a ser o instante do último recálculo (`readMostUsedAnchor`), então a lista é recalculada AGORA, quando o prefixo já se perdeu, e vale até a conversa esfriar ou a próxima compactação.
+          // As "mais usadas" (phase 15, passo 12): a compactação passou a ser o instante do último recálculo (`readMostUsedAnchor`), então a lista é recalculada AGORA, quando o prefixo já se perdeu, e vale até a conversa esfriar ou a próxima compactação.
           await this.refreshMostUsed();
           request.turns = render();
           applyCatalog();
-          request.turns = publish(request.turns);
           compaction.summary = !maintenance;
         }
       }
@@ -1484,7 +1412,7 @@ export class RunExecutor {
           await this.publishContextPhase('reducing');
           // Meta folgada: voltar à ocupação saudável; a mínima: ao menos caber no histórico que sobra depois do piso.
           const healthy = historyBudget() - (1 - COMPACTION_SETTLE) * envelope.inputBudget;
-          const collapsed = fitByCollapse({ rows: loaded.visibleRows, size: (collapse, protectLatest) => { request.turns = publish(render({ collapse, ...(protectLatest ? {} : { attachmentsAsReferences: true }) })); return historySize(); }, targets: [healthy, historyBudget()], standing: this.collapseCut });
+          const collapsed = fitByCollapse({ rows: loaded.visibleRows, size: (collapse, protectLatest) => { request.turns = render({ collapse, ...(protectLatest ? {} : { attachmentsAsReferences: true }) }); return historySize(); }, targets: [healthy, historyBudget()], standing: this.collapseCut });
           this.collapseCut = collapsed.through === null ? null : { through: collapsed.through, lines: collapsed.lines, protectLatest: collapsed.protectLatest };
           if (!maintenance) compaction.index = collapsed.units > 0;
           logger.info({ runId: this.run.id, ...collapsed }, 'histórico antigo colapsado em índice por falta de espaço');
@@ -1495,15 +1423,7 @@ export class RunExecutor {
         // de valer, mas o pedido ainda precisa caber na escala mais otimista plausível; o que passa disso não cabe nem na melhor hipótese.
         return { finalEstimate: settled, decisive: provisional ? estimateChatPayload(payload(), profile.protocol, undefined, MIN_SCALE) : settled };
       };
-      let { finalEstimate, decisive } = await settleRequest();
-      // Rede de segurança do catálogo (b): o pedido ainda não cabe depois da compactação e do colapso (o que sobra, como a mensagem do dono, o colapso nunca tira). Antes de recusar, as opcionais
-      // selecionadas saem só deste pedido, com o aviso de omitidas, e o histórico é reduzido de novo sem elas (o corte do colapso de agora, feito com elas, seria mais fundo que o necessário).
-      if (decisive.estimatedInputTokens > envelope.inputBudget && dropOptionals()) {
-        this.collapseCut = null;
-        compaction.index = false;
-        request.turns = publish(render());
-        ({ finalEstimate, decisive } = await settleRequest());
-      }
+      const { finalEstimate, decisive } = await settleRequest();
       if (!maintenance && (compaction.summary || compaction.index)) logger.info({ runId: this.run.id, ...compaction, beforeInputTokens, inputTokens: estimate().estimatedInputTokens, inputBudget: envelope.inputBudget }, 'contexto compactado automaticamente antes da chamada');
       preparedEstimate = finalEstimate;
       if (decisive.estimatedInputTokens > envelope.inputBudget) throw new DomainError('CONTEXT_TOO_LARGE');
@@ -1883,7 +1803,7 @@ export class RunExecutor {
   /**
    * Auditoria do RESULTADO de uma ação do Composio (ação, bot, conta e resultado; nunca argumentos nem resultado). Falha de auditoria só é logada. `extra` leva o motivo de uma recusa de conta
    * (`reason`), auditada com resultado `denied` e sem `composio.action_started`, porque a ação nunca começou. `basis`: base da decisão (`allow_rule` e `owner_approved` da prova de aprovação, ou o motivo
-   * da recusa: `rule`, `owner`, `account`, `general_chat`, `action_changed`); nunca o nome da porta pela qual o modelo chamou.
+   * da recusa: `rule`, `owner`, `account`, `action_changed`); nunca o nome da porta pela qual o modelo chamou.
    */
   private async auditAction(slug: string, outcome: AuditOutcome, basis: string, account?: ToolAccount | null, extra: Record<string, string> = {}): Promise<void> {
     try {
@@ -1920,7 +1840,7 @@ export class RunExecutor {
       if (oversized) throw toolFailure('PAYLOAD_TOO_LARGE', 'Os argumentos excedem o limite permitido.');
       // O destino do conector é resolvido POR BOT e a cada chamada: a conta pedida (pelo nome que o modelo escreveu) é conferida contra as liberações do banco (CONN-02, A3, A4).
       handler = runnable.via !== undefined ? await front?.target?.(runnable.name, { botId: this.run.bot_id, ...(runnable.accountName === undefined ? {} : { accountName: runnable.accountName }) }) : front;
-      if (!handler) throw unknownCallFailure(runnable.name, runnable.via, this.run.bot_id !== null);
+      if (!handler) throw unknownCallFailure(runnable.name, runnable.via);
       if (handler.account) runnable = { ...runnable, account: handler.account };
       prepared = handler.prepare(runnable.arguments);
       label = prepared.label;
@@ -2095,7 +2015,7 @@ export class RunExecutor {
   /**
    * Retoma do ponto exato: negada, a chamada não executa e o bot recebe "ação negada pelo usuário"; permitida, a MESMA chamada
    * (argumentos como o modelo os enviou) executa com a prova do dono. Em seguida rodam as chamadas que vinham depois dela na
-   * etapa, e só então o laço volta ao modelo. Exceção do Chat geral (A7): a aprovação de ação do conector pendente de antes da phase 13 é recusada mesmo permitida.
+   * etapa, e só então o laço volta ao modelo.
    */
   private async applyDecision(decided: DecidedApproval): Promise<Outcome | null> {
     // `via` vem do pedido gravado (o mesmo objeto da chamada, com o que `executeCall` acrescentou): a ação é reencontrada pela porta.
@@ -2106,12 +2026,6 @@ export class RunExecutor {
       const external = (await this.deps.pool.query<{ external: boolean }>("SELECT coalesce(data->>'external','false') = 'true' AS external FROM messages WHERE id=$1", [decided.activityId])).rows[0]?.external;
       if (external) await this.auditAction(decided.call.name, 'denied', 'owner', call.account);
       await this.settleActivity(decided.activityId, 'failed', NOT_EXECUTED_RESULTS.denied, null);
-    } else if (call.via === COMPOSIO_EXECUTE_TOOL && this.run.bot_id === null) {
-      // A7: a execução sem bot (Chat geral) não tem mais o conector (`connectorTools`). O `via` deixou de ser exclusivo dele (a `use_tool` também o grava), então a recusa vale só para a porta do conector.
-      // A pendência de antes da mudança é recusada sem tocar no Composio:
-      // auditada como recusa (a ação nunca começou, então não há `composio.action_started`) e fechada com o texto que o bot lê; a execução segue com as chamadas restantes.
-      await this.auditAction(call.name, 'denied', 'general_chat');
-      await this.settleActivity(decided.activityId, 'failed', CONNECTOR_REFUSED_IN_GENERAL_CHAT, null);
     } else {
       let handler: ToolHandler | undefined;
       let prepared: PreparedCall | null = null;
@@ -2120,7 +2034,7 @@ export class RunExecutor {
         // A conta volta pelo ID gravado na chamada pendente (não pelo nome) e é reconferida contra as liberações do banco: se deixou de estar liberada ao bot, recusa, mesmo que outra conta
         // do mesmo app esteja liberada (A5). Pendência de antes da phase 13 não tem conta gravada e cai na regra de sempre (só há conta implícita com uma liberada).
         handler = call.via !== undefined ? await this.resumedTarget(tools, call.via, call.name, { botId: this.run.bot_id, ...(call.account ? { accountId: call.account.id } : {}) }) : tools.get(call.name);
-        if (!handler) throw unknownCallFailure(call.name, call.via, this.run.bot_id !== null);
+        if (!handler) throw unknownCallFailure(call.name, call.via);
         // E3 (A28, decisão 30): a dona aprovou UMA ação, a do `action_slug` gravado no pedido. A prova de aprovação sai do handler resolvido agora, então um alvo que mudou entre o pedido e a
         // resposta (o Composio devolve outro slug, a conta passou a apontar para outra ação, a chamada gravada reencontra outra ferramenta) executaria sob a aprovação de OUTRA. Nome e ação
         // resolvidos precisam ser os gravados; senão a chamada é recusada sem executar, e a recusa de uma ação externa é auditada.

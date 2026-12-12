@@ -1,5 +1,5 @@
-// E2E de A4 (F5) no navegador real, contra a pilha de produção: criar com erro de validação, nome duplicado em
-// caixa diferente, cor personalizada com aviso, editar, arquivar com modal (foco volta ao botão), nome liberado,
+// E2E de A4 (F5) no navegador real, contra a pilha de produção: o editor do agente (só edição; criar é o diálogo da cor, coberto em
+// agent-pages.spec.ts) com erro de validação, nome duplicado em caixa diferente, cor personalizada com aviso, editar, arquivar com modal (foco volta ao botão), nome liberado,
 // desarquivar com conflito, conversa vazia e painel, e a exclusão definitiva de um bot arquivado (T7, F6: zona do editor, popup de
 // confirmação por nome, erros do servidor, "Excluindo…" e o que a interface recarrega) e a Faísca do bot (phase 5, T1: prévia de 96 px no
 // editor na cor escolhida, clara, escura e personalizada, sem seletor de personagem, e a Faísca dormindo de 48 px no título do popup de exclusão) e o estado ao vivo na lista
@@ -24,10 +24,10 @@ import {
   expectNoHorizontalScroll,
   faiscaLook,
   runningAnimations,
-  tabBarOf,
   test,
   uniqueBotName,
   watchPage,
+  editorUrl,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -70,8 +70,8 @@ async function expectVisibleFocus(locator: Locator) {
 const nameField = (page: Page) => page.getByLabel('Nome', { exact: true });
 const saveButton = (page: Page) => page.getByRole('button', { name: 'Salvar' });
 const toast = (page: Page, text: string) => page.getByText(text, { exact: true }).first(); // toasts anteriores ainda podem estar na tela
-/** Faixa "Bot arquivado" da conversa (dentro do main: o toast de mesmo texto fica fora dele). */
-const archivedBanner = (page: Page) => page.getByRole('main').getByText('Bot arquivado', { exact: true });
+/** Faixa "Agente arquivado" da conversa (dentro do main: o toast de mesmo texto fica fora dele). */
+const archivedBanner = (page: Page) => page.getByRole('main').getByText('Agente arquivado', { exact: true });
 
 /**
  * Escolhe uma amostra de cor clicando na amostra visível, como o dono faz. O radio em si é só para leitores de
@@ -82,21 +82,31 @@ async function pickColor(page: Page, name: string) {
   await expect(page.getByRole('radio', { name, exact: true })).toBeChecked();
 }
 
-/** Preenche o editor (nome e, se vier, cor pré-definida, instruções e limite) sem salvar. */
-async function fillEditor(page: Page, fields: { name?: string; color?: string; instructions?: string; steps?: string }) {
+/** Preenche o editor (nome e, se vier, cor pré-definida e limite) sem salvar. */
+async function fillEditor(page: Page, fields: { name?: string; color?: string; steps?: string }) {
   if (fields.name !== undefined) await nameField(page).fill(fields.name);
   if (fields.color) await pickColor(page, fields.color);
-  if (fields.instructions !== undefined) await page.getByLabel('Instruções').fill(fields.instructions);
   if (fields.steps !== undefined) await page.getByLabel('Limite de etapas').fill(fields.steps);
 }
 
-/** Cria um bot pelo editor e espera chegar à conversa; devolve o id (da URL). */
-async function createBotViaUi(page: Page, fields: Parameters<typeof fillEditor>[1] & { name: string }): Promise<string> {
-  await page.goto('/bots/novo');
-  await fillEditor(page, fields);
-  await saveButton(page).click();
-  await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
-  return page.url().split('/').pop() ?? '';
+/**
+ * Cria um agente pela API com os padrões do cadastro (cor azul, sem modelo, limite padrão) e o nome dado, como o diálogo "Novo agente" seguido da resposta ao
+ * cartão do nome; devolve o id. O editor é só de edição, então os testes dele partem de um agente que já existe. Usa a sessão da página (mesma origem).
+ */
+async function createAgent(page: Page, name: string, color = '#60A5FA'): Promise<string> { // a página precisa estar aberta no app
+  const headers = await page.evaluate(async () => {
+    const session = (await (await fetch('/api/auth/session')).json()) as { csrfToken: string };
+    return { 'content-type': 'application/json', 'x-csrf-token': session.csrfToken };
+  });
+  const created = await page.evaluate(
+    async ({ body, headers: sent }) => {
+      const response = await fetch('/api/bots', { method: 'POST', headers: sent, body: JSON.stringify(body) });
+      return { status: response.status, id: ((await response.json()) as { id?: string }).id };
+    },
+    { body: { name, color }, headers },
+  );
+  expect(created.status, `criar o agente ${name}`).toBe(201);
+  return created.id ?? '';
 }
 
 const panelOf = (page: Page) => page.getByRole('complementary');
@@ -128,22 +138,22 @@ test.describe('lista de bots vazia (T11, F10 passo 9)', () => {
     ] as const) {
       await page.setViewportSize(viewport);
       await page.goto('/bots');
-      await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro bot' })).toBeVisible();
-      await expect(page.getByText('Cada bot tem nome, instruções e memória próprios.')).toBeVisible();
+      await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro agente' })).toBeVisible();
+      await expect(page.getByText('Cada agente tem nome, Alma e memória próprios.')).toBeVisible();
 
       // A Faísca dormindo, de 96 px nas duas telas, decorativa, com a entrada de uma vez e na cor de marca (não é de um bot); é a única da tela.
       await expect(faiscas()).toHaveCount(1);
       expect(await faiscaLook(faiscas()), label).toMatchObject({ state: 'sleep', detail: 'full', decorative: true, size: [96, 96], still: true, body: AION_BODY });
       await expect(faiscas()).toHaveAttribute('data-enter', '');
 
-      // O botão primário "Criar bot": largura de conteúdo no desktop e a da coluna no celular (375 px menos as margens de 24 px).
-      const create = page.getByRole('main').getByRole('link', { name: 'Criar bot' });
+      // O botão primário "Criar agente" (abre o diálogo da cor): largura de conteúdo no desktop e a da coluna no celular (375 px menos as margens de 24 px).
+      const create = page.getByRole('main').getByRole('button', { name: 'Criar agente' });
       const box = (await create.boundingBox())!;
       if (label === '375') expect(box.width, 'botão em largura total').toBeGreaterThanOrEqual(300);
       else expect(box.width, 'botão do tamanho do texto').toBeLessThan(160);
       // O painel lateral continua com o texto curto de hoje e sem Faísca (no celular ele fica escondido por CSS).
       await expect(panelOf(page).locator('svg.faisca')).toHaveCount(0);
-      if (label === '1440') await expect(panelOf(page).getByText('Nenhum bot ainda.')).toBeVisible();
+      if (label === '1440') await expect(panelOf(page).getByText('Nenhum agente ainda.')).toBeVisible();
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, `lista-vazia-${label}`);
@@ -155,10 +165,13 @@ test.describe('lista de bots vazia (T11, F10 passo 9)', () => {
     await expect(faiscas()).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.getAnimations().filter((animation) => animation.playState === 'running').length)).toBe(0);
 
-    await page.getByRole('main').getByRole('link', { name: 'Criar bot' }).click();
-    await expect(page).toHaveURL(/\/bots\/novo$/);
-    await expect(page.getByRole('button', { name: /Configure um provedor/ })).toBeDisabled();
-    await expect(page.getByLabel('Contexto', { exact: true })).toHaveValue('global');
+    // "Criar agente" abre o diálogo da cor (a única forma de criar); o endereço do editor de criação antigo leva de volta à lista.
+    await page.getByRole('main').getByRole('button', { name: 'Criar agente' }).click();
+    await expect(page.getByRole('dialog', { name: 'Novo agente' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.goto('/bots/novo');
+    await expect(page).toHaveURL(/\/bots$/);
+    await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro agente' })).toBeVisible();
     expect(problems).toEqual([]);
   });
 });
@@ -167,18 +180,25 @@ test.describe('bots no desktop (1440 × 900)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   let journeyIds: { financeiro: string; vendas: string; contabil: string };
 
-  test('criar: estado vazio, erro de validação com foco, nome duplicado em outra caixa e conversa vazia', async ({ page }, testInfo) => {
+  test('editor: estado vazio, padrões do cadastro, erro de validação com foco, nome duplicado em outra caixa e conversa vazia', async ({ page }, testInfo) => {
     const problems = watchPage(page);
     await apiLogin(page.context());
 
-    // Lista vazia com o CTA "Criar bot" (F5, a Faísca dormindo); o painel também diz que não há bots.
+    // Lista vazia com o CTA "Criar agente" (F5, a Faísca dormindo); o painel também diz que não há bots.
     await page.goto('/bots');
-    await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro bot' })).toBeVisible();
-    await expect(panelOf(page).getByText('Nenhum bot ainda.')).toBeVisible();
+    await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro agente' })).toBeVisible();
+    await expect(panelOf(page).getByText('Nenhum agente ainda.')).toBeVisible();
     await attachShot(page, testInfo, 'painel-1440-vazio');
-    await page.getByRole('link', { name: 'Criar bot' }).click();
-    await expect(page).toHaveURL(/\/bots\/novo$/);
-    await expect(page.getByRole('heading', { level: 1, name: 'Novo bot' })).toBeVisible();
+    await page.getByRole('main').getByRole('button', { name: 'Criar agente' }).click();
+    await expect(page.getByRole('dialog', { name: 'Novo agente' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    // O agente nasce pelo cadastro (com o nome já respondido) e o editor abre com os padrões dele.
+    const id = await createAgent(page, 'Rascunho');
+    // O endereço antigo do editor redireciona (308) para a seção Agentes do modal, sobre a conversa do agente.
+    await page.goto(`/bots/${id}/editar`);
+    await expect(page).toHaveURL(editorUrl(id));
+    await expect(page.getByRole('dialog').getByRole('heading', { level: 3, name: 'Rascunho' })).toBeVisible();
+    await expect(page.getByLabel('Contexto', { exact: true })).toHaveValue('global');
 
     // Modelo padrão: desabilitado com a orientação do aceite (T5 o ativa).
     const model = page.getByRole('button', { name: /Configure um provedor/ });
@@ -191,14 +211,15 @@ test.describe('bots no desktop (1440 × 900)', () => {
     // Sem personagem: a Faísca é única (nenhuma grade além da cor).
     await expect(page.getByRole('radiogroup')).toHaveCount(1);
 
-    // Salvar sem nome e com limite inválido: erros inline por campo, foco no primeiro campo inválido, nada criado.
+    // Salvar sem nome e com limite inválido: erros inline por campo, foco no primeiro campo inválido, nada gravado.
+    await nameField(page).fill('');
     await page.getByLabel('Limite de etapas').fill('101');
     await saveButton(page).click();
     await expect(page.getByText('Informe um nome.')).toBeVisible();
     await expect(page.getByText('Informe um número inteiro de 1 a 100.')).toBeVisible();
     await expectVisibleFocus(nameField(page));
     await expect(nameField(page)).toHaveAttribute('aria-invalid', 'true');
-    await expect(page).toHaveURL(/\/bots\/novo$/);
+    await expect(page).toHaveURL(editorUrl(id));
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'editor-1440-erro-validacao');
 
@@ -206,16 +227,13 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await nameField(page).fill('Financeiro');
     await expect(page.getByText('Informe um nome.')).toHaveCount(0);
     await page.getByLabel('Limite de etapas').fill('30');
-    await page.getByLabel('Instruções').fill('Controle o caixa e concilie as contas.');
-    await expect(page.getByText('38 / 8.000')).toBeVisible();
     await pickColor(page, 'Verde');
     expect(await faiscaLook(faiscaPreview(page))).toMatchObject({ body: '#4ADE80', size: [96, 96] }); // a prévia acompanha a cor escolhida
     await saveButton(page).click();
 
-    // Conversa vazia do bot novo: saudação do design, cabeçalho, painel com o marcador e o bot destacado.
-    await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
-    const id = page.url().split('/').pop() ?? '';
-    await expect(toast(page, 'Bot criado')).toBeVisible();
+    // Conversa vazia do bot: saudação do design, cabeçalho, painel com o marcador e o bot destacado.
+    await expect(page).toHaveURL(`/bots/${id}`);
+    await expect(toast(page, 'Agente salvo')).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Financeiro' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'O que o Financeiro faz agora?' })).toBeVisible();
     const panelLink = panelBotLink(panelOf(page), 'Financeiro');
@@ -227,15 +245,14 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-1440-vazia');
 
-    // Nome duplicado sem diferenciar maiúsculas: erro no campo, foco nele e nada é criado.
-    await page.goto('/bots/novo');
-    await fillEditor(page, { name: 'FINANCEIRO' });
-    await saveButton(page).click();
-    await expect(page.getByText('Já existe um bot ativo com esse nome.')).toBeVisible();
-    await expectVisibleFocus(nameField(page));
-    await expect(page).toHaveURL(/\/bots\/novo$/);
-    await attachShot(page, testInfo, 'editor-1440-nome-duplicado');
-    await expect(panelOf(page).getByRole('list', { name: 'Bots', exact: true }).getByRole('link')).toHaveCount(1); // nada foi criado
+    // Nome duplicado sem diferenciar maiúsculas: o cadastro recusa (409) e nada é criado.
+    const duplicate = await page.evaluate(async () => {
+      const { csrfToken } = (await (await fetch('/api/auth/session')).json()) as { csrfToken: string };
+      return (await fetch('/api/bots', { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify({ name: 'FINANCEIRO', color: '#60A5FA' }) })).status;
+    });
+    expect(duplicate).toBe(409);
+    await page.reload();
+    await expect(panelOf(page).getByRole('list', { name: 'Agentes', exact: true }).getByRole('link')).toHaveCount(1); // nada foi criado
     journeyIds = { financeiro: id, vendas: '', contabil: '' };
     // Única recusa esperada em toda a jornada: o 409 do nome duplicado.
     expect(problems).toEqual(['409 POST /api/bots']);
@@ -244,8 +261,9 @@ test.describe('bots no desktop (1440 × 900)', () => {
   test('cor personalizada: aviso de pouco contraste, aceita mesmo assim, e Faísca na cor escolhida', async ({ page }, testInfo) => {
     const problems = watchPage(page);
     await apiLogin(page.context());
-    await page.goto('/bots/novo');
-    await fillEditor(page, { name: 'Vendas' });
+    await page.goto('/bots');
+    const id = await createAgent(page, 'Vendas');
+    await page.goto(`/bots/${id}/editar`);
 
     await pickColor(page, 'Personalizada');
     const hex = page.getByLabel('Cor personalizada (hexadecimal)');
@@ -273,8 +291,7 @@ test.describe('bots no desktop (1440 × 900)', () => {
     // Aceita a cor fraca mesmo com o aviso; a Faísca usa a cor escolhida (a tinta do rosto é fixa, não depende dela).
     await hex.fill('#222222');
     await saveButton(page).click();
-    await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
-    const id = page.url().split('/').pop() ?? '';
+    await expect(page).toHaveURL(`/bots/${id}`);
     expect(await faiscaLook(panelBotLink(panelOf(page), 'Vendas').locator('svg.faisca'))).toMatchObject({ body: '#222222' });
     // O nome destacado não usa a cor fraca: cai para o texto padrão (legível).
     await expect(page.getByRole('heading', { level: 1, name: 'Vendas' })).toHaveCSS('color', 'rgb(236, 236, 241)');
@@ -291,7 +308,8 @@ test.describe('bots no desktop (1440 × 900)', () => {
 
   test('seletor de cor por teclado: setas movem a escolha e o foco fica visível', async ({ page }) => {
     await apiLogin(page.context());
-    await page.goto('/bots/novo');
+    await page.goto(`/bots/${journeyIds.financeiro}/editar`); // só olhamos a tela: nada é salvo
+    await pickColor(page, 'Azul');
     const azul = page.getByRole('radio', { name: 'Azul', exact: true });
     await azul.focus();
     await page.keyboard.press('ArrowRight');
@@ -309,8 +327,8 @@ test.describe('bots no desktop (1440 × 900)', () => {
   test('a prévia da Faísca no editor: 96 px à esquerda do Nome, ociosa e parada, na cor escolhida (clara, escura, personalizada e inválida), sem seletor de personagem', async ({ page }, testInfo) => {
     const problems = watchPage(page);
     await apiLogin(page.context());
-    await page.goto('/bots/novo');
-    await fillEditor(page, { name: 'Contraste' }); // só olhamos a tela: nada é salvo
+    await page.goto(`/bots/${journeyIds.financeiro}/editar`); // só olhamos a tela: nada é salvo
+    await pickColor(page, 'Azul');
 
     // O personagem não existe mais: nem a grade, nem o rótulo. A Faísca é única e a cor do bot é a única escolha de identidade.
     await expect(page.getByRole('radiogroup', { name: 'Personagem', exact: true })).toHaveCount(0);
@@ -347,10 +365,10 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await page.goto(`/bots/${journeyIds.financeiro}`);
 
     // O atalho de configurações da conversa leva ao editor do mesmo bot.
-    await page.getByRole('link', { name: 'Configurações do bot' }).click();
-    await expect(page).toHaveURL(`/bots/${journeyIds.financeiro}/editar`);
+    await page.getByRole('link', { name: 'Configurações do agente' }).click();
+    await expect(page).toHaveURL(editorUrl(journeyIds.financeiro));
     await expect(nameField(page)).toHaveValue('Financeiro');
-    await expect(page.getByLabel('Instruções')).toHaveValue('Controle o caixa e concilie as contas.');
+    await expect(page.getByLabel('Instruções')).toHaveCount(0); // o que o agente é e faz fica na Alma, não no editor
     await expect(page.getByLabel('Limite de etapas')).toHaveValue('30');
     await expect(page.getByRole('radio', { name: 'Verde', exact: true })).toBeChecked();
     expect(await faiscaLook(faiscaPreview(page))).toMatchObject({ body: '#4ADE80', size: [96, 96] }); // a prévia parte da cor gravada
@@ -359,20 +377,21 @@ test.describe('bots no desktop (1440 × 900)', () => {
     // Renomear para o nome de outro bot ativo (em outra caixa) é recusado, e o painel não muda.
     await nameField(page).fill('vendas');
     await saveButton(page).click();
-    await expect(page.getByText('Já existe um bot ativo com esse nome.')).toBeVisible();
-    await expect(panelBotLink(panelOf(page), 'Financeiro')).toBeVisible();
+    await expect(page.getByText('Já existe um agente ativo com esse nome.')).toBeVisible();
+    // O editor abre no modal: o painel por trás fica `aria-hidden`, então a busca o inclui explicitamente (a visibilidade na tela continua conferida).
+    await expect(panelBotLink(page.getByRole('complementary', { includeHidden: true }), 'Financeiro')).toBeVisible();
 
     // Trocar só a caixa do próprio nome é permitido; renomear de verdade atualiza a conversa e o painel.
     await nameField(page).fill('FINANCEIRO');
     await saveButton(page).click();
     await expect(page).toHaveURL(`/bots/${journeyIds.financeiro}`);
     await expect(page.getByRole('heading', { level: 1, name: 'FINANCEIRO' })).toBeVisible();
-    await page.getByRole('link', { name: 'Configurações do bot' }).click();
+    await page.getByRole('link', { name: 'Configurações do agente' }).click();
     await nameField(page).fill('Contábil');
     await pickColor(page, 'Rosa');
     expect(await faiscaLook(faiscaPreview(page))).toMatchObject({ body: '#F472B6' }); // a prévia troca de cor na hora
     await saveButton(page).click();
-    await expect(toast(page, 'Bot salvo')).toBeVisible();
+    await expect(toast(page, 'Agente salvo')).toBeVisible();
     // O bot guarda só nome e cor (sem personagem): a lista traz a cor nova, e o corpo da Faísca no painel é a cor gravada.
     const listed = await apiGet<{ bots: { id: string; color: string }[] }>(page, '/api/bots');
     expect(listed.bots.find((bot) => bot.id === journeyIds.financeiro)?.color, 'a lista traz a cor nova').toBe('#F472B6');
@@ -381,7 +400,7 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await expect(panelBotLink(panelOf(page), 'Financeiro')).toHaveCount(0);
     await expect(panelBotLink(panelOf(page), 'FINANCEIRO')).toHaveCount(0);
     // A lista do painel segue a ordem alfabética.
-    const names = await panelOf(page).getByRole('list', { name: 'Bots', exact: true }).getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('title')));
+    const names = await panelOf(page).getByRole('list', { name: 'Agentes', exact: true }).getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('title')));
     expect(names).toEqual(['Contábil', 'Vendas']);
     expect(problems).toEqual(['409 PATCH /api/bots/'.concat(journeyIds.financeiro)]);
     journeyIds = { ...journeyIds, contabil: journeyIds.financeiro };
@@ -393,11 +412,11 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await page.goto(`/bots/${journeyIds.contabil}/editar`);
 
     // Modal de confirmação: texto do design, foco inicial em "Cancelar"; Esc e Cancelar devolvem o foco ao gatilho.
-    const archiveTrigger = page.getByRole('button', { name: 'Arquivar bot' });
+    const archiveTrigger = page.getByRole('button', { name: 'Arquivar agente' });
     await archiveTrigger.click();
-    const dialog = page.getByRole('dialog', { name: 'Arquivar este bot?' });
+    const dialog = page.getByRole('dialog', { name: 'Arquivar este agente?' });
     await expect(dialog).toBeVisible();
-    await expect(dialog).toContainText('As rotinas deste bot serão pausadas.');
+    await expect(dialog).toContainText('As tarefas deste agente serão pausadas.');
     await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'modal-arquivar-1440');
@@ -413,18 +432,18 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await expect(panelBotLink(panelOf(page), 'Contábil')).toBeVisible();
     await expect(panelOf(page).getByRole('button', { name: /Arquivados/ })).toHaveCount(0);
 
-    // Confirmar arquiva: vai para a conversa do bot com a faixa "Bot arquivado"; o painel abre Arquivados sozinho.
+    // Confirmar arquiva: vai para a conversa do bot com a faixa "Agente arquivado"; o painel abre Arquivados sozinho.
     await page.goto(`/bots/${journeyIds.contabil}/editar`);
     await archiveTrigger.click();
     await dialog.getByRole('button', { name: 'Arquivar', exact: true }).click();
     await expect(page).toHaveURL(`/bots/${journeyIds.contabil}`);
-    await expect(toast(page, 'Bot arquivado')).toBeVisible();
+    await expect(toast(page, 'Agente arquivado')).toBeVisible();
     await expect(archivedBanner(page)).toBeVisible();
     await expect(page.getByRole('button', { name: 'Desarquivar' })).toBeVisible();
     const archivedToggle = panelOf(page).getByRole('button', { name: /Arquivados/ });
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Bots arquivados' }), 'Contábil')).toBeVisible();
-    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Bots', exact: true }), 'Contábil')).toHaveCount(0);
+    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Agentes arquivados' }), 'Contábil')).toBeVisible();
+    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Agentes', exact: true }), 'Contábil')).toHaveCount(0);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-1440-arquivado');
 
@@ -435,37 +454,38 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
 
     // Nome liberado: um bot novo pode usar "contábil" (minúsculas e com acento) enquanto o antigo está arquivado.
-    const replacementId = await createBotViaUi(page, { name: 'contábil', color: 'Ciano' });
-    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Bots', exact: true }), 'contábil')).toBeVisible();
+    const replacementId = await createAgent(page, 'contábil', '#22D3EE');
+    await page.reload();
+    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Agentes', exact: true }), 'contábil')).toBeVisible();
 
     // Desarquivar o antigo agora conflita: a faixa orienta a renomear, e o bot segue arquivado.
     await page.goto(`/bots/${journeyIds.contabil}`);
     await page.getByRole('button', { name: 'Desarquivar' }).click();
-    await expect(page.getByText(/Já existe um bot ativo com esse nome\./)).toBeVisible();
+    await expect(page.getByText(/Já existe um agente ativo com esse nome\./)).toBeVisible();
     await attachShot(page, testInfo, 'conversa-1440-desarquivar-conflito');
-    await page.getByRole('link', { name: 'Renomeie este bot' }).click();
-    await expect(page).toHaveURL(`/bots/${journeyIds.contabil}/editar`);
+    await page.getByRole('link', { name: 'Renomeie este agente' }).click();
+    await expect(page).toHaveURL(editorUrl(journeyIds.contabil));
     // No editor de um bot arquivado a zona de arquivamento oferece desarquivar (mesmo conflito, mesma orientação).
-    await expect(page.getByText('Este bot está arquivado.')).toBeVisible();
+    await expect(page.getByText('Este agente está arquivado.')).toBeVisible();
     await page.getByRole('button', { name: 'Desarquivar' }).click();
-    await expect(page.getByTestId('form-error')).toContainText('Renomeie este bot e salve antes de desarquivar.');
+    await expect(page.getByTestId('form-error')).toContainText('Renomeie este agente e salve antes de desarquivar.');
 
     // Renomear o arquivado destrava; depois desarquivar o devolve à lista principal.
     await nameField(page).fill('Contábil antigo');
     await saveButton(page).click();
     await expect(page).toHaveURL(`/bots/${journeyIds.contabil}`);
     await expect(archivedBanner(page)).toBeVisible();
-    // E18 (causa vista no trace do CI): o toast "Bot salvo" do salvamento acima entra no canto inferior direito (posição do design) e
+    // E18 (causa vista no trace do CI): o toast "Agente salvo" do salvamento acima entra no canto inferior direito (posição do design) e
     // passa por cima do botão "Desarquivar" da faixa; o Playwright já tinha conferido o alvo, o toast chegou antes do clique e o
     // engoliu (nenhum POST /unarchive saiu). Como a navegação foi no cliente, o toast sobrevive à troca de página: espera ele sair.
-    await expect(toast(page, 'Bot salvo')).toBeHidden();
+    await expect(toast(page, 'Agente salvo')).toBeHidden();
     // E o status da API vem antes do toast: separa "o servidor recusou ou não respondeu" de "o servidor aceitou e o toast não apareceu".
     const unarchived = page.waitForResponse((response) => response.url().endsWith(`/api/bots/${journeyIds.contabil}/unarchive`));
     await page.getByRole('button', { name: 'Desarquivar' }).click();
     expect((await unarchived).status(), 'desarquivar depois de renomear').toBe(200);
-    await expect(toast(page, 'Bot desarquivado')).toBeVisible();
+    await expect(toast(page, 'Agente desarquivado')).toBeVisible();
     await expect(archivedBanner(page)).toHaveCount(0);
-    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Bots', exact: true }), 'Contábil antigo')).toBeVisible();
+    await expect(panelBotLink(panelOf(page).getByRole('list', { name: 'Agentes', exact: true }), 'Contábil antigo')).toBeVisible();
     await expect(panelOf(page).getByRole('button', { name: /Arquivados/ })).toHaveCount(0);
 
     // A conversa única e a memória do bot arquivado foram preservadas: a conversa abre vazia normalmente.
@@ -475,10 +495,12 @@ test.describe('bots no desktop (1440 × 900)', () => {
     expect(problems).toEqual(['409 POST /api/bots/'.concat(journeyIds.contabil, '/unarchive'), '409 POST /api/bots/'.concat(journeyIds.contabil, '/unarchive')]);
   });
 
-  test('teclado: cria um bot só com Tab, setas e Enter, com foco visível em cada parada', async ({ page }) => {
+  test('teclado: edita um bot só com Tab, setas e Enter, com foco visível em cada parada', async ({ page }) => {
     const problems = watchPage(page);
     await apiLogin(page.context());
-    await page.goto('/bots/novo');
+    await page.goto('/bots');
+    const id = await createAgent(page, 'Rascunho do teclado');
+    await page.goto(`/bots/${id}/editar`);
     await expect(nameField(page)).toBeVisible();
 
     /** Quem tem o foco e se o foco aparece (contorno de 2 px nele ou, no radio recortado, na amostra ao lado). */
@@ -502,8 +524,9 @@ test.describe('bots no desktop (1440 × 900)', () => {
       throw new Error(`o foco não chegou a #${id} em 50 Tabs`);
     };
 
-    // Do início da página (barra, painel com os bots e o cabeçalho) até o nome, sem nenhuma parada sem foco visível.
+    // Do início do modal (o foco fica preso nele: navegação das seções, a seta e o cabeçalho do editor) até o nome, sem nenhuma parada sem foco visível.
     await tabTo('nome');
+    await page.keyboard.press('Control+A');
     await page.keyboard.type('Teclado');
     // Um único Tab entra no grupo de cores (no radio marcado); as setas escolhem a cor.
     await page.keyboard.press('Tab');
@@ -511,19 +534,16 @@ test.describe('bots no desktop (1440 × 900)', () => {
     expect(swatch).toMatchObject({ name: 'Azul', visible: true });
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'Índigo', exact: true })).toBeChecked();
-    await tabTo('instrucoes');
-    await page.keyboard.type('Instrução escrita pelo teclado.');
     // O modelo padrão está desabilitado: o próximo Tab pula direto para o limite de etapas.
     await tabTo('limite-etapas');
     await page.keyboard.press('Control+A');
     await page.keyboard.type('12');
     await page.keyboard.press('Enter'); // Enter no campo envia o formulário
 
-    await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
+    await expect(page).toHaveURL(`/bots/${id}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Teclado' })).toBeVisible();
-    await page.getByRole('link', { name: 'Configurações do bot' }).click();
+    await page.getByRole('link', { name: 'Configurações do agente' }).click();
     await expect(page.getByLabel('Limite de etapas')).toHaveValue('12');
-    await expect(page.getByLabel('Instruções')).toHaveValue('Instrução escrita pelo teclado.');
     await expect(page.getByRole('radio', { name: 'Índigo', exact: true })).toBeChecked();
     expect(problems).toEqual([]);
   });
@@ -532,11 +552,16 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await apiLogin(page.context());
     await page.goto('/bots/00000000-0000-4000-8000-000000000000');
     await expect(page.getByRole('heading', { level: 1, name: 'Não encontrado' })).toBeVisible();
-    await page.getByRole('link', { name: 'Ir para Bots' }).click();
+    await page.getByRole('link', { name: 'Ir para Agentes' }).click();
     await expect(page).toHaveURL(/\/bots(\/[0-9a-f-]{36})?$/);
 
+    // O editor de um agente inexistente (no modal) avisa e leva de volta à lista dos agentes.
     await page.goto('/bots/00000000-0000-4000-8000-000000000000/editar');
-    await expect(page.getByRole('heading', { level: 1, name: 'Não encontrado' })).toBeVisible();
+    await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('Este agente não existe ou foi removido.');
+    await page.getByRole('dialog').getByRole('link', { name: 'Voltar aos agentes' }).click();
+    await expect(page).toHaveURL('/bots/00000000-0000-4000-8000-000000000000?config=agentes');
+    await page.goto('/bots/00000000-0000-4000-8000-000000000000?config=agentes&agente=nao-e-uuid'); // id malformado cai na lista
+    await expect(page.getByRole('dialog').getByRole('heading', { level: 3, name: 'Ativos' })).toBeVisible();
     await page.goto('/bots/nao-e-uuid');
     await expect(page.getByRole('heading', { level: 1, name: 'Não encontrado' })).toBeVisible();
     await expectNoA11yViolations(page);
@@ -679,21 +704,21 @@ test.describe('estado ao vivo na lista de bots, sem execução (T11, F10)', () =
       // Outro dispositivo pausa a rotina e arquiva um bot: a lista acompanha sozinha (no máximo 15 s depois), sem recarregar a página.
       expect((await request.post(`${ORIGIN}/api/routines/${routineId}/pause`, { headers })).status()).toBe(200);
       await archiveBotViaApi(page, headers, archived.id);
-      await expect(sleepyLink).toContainText('Rotinas pausadas', { timeout: 25_000 });
+      await expect(sleepyLink).toContainText('Tarefas pausadas', { timeout: 25_000 });
       expect(await faiscaLook(sleepyLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, decorative: true });
-      await expect(sleepyLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(sleepy.name)}\\s*Rotinas pausadas$`));
+      await expect(sleepyLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(sleepy.name)}\\s*Tarefas pausadas$`));
 
       const archivedToggle = panel.getByRole('button', { name: /Arquivados/ });
       await expect(archivedToggle).toBeVisible({ timeout: 25_000 });
       if ((await archivedToggle.getAttribute('aria-expanded')) !== 'true') await archivedToggle.click();
-      const archivedLink = panelBotLink(panel.getByRole('list', { name: 'Bots arquivados' }), archived.name);
+      const archivedLink = panelBotLink(panel.getByRole('list', { name: 'Agentes arquivados' }), archived.name);
       await expect(archivedLink).toContainText('Arquivado');
       expect(await faiscaLook(archivedLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, decorative: true, size: [24, 24] });
       await expect(archivedLink.getByText('Arquivado', { exact: true })).toHaveCSS('color', 'rgb(163, 163, 176)');
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, 'lista-1440-livre-pausado-arquivado');
 
-      // Retomar a rotina devolve o bot ao "Livre", também sozinho.
+      // Retomar a tarefa devolve o bot ao "Livre", também sozinho.
       expect((await request.post(`${ORIGIN}/api/routines/${routineId}/resume`, { headers })).status()).toBe(200);
       await expect(sleepyLink).toContainText('Livre', { timeout: 25_000 });
       expect(await faiscaLook(sleepyLink.locator('svg.faisca'))).toMatchObject({ state: 'idle' });
@@ -714,8 +739,11 @@ test.describe('bots no mobile (375 × 812)', () => {
     const longName = 'Assistente-de-operações-financeiras-e-fiscais-do-mês-2026';
 
     // Editor em 375 px: erro de validação, cabeçalho com Salvar à vista, amostras em mais de uma linha.
-    await page.goto('/bots/novo');
+    await page.goto('/bots');
+    const id = await createAgent(page, 'Rascunho do celular');
+    await page.goto(`/bots/${id}/editar`);
     await expectNoHorizontalScroll(page);
+    await nameField(page).fill('');
     await saveButton(page).click();
     await expect(page.getByText('Informe um nome.')).toBeVisible();
     await expectVisibleFocus(nameField(page));
@@ -743,31 +771,30 @@ test.describe('bots no mobile (375 × 812)', () => {
 
     // Salvar um nome longo e sem espaços: a conversa e o painel truncam ou quebram, sem estourar a largura.
     await saveButton(page).click();
-    await expect(page).toHaveURL(/\/bots\/[0-9a-f-]{36}$/);
-    const id = page.url().split('/').pop() ?? '';
+    await expect(page).toHaveURL(`/bots/${id}`);
     await expect(page.getByRole('heading', { level: 2 })).toContainText('faz agora?');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-375-vazia');
 
-    // Celular: a conversa não tem barra inferior; "Voltar" leva ao pai fixo (Início), que tem a barra, lista o bot (nome longo truncado) e abre o editor de criação por "Novo bot".
-    await expect(tabBarOf(page)).toHaveCount(0);
+    // Celular: "Voltar" leva ao pai fixo (Início), que lista o bot (nome longo truncado) e cria agentes pelo diálogo "Novo agente".
     await backLink(page).click();
     await expect(page).toHaveURL(/\/$/);
-    await expect(tabBarOf(page)).toBeVisible();
     await expect(panelBotLink(contentOf(page), longName)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'inicio-375-bots');
-    await contentOf(page).getByRole('link', { name: 'Novo bot' }).click();
-    await expect(page).toHaveURL(/\/bots\/novo$/);
-    await expect(tabBarOf(page)).toHaveCount(0);
+    // "Novo agente" abre o diálogo da cor (passo 6 do plano), não uma página.
+    await contentOf(page).getByRole('button', { name: 'Novo agente' }).click();
+    await expect(page.getByRole('dialog', { name: 'Novo agente' })).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await page.keyboard.press('Escape');
 
     // Arquivar no mobile: modal em 375 px; Esc devolve o foco ao botão; confirmar leva à conversa arquivada.
     await page.goto(`/bots/${id}/editar`);
-    const archiveTrigger = page.getByRole('button', { name: 'Arquivar bot' });
+    const archiveTrigger = page.getByRole('button', { name: 'Arquivar agente' });
     await archiveTrigger.click();
-    const dialog = page.getByRole('dialog', { name: 'Arquivar este bot?' });
+    const dialog = page.getByRole('dialog', { name: 'Arquivar este agente?' });
     await expect(dialog).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -801,7 +828,7 @@ type SessionHeaders = Awaited<ReturnType<typeof apiHeaders>>;
 async function createBotViaApi(page: Page, headers: SessionHeaders, name: string): Promise<string> {
   const created = await page.context().request.post(`${ORIGIN}/api/bots`, {
     headers,
-    data: { name, color: '#F472B6', instructions: '', model: null, effort: null, stepLimit: 25 },
+    data: { name, color: '#F472B6', model: null, effort: null, stepLimit: 25 },
   });
   expect(created.status(), `criar o bot ${name}`).toBe(201);
   return ((await created.json()) as { id: string }).id;
@@ -818,7 +845,7 @@ const archivalZone = (page: Page) => page.getByRole('region', { name: 'Arquivame
 const zoneDeleteButton = (page: Page) => page.locator('section[aria-labelledby="sec-arquivamento"] button', { hasText: 'Excluir definitivamente' });
 /** O popup de exclusão do bot (nome acessível = título do design) e seus controles. */
 const deleteDialog = (page: Page, botName: string) => page.getByRole('dialog', { name: `Excluir ${botName} definitivamente?` });
-const confirmField = (dialog: Locator) => dialog.getByLabel('Digite o nome do bot para confirmar');
+const confirmField = (dialog: Locator) => dialog.getByLabel('Digite o nome do agente para confirmar');
 const finalDeleteButton = (dialog: Locator) => dialog.getByRole('button', { name: /^(Excluir definitivamente|Excluindo…)$/ });
 
 /**
@@ -908,21 +935,21 @@ test.describe('exclusão definitiva de bot no desktop (1440 × 900)', () => {
 
     // Bot ativo: a zona só oferece arquivar; excluir exige o arquivamento antes.
     await page.goto(`/bots/${id}/editar`);
-    await expect(page.getByRole('button', { name: 'Arquivar bot' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Arquivar agente' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Excluir definitivamente' })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Arquivar bot' }).click();
-    await page.getByRole('dialog', { name: 'Arquivar este bot?' }).getByRole('button', { name: 'Arquivar', exact: true }).click();
+    await page.getByRole('button', { name: 'Arquivar agente' }).click();
+    await page.getByRole('dialog', { name: 'Arquivar este agente?' }).getByRole('button', { name: 'Arquivar', exact: true }).click();
     await expect(page).toHaveURL(`/bots/${id}`);
     await expect(archivedBanner(page)).toBeVisible();
 
     // Bot arquivado: a zona mostra "Desarquivar" à esquerda e "Excluir definitivamente" (perigo) à direita, na mesma linha.
     await page.goto(`/bots/${id}/editar`);
-    await expect(archivalZone(page).getByText('Este bot está arquivado.')).toBeVisible();
+    await expect(archivalZone(page).getByText('Este agente está arquivado.')).toBeVisible();
     const restore = archivalZone(page).getByRole('button', { name: 'Desarquivar' });
     const openDelete = zoneDeleteButton(page);
     await expect(openDelete).toBeVisible();
     // A carga das regras acima empurra esta zona ao trocar o esqueleto pela lista; as duas medidas devem usar o estado carregado.
-    await expect(page.getByText('Este bot segue as regras globais.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Este agente segue as regras globais.', { exact: true })).toBeVisible();
     const restoreBox = await restore.boundingBox();
     const deleteBox = await openDelete.boundingBox();
     expect(deleteBox!.x, 'excluir à direita de desarquivar').toBeGreaterThan(restoreBox!.x + restoreBox!.width);
@@ -952,12 +979,12 @@ test.describe('exclusão definitiva de bot no desktop (1440 × 900)', () => {
       'A conversa e todas as mensagens',
       'As execuções e as aprovações',
       'A memória e o histórico de versões',
-      'As rotinas e o histórico delas',
-      'As regras de aprovação deste bot',
+      'As tarefas e o histórico delas',
+      'As regras de aprovação deste agente',
     ]) {
       await expect(dialog.getByRole('listitem').filter({ hasText: item })).toBeVisible();
     }
-    await expect(dialog).toContainText('Não há como desfazer. O registro de auditoria permanece, sem o nome do bot.');
+    await expect(dialog).toContainText('Não há como desfazer. O registro de auditoria permanece, sem o nome do agente.');
     await expect(dialog.getByText(name, { exact: true }).last()).toHaveCSS('font-family', /JetBrains Mono|monospace/);
     await expectVisibleFocus(field);
     await expect(field).toHaveAttribute('autocomplete', 'off');
@@ -1026,7 +1053,7 @@ test.describe('exclusão definitiva de bot no desktop (1440 × 900)', () => {
     release();
     const response = await deleteResponse;
     expect(response.status(), 'status da exclusão').toBe(204);
-    await expect(toast(page, 'Bot excluído')).toBeVisible();
+    await expect(toast(page, 'Agente excluído')).toBeVisible();
     await expect(dialog).toBeHidden();
     expect(await history()).toContain('/bots');
     await expect(page).not.toHaveURL(new RegExp(id));
@@ -1058,7 +1085,7 @@ test.describe('exclusão definitiva de bot no desktop (1440 × 900)', () => {
     await archiveBotViaApi(page, headers, id);
     await page.goto(`/bots/${id}/editar`);
 
-    const GENERIC = 'Não foi possível excluir o bot. Nada foi apagado.';
+    const GENERIC = 'Não foi possível excluir o agente. Nada foi apagado.';
     // O nome que não confere só é alcançável por resposta simulada: o botão não habilita com um nome diferente.
     const scenarios = [
       { slug: 'nome-nao-confere', status: 422, body: { code: 'VALIDATION_FAILED', message: 'Dados inválidos.', fields: [{ field: 'confirmName', reason: 'O nome digitado não confere.' }] }, text: 'O nome digitado não confere.' },
@@ -1115,7 +1142,7 @@ test.describe('exclusão definitiva de bot no desktop (1440 × 900)', () => {
     // Sem a simulação, a mesma tentativa passa: o popup fecha e o bot é excluído (também limpa o bot deste teste).
     current = null;
     await finalButton.click();
-    await expect(toast(page, 'Bot excluído')).toBeVisible();
+    await expect(toast(page, 'Agente excluído')).toBeVisible();
     await expect(dialog).toBeHidden();
     expect((await page.context().request.get(`${ORIGIN}/api/bots/${id}`, { headers })).status(), 'bot excluído').toBe(404);
     // As únicas recusas são as simuladas com status HTTP (a queda de rede não é resposta).
@@ -1217,7 +1244,7 @@ test.describe('exclusão definitiva de bot no mobile (375 × 812)', () => {
 
     release();
     expect((await deleteResponse).status(), 'status da exclusão').toBe(204);
-    await expect(toast(page, 'Bot excluído')).toBeVisible();
+    await expect(toast(page, 'Agente excluído')).toBeVisible();
     await expect(dialog).toBeHidden();
     await expect(page).not.toHaveURL(new RegExp(id));
     await expectNoHorizontalScroll(page);

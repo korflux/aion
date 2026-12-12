@@ -13,8 +13,9 @@
 import { z } from 'zod';
 import { contextStateSchema } from './context-status';
 import { approvalCardSchema } from './approvals';
-import { objectiveCardSchema, objectiveViewSchema } from './objectives';
-import { memoryCardSchema } from './memory';
+import { agentNamedCardSchema, agentNamingCardSchema } from './bots';
+import { objectiveCardSchema } from './objectives';
+import { memoryCardSchema, soulCardSchema } from './memory';
 import { effortLevelSchema, modelIdSchema } from './models';
 import { routineChangeCardSchema, routineConfirmedCardSchema, routineEditedCardSchema, routineMissedCardSchema, routineProposalCardSchema, routineRefusedCardSchema, routineRunCardSchema } from './routines';
 
@@ -300,6 +301,9 @@ export const systemCardSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('run_failed'), code: z.string() }),
   approvalCardSchema,
   memoryCardSchema,
+  soulCardSchema,
+  agentNamingCardSchema,
+  agentNamedCardSchema,
   objectiveCardSchema,
   routineRunCardSchema,
   routineMissedCardSchema,
@@ -331,31 +335,6 @@ export type TextMessageView = z.infer<typeof textMessageSchema>;
 // Consultas e comandos
 // ---------------------------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------------------------
-// Versões e caminho ativo do Chat geral (phase 4, F1 a F4, CONV-01; o bot é linear, CONV-02, e nunca recebe estes campos)
-// ---------------------------------------------------------------------------------------------
-
-/**
- * Uma rodada do caminho ativo de uma sessão: a mensagem do dono e a resposta (execução) em vigor, e as versões de cada uma em ordem de criação
- * (a ordem do seletor "‹ k/n ›"). A posição exibida é o índice do id em vigor mais 1 e o total é o tamanho da lista; os ids vizinhos são os que a
- * troca de versão recebe. `runId` nulo só numa rodada sem execução (não acontece no Chat geral).
- */
-export const pathRoundSchema = z.object({
-  messageId: bigintIdSchema,
-  runId: bigintIdSchema.nullable(),
-  messageVersions: z.array(bigintIdSchema),
-  runVersions: z.array(bigintIdSchema),
-});
-export type PathRound = z.infer<typeof pathRoundSchema>;
-
-/** Retrocesso em vigor (F3): o caminho para na resposta `runId` e `rounds` rodadas ficaram abaixo dela, recuperáveis por "Restaurar". */
-export const rewoundSchema = z.object({ runId: bigintIdSchema, rounds: z.number().int().positive() });
-export type Rewound = z.infer<typeof rewoundSchema>;
-
-/** Evento `path` do SSE: o caminho ativo da sessão mudou (troca de versão, edição, nova resposta, retrocesso ou restauração); a tela relê o snapshot. */
-export const pathEventSchema = z.strictObject({});
-export type PathEvent = z.infer<typeof pathEventSchema>;
-
 /** Modelo e effort em uso na conversa, já resolvidos (preferência da conversa, padrão do bot ou primeiro favorito). */
 export const modelChoiceSchema = z.object({
   model: z.string().nullable(),
@@ -368,7 +347,6 @@ export type ModelChoiceView = z.infer<typeof modelChoiceSchema>;
 /** Estado inicial da tela: a última página da linha do tempo, as execuções abertas e o ponto de retomada do SSE. */
 export const conversationSnapshotSchema = z.object({
   context: contextStateSchema.optional(),
-  objective: objectiveViewSchema.nullable().optional(),
   items: z.array(messageViewSchema),
   /** Há mensagens mais antigas que as da página. */
   hasMore: z.boolean(),
@@ -380,15 +358,11 @@ export const conversationSnapshotSchema = z.object({
   providerConfigured: z.boolean(),
   /** Rascunho devolvido ainda não entregue (phase 4, F5), ou nulo. Opcional para quem monta snapshot sem ele (normalizado para nulo). */
   draft: draftViewSchema.nullable().default(null).optional(),
-  /** Só na sessão do Chat geral (phase 4): as rodadas do caminho ativo presentes em `items`, com as versões de cada uma. Ausente no bot. */
-  rounds: z.array(pathRoundSchema).optional(),
-  /** Só na sessão do Chat geral: o retrocesso em vigor (linha "N rodadas retrocedidas · Restaurar"), nulo sem ele ou com execução aberta. */
-  rewound: rewoundSchema.nullable().optional(),
 });
 export type ConversationSnapshot = z.infer<typeof conversationSnapshotSchema>;
 
-/** Página da conversa; `rounds` só na sessão do Chat geral (as rodadas do caminho ativo presentes em `items`, ver o snapshot). */
-export const conversationPageSchema = z.object({ items: z.array(messageViewSchema), hasMore: z.boolean(), rounds: z.array(pathRoundSchema).optional() });
+/** Página da conversa: as rodadas anteriores à mais antiga que a tela já tem. */
+export const conversationPageSchema = z.object({ items: z.array(messageViewSchema), hasMore: z.boolean() });
 export type ConversationPage = z.infer<typeof conversationPageSchema>;
 
 /**
@@ -425,21 +399,8 @@ export const sendResultSchema = z.discriminatedUnion('kind', [
 ]);
 export type SendResult = z.infer<typeof sendResultSchema>;
 
-/**
- * Editar uma mensagem do dono no Chat geral (F1): a mensagem do caminho ativo, o texto novo e os anexos da versão nova (até 5: pendentes do
- * composer ou já ligados a versões desta sessão). Estrito como o envio; a resposta é a execução criada para a versão nova.
- */
-export const editMessageRequestSchema = sendMessageRequestSchema.extend({ messageId: bigintIdSchema });
-
-/** Gerar outra resposta e retroceder até uma resposta do caminho ativo (F2, F3): estrito, só o id da execução. */
 /** A continuação confirma o cartão terminal que o dono viu; cliques antigos não podem autorizar outro trecho. */
 export const continueRunRequestSchema = z.strictObject({ limitMessageId: bigintIdSchema });
-
-export const versionRunRequestSchema = z.strictObject({ runId: bigintIdSchema });
-
-/** Escolher versão (F4): a versão de mensagem OU a versão de resposta a exibir, nunca as duas; estrito. */
-export const chooseVersionRequestSchema = z.union([z.strictObject({ messageId: bigintIdSchema }), z.strictObject({ runId: bigintIdSchema })]);
-export type ChooseVersionRequest = z.infer<typeof chooseVersionRequestSchema>;
 
 /** Cancelar um complemento pendente (botão "Cancelar" da bolha): estrito, só o id; a resposta é o rascunho devolvido. */
 export const cancelComplementRequestSchema = z.strictObject({ complementId: bigintIdSchema });

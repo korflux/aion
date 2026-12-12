@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tableCreateSchema } from '@aion/shared';
 import { DomainError } from '../errors';
-import { GeneralChatService } from '../general-chat/service';
 import { createLogger } from '../logging';
 import { TableService } from '../tables/service';
 import type { ChatEvent, ChatProtocol, ChatRequest } from '../models/chat-protocols';
@@ -71,14 +70,13 @@ describe('limite de saída e continuação', () => {
       expect((await world.pool.query('SELECT id FROM runs')).rowCount).toBe(1);
     } finally { await world.cleanup(); }
   });
-  it.each(['bot', 'routine', 'session'] as const)('%s: preserva o checkpoint e aceita uma só continuação no mesmo run após reinício', async (kind) => {
+  it.each(['bot', 'routine'] as const)('%s: preserva o checkpoint e aceita uma só continuação no mesmo run após reinício', async (kind) => {
     const world = await createRunsWorld();
     let resumed: ReturnType<typeof world.createEngine> | undefined;
     try {
       const bot = await world.createBot();
       await world.models.test('opencode/glm-5.1');
-      const ref = kind === 'session' ? { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id } : bot.id;
-      if (typeof ref !== 'string') await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
+      const ref = bot.id;
       const tables = new TableService({ pool: world.pool });
       const table = await tables.create(tableCreateSchema.parse({ operationId: randomUUID(), name: 'Checkpoint', columns: [{ name: 'Valor', type: 'text' }] }), { kind: 'owner' }, bot.id);
       const columnId = table.columns[0]!.id;
@@ -88,10 +86,10 @@ describe('limite de saída e continuação', () => {
       const requests: ChatRequest[] = [];
       vi.spyOn(world.provider, 'streamChat').mockImplementation(async function* (_key, _protocol, request): AsyncGenerator<ChatEvent> {
         requests.push(request);
-        if (kind !== 'session' && stage++ === 0) {
+        if (stage++ === 0) {
           yield { type: 'tool_call', id: 'write-confirmed', name: 'table_write', arguments: args };
           yield { type: 'done', reason: 'stop' };
-        } else if (requests.length <= (kind === 'session' ? 2 : 3)) {
+        } else if (requests.length <= 3) {
           yield { type: 'text', text: 'Texto preservado, incompleto.' };
           // Mesmo uma chamada bem formada não está autorizada quando a resposta inteira foi cortada.
           yield { type: 'tool_call', id: 'must-not-execute', name: 'table_write', arguments: args };
@@ -108,8 +106,8 @@ describe('limite de saída e continuação', () => {
       await world.engine.stop();
       const before = await world.runRow(runId);
       const records = await tables.records(table.id, { kind: 'owner' });
-      expect(records.records).toHaveLength(kind === 'session' ? 0 : 1);
-      expect(before.tool_calls).toBe(kind === 'session' ? 0 : 1);
+      expect(records.records).toHaveLength(1);
+      expect(before.tool_calls).toBe(1);
       const snapshot = await world.conversations.snapshot(ref);
       expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: 'text', role: 'assistant', incomplete: true, content: 'Texto preservado, incompleto.' }));
       expect(snapshot.items).toContainEqual(expect.objectContaining({ kind: 'card', card: expect.objectContaining({ type: 'run_limit', limit: 'tokens' }) }));
@@ -126,14 +124,8 @@ describe('limite de saída e continuação', () => {
       const turns = JSON.stringify(requests.at(-1)!.turns);
       expect(turns).toContain('Texto preservado, incompleto.');
       expect(turns).toContain('Ao continuar');
-      if (kind !== 'session') { expect(turns).toContain('write-confirmed'); expect(turns).toContain('confirmado'); }
+      expect(turns).toContain('write-confirmed'); expect(turns).toContain('confirmado');
       const runs = await world.pool.query('SELECT id FROM runs'); expect(runs.rows.map((row) => String(row.id))).toEqual([runId]);
-      if (kind === 'session') {
-        await expect(world.conversations.continueRun(ref, runId, limitCard.id)).rejects.toMatchObject({ code: 'RUN_NOT_RETRYABLE' });
-        const regenerated = await world.conversations.retry(ref, runId);
-        expect(regenerated.id).not.toBe(runId);
-        expect(regenerated.status).toBe('queued');
-      }
 
       if (routine) {
         expect((await world.pool.query('SELECT id FROM routine_occurrences WHERE routine_id=$1', [routine.id])).rowCount).toBe(1);
@@ -142,13 +134,12 @@ describe('limite de saída e continuação', () => {
     } finally { await resumed?.stop(); await world.cleanup(); vi.restoreAllMocks(); }
   });
 
-  it.each([{ kind: 'bot', limit: 'steps' }, { kind: 'bot', limit: 'time' }, { kind: 'bot', limit: 'tokens' }, { kind: 'session', limit: 'steps' }, { kind: 'session', limit: 'time' }, { kind: 'session', limit: 'tokens' }] as const)('$kind tokens→continuar→$limit: cartão antigo não autoriza outro trecho', async ({ kind, limit }) => {
+  it.each([{ limit: 'steps' }, { limit: 'time' }, { limit: 'tokens' }] as const)('bot tokens→continuar→$limit: cartão antigo não autoriza outro trecho', async ({ limit }) => {
     const world = await createRunsWorld();
     let resumed: ReturnType<typeof world.createEngine> | undefined;
     try {
       const bot = await world.createBot({ stepLimit: 1 }); await world.models.test('opencode/glm-5.1');
-      const ref = kind === 'session' ? { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id } : bot.id;
-      if (typeof ref !== 'string') await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
+      const ref = bot.id;
       // A visão pública fornece a revisão terminal que o clique confirma.
       const messages = async () => (await world.conversations.snapshot(ref)).items.filter((message) => message.kind === 'card' && message.card.type === 'run_limit' && !message.card.continuation?.automatic);
       let called = 0;

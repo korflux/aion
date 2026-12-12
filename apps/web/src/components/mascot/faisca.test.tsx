@@ -1,5 +1,5 @@
 // Prova da Faísca (HTML renderizado no servidor, sem DOM): o que o desenho e o componente garantem e o CSS não consegue garantir sozinho. O movimento e o visual no
-// navegador real são provados no E2E (bots, conversa e Chat geral); aqui ficam os invariantes: os seis estados e o que muda em cada um, o nível de detalhe pelo
+// navegador real são provados no E2E (agentes, conversa e Início); aqui ficam os invariantes: os seis estados e o que muda em cada um, o nível de detalhe pelo
 // tamanho (48 px ou mais completo, 24 a 47 px liso), a regra de movimento (só `working` e `waiting`, e nunca com `still`), a cor do corpo (a do bot ou a de
 // marca), o olhar, a entrada e a acessibilidade (`aria-hidden` sem rótulo).
 import { readFileSync } from 'node:fs';
@@ -148,15 +148,30 @@ describe('movimento', () => {
     }
   });
 
-  it('todo laço do CSS só roda sem `data-still`, e a entrada só com `data-enter` (a Faísca parada nunca anima)', () => {
+  it('`alive` (A4) põe os laços em qualquer estado, mas `still` continua vencendo: a Faísca de lista nunca se mexe', () => {
+    for (const state of FAISCA_STATES) {
+      expect(faiscaMoves(state, false, true), state).toBe(true);
+      expect(svgTag(render({ state, alive: true })), state).not.toContain('data-still');
+      expect(faiscaMoves(state, true, true), state).toBe(false);
+      expect(svgTag(render({ state, alive: true, still: true })), state).toContain('data-still');
+    }
+  });
+
+  it('o pulo toca só com um contador acima de zero e nunca na Faísca parada', () => {
+    expect(render({ alive: true, hop: 1 })).toContain('data-hop');
+    expect(render({ alive: true })).not.toContain('data-hop');
+    expect(render({ hop: 2, still: true })).not.toContain('data-hop');
+  });
+
+  it('todo laço do CSS só roda sem `data-still`, e a entrada e o pulo só com `data-enter` e `data-hop` (a Faísca parada nunca anima)', () => {
     const css = readFileSync(fileURLToPath(new URL('./faisca.css', import.meta.url)), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match) => ({ selector: match[1]!.trim(), body: match[2]! }));
     const animated = rules.filter((rule) => /animation(-duration|-delay)?\s*:/.test(rule.body) && !rule.selector.startsWith('to') && !/^\d|^from|^%/.test(rule.selector));
     expect(animated.length).toBeGreaterThan(0);
     for (const rule of animated) {
-      expect(rule.selector, rule.selector).toMatch(/:not\(\[data-still\]\)|\[data-enter\]/);
+      expect(rule.selector, rule.selector).toMatch(/:not\(\[data-still\]\)|\[data-enter\]|\[data-hop\]/);
     }
-    // Laço infinito só atrás do `data-still`: a entrada roda uma vez.
+    // Laço infinito só atrás do `data-still`: a entrada e o pulo rodam uma vez.
     for (const rule of animated.filter((item) => item.body.includes('infinite'))) expect(rule.selector).toContain(':not([data-still])');
   });
 });

@@ -1,8 +1,9 @@
 'use client';
 
-// Tela Memória (F11 passos 3 a 5; design: Tela Memória), uma só para a memória de um bot (/bots/[id]/memoria) e a global
-// (/configuracoes/personalizacao, as "Regras globais", antes "Memória global"; na global o título da página é "Personalização" e o cartão "Como te chamar" entra acima do
-// editor pelo `intro`, T10): cabeçalho (na do bot, com a Faísca parada dele de 32 px) com
+// Tela Memória (F11 passos 3 a 5; design: Tela Memória), uma só para a memória de um bot (/bots/[id]/memoria), a Alma dele (/bots/[id]/alma, plano "agentes com
+// perfil": mesmo editor, com limite de 10.000, a lista dos aprendizados e a chave "Aprende sozinha" ao lado, pelo `aside`) e a global
+// (as "Regras globais", antes "Memória global", na seção Regras globais do modal de Configurações: sem "Voltar" nem título, que são do modal): cabeçalho (na do bot,
+// com a Faísca parada dele de 32 px) com
 // "Histórico" e "Salvar", editor de texto Markdown em fonte monoespaçada (sem
 // pré-visualização: a memória é um bloco de notas), barra de status com o contador "3.214 / 8.000" e a última alteração, drawer de
 // histórico e o modal de conflito.
@@ -10,15 +11,17 @@
 // Salvar envia a VERSÃO ESPERADA (a que a tela carregou). Se a memória mudou nesse meio tempo (o bot também a edita), o servidor
 // responde MEMORY_CONFLICT e o modal oferece "Copiar meu texto" e "Recarregar"; o texto digitado NUNCA é descartado sem o dono
 // escolher recarregar. Acima de 8.000 caracteres o Salvar fica desabilitado e a mensagem aparece junto do contador (o servidor
-// recusa do mesmo jeito, com MEMORY_TOO_LARGE). Com texto não salvo, o navegador avisa antes de fechar a aba.
-import { MEMORY_MAX_CHARS, MEMORY_WARN_CHARS, countChars, type Bot, type MemoryAuthor, type MemoryView } from '@aion/shared';
-import { ArrowLeft, Globe, History, LoaderCircle } from 'lucide-react';
+// recusa do mesmo jeito, com MEMORY_TOO_LARGE). Na Alma valem os números e o código de conflito dela (`documentRules`). Com texto não salvo, o navegador avisa antes
+// de fechar a aba.
+import { countChars, type Bot, type MemoryAuthor, type MemoryView } from '@aion/shared';
+import { ArrowLeft, History, LoaderCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { readableNameColor } from '@/components/bots/bot-display';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { BotLoadError, BotLoading, BotNotFound } from '@/components/bots/bot-states';
+import { SoulAutolearnSwitch, SoulLearnings } from '@/components/agent/soul-learnings';
 import { useBot } from '@/components/bots/use-bot';
 import { BackLink } from '@/components/shell/back-link';
 import { Button } from '@/components/ui/button';
@@ -29,23 +32,23 @@ import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
-import { fetchMemory, saveMemory, type MemoryScope } from './memory-api';
+import { documentRules, fetchMemory, saveMemory, type DocumentRules, type MemoryScope } from './memory-api';
 import { MemoryHistory } from './memory-history';
 
 type Load = { status: 'loading' } | { status: 'ready'; memory: MemoryView } | { status: 'not-found' } | { status: 'error'; message: string };
 
-/** Contador "3.214 / 8.000": normal, aviso acima de 7.200 e perigo acima do limite. */
-function Counter({ size }: { size: number }) {
-  const tone = size > MEMORY_MAX_CHARS ? 'text-danger' : size > MEMORY_WARN_CHARS ? 'text-warning' : 'text-subtle';
+/** Contador "3.214 / 8.000": normal, aviso acima do limiar do documento (7.200 na memória, 9.000 na Alma) e perigo acima do limite. */
+function Counter({ size, rules }: { size: number; rules: DocumentRules }) {
+  const tone = size > rules.max ? 'text-danger' : size > rules.warn ? 'text-warning' : 'text-subtle';
   return (
     <p id="memoria-contador" className={cn('shrink-0 text-xs tabular-nums', tone)}>
-      {size.toLocaleString('pt-BR')} / {MEMORY_MAX_CHARS.toLocaleString('pt-BR')}
+      {size.toLocaleString('pt-BR')} / {rules.max.toLocaleString('pt-BR')}
     </p>
   );
 }
 
 /** Modal de conflito (design): o texto digitado continua no editor; o dono copia e/ou recarrega a versão atual. */
-function ConflictModal({ open, onOpenChange, text, onReload }: { open: boolean; onOpenChange: (open: boolean) => void; text: string; onReload: () => void }) {
+function ConflictModal({ open, onOpenChange, text, onReload, noun }: { open: boolean; onOpenChange: (open: boolean) => void; text: string; onReload: () => void; noun: string }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(text);
@@ -56,7 +59,7 @@ function ConflictModal({ open, onOpenChange, text, onReload }: { open: boolean; 
   }
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
-      <ModalContent title="A memória mudou enquanto você editava" description="Recarregue para ver a versão atual. Seu texto continua no editor: copie-o antes de recarregar se quiser guardá-lo.">
+      <ModalContent title={`${noun} mudou enquanto você editava`} description="Recarregue para ver a versão atual. Seu texto continua no editor: copie-o antes de recarregar se quiser guardá-lo.">
         <ModalActions>
           <Button variant="secondary" onClick={() => void copy()}>
             Copiar meu texto
@@ -74,11 +77,16 @@ interface MemoryScreenProps {
   scope: MemoryScope;
   /** O bot dono da memória (ausente na global): nome e cor do cabeçalho e o autor "bot" do histórico. */
   bot?: Bot;
-  /** Conteúdo acima do editor, abaixo do cabeçalho (na global, o cartão "Como te chamar" de Personalização). Não participa de Salvar nem do texto não salvo. */
-  intro?: ReactNode;
+  /**
+   * Coluna ao lado do editor (na Alma: os aprendizados e a chave). Recebe a versão salva, se há texto não salvo e `reload`, para uma ação dela (desfazer um
+   * aprendizado) recarregar o editor.
+   */
+  aside?: (state: { version: number; dirty: boolean; reload: () => void }) => ReactNode;
 }
 
-function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
+function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
+  const rules = documentRules(scope);
+  const soul = scope.kind === 'soul';
   const { csrfToken } = useSession();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [text, setText] = useState('');
@@ -125,13 +133,15 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
 
-  const authorLabel = useCallback((author: MemoryAuthor) => (author === 'bot' ? (bot?.name ?? 'Bot') : 'Você'), [bot]);
+  const botName = bot?.name;
+  const authorLabel = useCallback((author: MemoryAuthor) => (author === 'bot' ? (botName ?? 'Agente') : 'Você'), [botName]);
 
-  const reload = useCallback(() => {
+  // Sem `useCallback`: o React Compiler memoiza a função (e com o `aside` recebendo `reload`, o manual não se preservava).
+  function reload() {
     setConflict(false);
     setLoad({ status: 'loading' });
     setReloadKey((value) => value + 1);
-  }, []);
+  }
 
   /**
    * Envia o texto da tela com a versão esperada. O texto enviado fica numa constante porque o dono pode seguir digitando enquanto a
@@ -146,53 +156,54 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
       const view = await saveMemory(scope, sent, saved.version, csrfToken);
       setLoad({ status: 'ready', memory: view });
       setText((current) => (current === sent ? view.content : current));
-      toast('Memória salva');
+      toast(soul ? 'Alma salva' : 'Memória salva');
     } catch (error) {
-      if (error instanceof ApiError && error.code === 'MEMORY_CONFLICT') setConflict(true);
+      if (error instanceof ApiError && error.code === rules.conflictCode) setConflict(true);
       else toast.error(apiErrorMessage(error), { duration: Infinity });
     } finally {
       setSaving(false);
     }
   }
 
-  if (load.status === 'loading') return <BotLoading label="Carregando memória" />;
+  if (load.status === 'loading') return <BotLoading label={soul ? 'Carregando a Alma' : 'Carregando memória'} />;
   if (load.status === 'not-found') return <BotNotFound />;
   if (load.status === 'error') return <BotLoadError message={load.message} onRetry={reload} />;
 
   const size = countChars(text);
-  const over = size > MEMORY_MAX_CHARS;
-  // O nome da região editável (o rótulo do campo de texto); na global a página se chama "Personalização" (área de Configurações) e o campo, "Regras globais".
-  const title = bot ? `Memória de ${bot.name}` : 'Regras globais';
-  const pageTitle = bot ? title : 'Personalização';
+  const over = size > rules.max;
+  // O nome da região editável (o rótulo do campo de texto); na global, o mesmo nome da seção do modal.
+  const title = bot ? `${soul ? 'Alma' : 'Memória'} de ${bot.name}` : 'Regras globais';
   const updatedBy = load.memory.updatedBy === null ? null : authorLabel(load.memory.updatedBy);
 
   return (
-    <div className={cn('mx-auto flex w-full flex-col', bot ? 'h-full min-h-0 max-w-[760px]' : 'min-h-full max-w-[640px]')}>
+    <div className={cn('flex w-full flex-col', bot ? (aside ? 'mx-auto min-h-full max-w-[1100px]' : 'mx-auto h-full min-h-0 max-w-[760px]') : null)}>
       {/* Em 375 px o título desce para a segunda linha, inteiro (lado a lado o nome do bot ficava ilegível), e o "Voltar" e as ações ficam juntos na primeira: o toast do celular entra
           logo abaixo do cabeçalho de uma linha e cobriria os botões se eles ficassem na segunda (E25; o shell sem cabeçalho próprio, phase 5 T6, subiu esta linha 52 px). */}
-      <header className="flex min-h-[52px] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1 md:px-6">
+      {/* Na global o modal de Configurações já tem o título e o fechar: o cabeçalho fica só com as ações, alinhadas à direita. */}
+      <header className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1', bot ? 'min-h-[52px] px-4 py-1 md:px-6' : 'justify-end pb-2')}>
         {bot ? (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button asChild variant="ghost" size="icon">
-                <Link href={`/bots/${bot.id}`} aria-label="Voltar à conversa">
-                  <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
-                </Link>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">Voltar à conversa</TooltipContent>
-          </Tooltip>
-        ) : (
-          // Personalização é uma área de Configurações: no celular o "Voltar" do pai fixo (o índice) abre o cabeçalho; a memória de um bot já tem o "Voltar à conversa" acima.
-          <BackLink />
-        )}
-        <div className="flex min-w-0 flex-1 basis-56 items-center gap-3 max-md:order-last max-md:basis-full">
-          {bot ? <BotAvatar owner={bot} size={32} still /> : <Globe className="size-5 shrink-0 text-muted" strokeWidth={1.5} aria-hidden />}
-          <h1 style={bot ? { color: readableNameColor(bot.color) } : undefined} className="min-w-0 flex-1 truncate text-[18px]/[26px] font-semibold text-fg" title={pageTitle}>
-            {pageTitle}
-          </h1>
-        </div>
-        <div className="flex items-center justify-end gap-2 max-md:ml-auto">
+          <>
+            {/* No celular o "Voltar" do pai fixo (o perfil do agente, `mobile-nav.ts`); no desktop o atalho para a conversa. */}
+            <BackLink />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button asChild variant="ghost" size="icon" className="max-md:hidden">
+                  <Link href={`/bots/${bot.id}`} aria-label="Voltar à conversa">
+                    <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
+                  </Link>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">Voltar à conversa</TooltipContent>
+            </Tooltip>
+            <div className="flex min-w-0 flex-1 basis-56 items-center gap-3 max-md:order-last max-md:basis-full">
+              <BotAvatar owner={bot} size={32} still />
+              <h1 style={{ color: readableNameColor(bot.color) }} className="min-w-0 flex-1 truncate text-[18px]/[26px] font-semibold text-fg" title={title}>
+                {title}
+              </h1>
+            </div>
+          </>
+        ) : null}
+        <div className={cn('flex items-center justify-end gap-2', bot && 'max-md:ml-auto')}>
           <Button variant="secondary" size="sm" onClick={() => setHistoryOpen(true)}>
             <History className="size-4" strokeWidth={1.5} aria-hidden />
             Histórico
@@ -204,12 +215,16 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col gap-2 px-4 pb-6 md:px-6">
-        {/* ponytail: o `intro` (cartão "Como te chamar") só aparece com as Regras globais já lidas, porque a tela devolve carregando e erro antes do corpo; se a leitura das regras falhar, o nome fica fora de alcance até o "Tentar novamente" dar certo. Levar o `intro` para esses estados se a falha da memória passar a ser frequente. */}
-        {intro ? <div className="mb-2">{intro}</div> : null}
+      <div className={cn('min-h-0 flex-1 gap-x-6 pb-6', bot && 'px-4 md:px-6', aside ? 'grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_320px]' : 'flex flex-col')}>
+      <div className="flex min-h-0 flex-1 flex-col gap-2">
+        {soul && bot ? (
+          <p className="text-sm text-muted">
+            Quem {bot.name} é, como trabalha e o que busca. {bot.name} reescreve sozinha quando aprende; você pode editar e desfazer.
+          </p>
+        ) : null}
         {bot ? null : (
           <p className="text-sm text-muted">
-            Regras que todos os bots e o Chat geral leem em toda execução, antes das regras de cada bot. Só você edita; cada salvamento vira uma versão restaurável.
+            Regras que todos os agentes leem em toda execução, antes das regras de cada agente. Só você edita; cada salvamento vira uma versão restaurável.
           </p>
         )}
         <Textarea
@@ -218,7 +233,7 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
           aria-describedby={over ? 'memoria-contador memoria-erro' : 'memoria-contador'}
           value={text}
           onChange={(event) => setText(event.target.value)}
-          placeholder={bot ? 'Anotações que o bot deve lembrar' : 'Anotações que todos os bots devem lembrar'}
+          placeholder={soul ? 'Quem o agente é, o objetivo e como trabalha' : bot ? 'Anotações que o agente deve lembrar' : 'Anotações que todos os agentes devem lembrar'}
           spellCheck={false}
           className="min-h-[55dvh] max-h-none flex-1 font-mono text-[14px]/[22px] md:text-[14px]/[22px]"
         />
@@ -226,7 +241,7 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
           <p className="min-w-0 text-xs text-subtle">
             {over ? (
               <span id="memoria-erro" role="alert" className="text-danger">
-                A memória passou de {MEMORY_MAX_CHARS.toLocaleString('pt-BR')} caracteres. Reduza o texto para salvar.
+                {rules.noun} passou de {rules.max.toLocaleString('pt-BR')} caracteres. Reduza o texto para salvar.
               </span>
             ) : load.memory.updatedAt && updatedBy ? (
               <span>
@@ -236,8 +251,10 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
               <span>Ainda sem alterações.</span>
             )}
           </p>
-          <Counter size={size} />
+          <Counter size={size} rules={rules} />
         </div>
+      </div>
+      {aside ? <aside aria-label={`Sobre a ${title}`} className="flex flex-col gap-4 max-lg:mt-6">{aside({ version: load.memory.version, dirty, reload })}</aside> : null}
       </div>
 
       <MemoryHistory
@@ -253,7 +270,7 @@ function MemoryScreen({ scope, bot, intro }: MemoryScreenProps) {
         }}
         onConflict={() => setConflict(true)}
       />
-      <ConflictModal open={conflict} onOpenChange={setConflict} text={text} onReload={reload} />
+      <ConflictModal open={conflict} onOpenChange={setConflict} text={text} onReload={reload} noun={rules.noun} />
     </div>
   );
 }
@@ -268,12 +285,42 @@ export function BotMemory({ botId }: { botId: string }) {
   return <MemoryScreen scope={scope} bot={load.bot} />;
 }
 
+/**
+ * /bots/[id]/alma: a Alma do agente no mesmo editor, com os aprendizados recentes (desfazer o último) e a chave "Aprende sozinha" na coluna ao lado. Com texto
+ * não salvo o desfazer some da lista, porque recarregar o editor descartaria o texto digitado.
+ */
+export function BotSoul({ botId }: { botId: string }) {
+  const { load, retry } = useBot(botId);
+  const scope = useMemo<MemoryScope>(() => ({ kind: 'soul', botId }), [botId]);
+  if (load.status === 'loading') return <BotLoading label="Carregando a Alma" />;
+  if (load.status === 'not-found') return <BotNotFound />;
+  if (load.status === 'error') return <BotLoadError message={load.message} onRetry={retry} />;
+  const bot = load.bot;
+  return (
+    <MemoryScreen
+      scope={scope}
+      bot={bot}
+      aside={({ version, dirty, reload }) => (
+        <>
+          <section aria-labelledby="alma-aprendeu" className="flex flex-col gap-1">
+            <h2 id="alma-aprendeu" className="text-xs font-semibold uppercase tracking-wide text-muted">
+              Aprendeu recentemente
+            </h2>
+            <SoulLearnings botId={bot.id} botName={bot.name} currentVersion={version} limit={SOUL_PAGE_LEARNED} disabled={dirty} onUndone={reload} />
+          </section>
+          <SoulAutolearnSwitch botName={bot.name} />
+        </>
+      )}
+    />
+  );
+}
+
+/** Quantos aprendizados a página da Alma lista. */
+const SOUL_PAGE_LEARNED = 10;
+
 const GLOBAL_SCOPE: MemoryScope = { kind: 'global' };
 
-/**
- * /configuracoes/personalizacao: as Regras globais (a antiga memória global), lidas por todos os bots e pelo Chat geral, editadas só pelo dono. `intro` é o que a página põe
- * acima do editor (o cartão "Como te chamar"); como a tela ganha altura além do campo de texto, a global rola como página (`min-h-full`) em vez de prender a altura do shell.
- */
-export function GlobalMemory({ intro }: { intro?: ReactNode }) {
-  return <MemoryScreen scope={GLOBAL_SCOPE} intro={intro} />;
+/** Seção Regras globais do modal de Configurações: as Regras globais (a antiga memória global), lidas por todos os agentes, editadas só pelo dono. */
+export function GlobalMemory() {
+  return <MemoryScreen scope={GLOBAL_SCOPE} />;
 }

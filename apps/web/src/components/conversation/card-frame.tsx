@@ -12,7 +12,7 @@
 // desenho (A32); o mesmo vale para o `EmptyState` e para os giros de espera (`data-icon="LoaderCircle"`).
 //
 // Faísca (F1 e F7 da phase 5): os cartões de aprovação pendente, de falha, de limite e de rotina (a criada ou alterada e a execução que falhou) trocam o ícone de 14 px da legenda pela Faísca de 32 px
-// no estado do cartão (`faiscaState`), na cor do bot ou, no Chat geral (`bot` nulo), em `--faisca`; os demais seguem com o ícone. A moldura é o ÚNICO
+// no estado do cartão (`faiscaState`), na cor do agente; os demais seguem com o ícone. A moldura é o ÚNICO
 // lugar que decide o movimento dos cartões (orçamento de movimento: só o que pede a atenção do dono se mexe): só `waiting` anima (a aprovação pendente), qualquer
 // outro estado fica parado, para o histórico da conversa não ter vários laços rodando durante a rolagem.
 import type { Bot } from '@aion/shared';
@@ -40,7 +40,7 @@ export function SystemCard({
   title,
   tone = 'bot',
   actions,
-  bot = null,
+  bot,
   faiscaState,
   children,
 }: {
@@ -48,8 +48,8 @@ export function SystemCard({
   title: string;
   tone?: CardTone;
   actions?: ReactNode;
-  /** O bot dono da conversa (a cor da Faísca); nulo no Chat geral, onde a Faísca é a do Aion. */
-  bot?: Bot | null;
+  /** O agente dono da conversa (a cor da Faísca). Obrigatório quando há `faiscaState`; o cartão só com ícone não precisa dele. */
+  bot?: Bot;
   /** Estado da Faísca do cartão. Sem ele o cartão mostra o ícone da legenda. */
   faiscaState?: FaiscaState;
   children: ReactNode;
@@ -65,7 +65,7 @@ export function SystemCard({
     >
       {/* Largura-base de 16 rem: se o corpo (com a Faísca) e as ações não cabem lado a lado (mobile), as ações descem para a linha de baixo. */}
       <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
-        {showFaisca ? <BotAvatar owner={bot} size={32} state={faiscaState} still={faiscaState !== 'waiting'} /> : null}
+        {showFaisca && bot ? <BotAvatar owner={bot} size={32} state={faiscaState} still={faiscaState !== 'waiting'} /> : null}
         <div className="min-w-0 flex-1">
           <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium', TONE_TEXT[tone])}>
             {showFaisca ? null : <Icon className="size-3.5 shrink-0" strokeWidth={1.5} data-icon={Icon.displayName} aria-hidden />}
@@ -80,7 +80,7 @@ export function SystemCard({
 }
 
 /**
- * A linha discreta de um aviso informativo. `actions` (Desfazer, Ver rotina) ficam na mesma linha do título; `children` é o detalhe, recuado sob o ícone. Sem animação de
+ * A linha discreta de um aviso informativo. `actions` (Desfazer, Ver tarefa) ficam na mesma linha do título; `children` é o detalhe, recuado sob o ícone. Sem animação de
  * entrada nem fundo: o aviso não compete com a resposta. O tom pinta só o texto, como no cartão.
  */
 export function SystemLine({

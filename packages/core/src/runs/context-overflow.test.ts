@@ -1,5 +1,5 @@
 // Regressão do travamento por contexto obrigatório (phase 8, F3), agora sob o modelo da phase 9 (CTX-07): uma rodada com dezenas de resultados de ~10 mil caracteres
-// (esquemas de conector) numa janela efetiva de 32k deixava a própria rodada e TODA mensagem seguinte falhando com CONTEXT_TOO_LARGE, em bot e Chat geral. Hoje a rodada é
+// (esquemas de conector) numa janela efetiva de 32k deixava a própria rodada e TODA mensagem seguinte falhando com CONTEXT_TOO_LARGE. Hoje a rodada é
 // COMPACTADA dentro dela (resumo estruturado e trecho final íntegro) e o colapso em índice só entra como rede de segurança quando o resumo não presta. Aqui o motor,
 // o PostgreSQL e o provedor falso são os reais; o modelo é roteirizado para repetir a rodada do problema.
 import { randomUUID } from 'node:crypto';
@@ -7,7 +7,6 @@ import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Bot } from '@aion/shared';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
-import { GeneralChatService } from '../general-chat/service';
 import { SUMMARY_SECTIONS } from './compaction';
 import { MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
 import { createRunsWorld, waitFor, type RunsWorld } from './test-support';
@@ -15,11 +14,11 @@ import { defineTool } from './tools';
 import { searchHistoryTool } from './search-history';
 import { readAttachmentTool } from './read-attachment';
 import { editMemoryTool } from './edit-memory';
-import { updateObjectiveTool } from './update-objective';
+import { editSoulTool } from './edit-soul';
 import { proposeRoutineTool } from './propose-routine';
 import { getRoutineTool, listRoutinesTool, proposeRoutineChangeTool } from './routine-tools';
 import { tableTools } from './table-tools';
-import { ABRIR_GRUPO, DISCOVER_TOOLS } from './tool-discovery';
+import { ABRIR_GRUPO } from './tool-discovery';
 
 /**
  * Capacidade confirmada simulada do `opencode/glm-5.1` (nulo = sem capacidade, o caso real do modelo). A menor opção de janela é 64k desde a phase 11, então a janela EFETIVA de 32k da regressão
@@ -48,7 +47,7 @@ const schemaSearch = defineTool({
   argsSchema: z.strictObject({ q: z.string() }), resultLimitBytes: 32 * 1024, label: () => 'Buscar esquemas', execute: async ({ q }) => ({ result: schemaPage(Number(q)) }),
 });
 /** O catálogo interno padrão do motor mais a ferramenta volumosa: o tamanho do catálogo faz parte do que a janela precisa comportar. */
-const TOOLS = [searchHistoryTool, readAttachmentTool, editMemoryTool, updateObjectiveTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, schemaSearch];
+const TOOLS = [searchHistoryTool, readAttachmentTool, editMemoryTool, editSoulTool, proposeRoutineTool, listRoutinesTool, getRoutineTool, proposeRoutineChangeTool, ...tableTools, schemaSearch];
 
 /** Resumo bem formado (as sete seções); o provedor simulado devolve este, ou nada (`empty`), para cada chamada de resumo. */
 const CHECKPOINT = SUMMARY_SECTIONS.map((title, index) => `## ${title}\n${index === 0 ? 'Resumo derivado: o dono pediu o levantamento de esquemas; os ids dos resultados foram preservados.' : 'Nada.'}`).join('\n\n');
@@ -73,10 +72,8 @@ interface Script {
 }
 const newScript = (steps: number, perStep: number, scale: number | null = null, summary: 'ok' | 'empty' = 'ok'): Script => ({ phase: 'heavy', steps, perStep, scale, summary, calls: 0, requests: [], summaries: [], compaction: [] });
 
-/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15), o Chat geral seleciona a ferramenta por `discover_tools`. */
-const openingCall = (request: ChatRequest, tool: string): ChatEvent => (request.tools?.some((entry) => entry.name === ABRIR_GRUPO)
-  ? { type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) }
-  : { type: 'tool_call', id: randomUUID(), name: DISCOVER_TOOLS, arguments: JSON.stringify({ names: [tool] }) });
+/** Primeiro passo dos roteiros: o bot abre um grupo da árvore (a lista `tools` dele é fixa, phase 15). */
+const openingCall = (): ChatEvent => ({ type: 'tool_call', id: randomUUID(), name: ABRIR_GRUPO, arguments: JSON.stringify({ path: 'ferramentas/memoria' }) });
 
 /** Roteiro do modelo: a chamada de resumo (limite de saída `SUMMARY_MAX_OUTPUT_TOKENS`, sem ferramentas) devolve o checkpoint; as demais seguem a fase do roteiro. */
 function scriptModel(world: RunsWorld, script: Script): void {
@@ -92,7 +89,7 @@ function scriptModel(world: RunsWorld, script: Script): void {
     if (script.probe) script.compaction.push(await script.probe());
     const call = script.calls++;
     await script.beforeCall?.(call);
-    if (script.phase === 'heavy' && call === 0) yield openingCall(request, 'schema_search');
+    if (script.phase === 'heavy' && call === 0) yield openingCall();
     else if (script.phase === 'heavy' && call <= script.steps) {
       for (let index = 0; index < script.perStep; index++) yield { type: 'tool_call', id: randomUUID(), name: 'schema_search', arguments: JSON.stringify({ q: String(call * 10 + index) }) };
     } else yield { type: 'text', text: script.phase === 'heavy' ? 'Levantamento concluído.' : 'Resposta normal.' };
@@ -110,7 +107,7 @@ const hasCheckpoint = (request: ChatRequest): boolean => turnsText(request).incl
 const hasIndex = (request: ChatRequest): boolean => turnsText(request).includes('Histórico anterior colapsado');
 
 /** "Compactar agora" do painel: enfileira, espera a execução terminar e devolve o estado público. */
-async function compactNow(world: RunsWorld, ref: string | { sessionId: string }) {
+async function compactNow(world: RunsWorld, ref: string) {
   const state = await world.conversations.contextState(ref), requestId = randomUUID();
   await world.conversations.maintainContext(ref, { requestId, mode: 'summarize', expectedRevision: state.revision }, randomUUID());
   const run = (await world.pool.query<{ id: string }>('SELECT id::text FROM runs WHERE context_operation_id=$1', [requestId])).rows[0]!.id;
@@ -162,21 +159,6 @@ describe('rodada pesada de ferramentas em janela de 32k', () => {
       const stored = (await world.pool.query<{ total: string; shortest: string }>("SELECT count(*) AS total, min(length(content)) AS shortest FROM messages WHERE kind='activity' AND content LIKE '%FIM_PAGINA_%'")).rows[0]!;
       expect(Number(stored.total)).toBe(36);
       expect(Number(stored.shortest)).toBeGreaterThan(10_000);
-    } finally { await world.cleanup(); }
-  }, 180_000);
-
-  it('Chat geral: a mesma rodada pesada também não trava a sessão', async () => {
-    const world = await createRunsWorld({ tools: TOOLS, contextWindow: WINDOW });
-    try {
-      await world.models.test('opencode/glm-5.1');
-      const ref = { sessionId: (await new GeneralChatService({ pool: world.pool }).create()).id };
-      await world.conversations.setPreference(ref, 'opencode/glm-5.1', null);
-      const script = newScript(18, 2, 0.3);
-      await heavyThenNew(world, async (text) => (await world.conversations.send(ref, text)).id, script);
-      expect(await contextFailures(world)).toEqual([]);
-      for (const request of script.requests) expect(real(request, 0.3)).toBeLessThanOrEqual(INPUT_BUDGET);
-      expect(script.requests.some(hasCheckpoint)).toBe(true);
-      expect(script.requests.at(-1)!.turns.some((turn) => turn.role === 'user' && turn.text.includes('Mensagem nova depois da rodada pesada.'))).toBe(true);
     } finally { await world.cleanup(); }
   }, 180_000);
 

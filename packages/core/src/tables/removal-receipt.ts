@@ -11,8 +11,7 @@ const argumentsSchema = z.strictObject({ tableId: tableIdSchema, ...tableConfirm
 const resultSchema = z.strictObject({ removed: z.literal(true), tableId: tableIdSchema, kind: z.literal('delete_table') });
 
 /** Leitura pura de recibo próprio e payload exato; nunca confirma aprovação nem executa a mutação novamente. */
-export async function readTableRemovalReceipt(db: Queryable, botId: string | null, raw: string): Promise<ToolOutcome | null> {
-  if (!botId) return null;
+export async function readTableRemovalReceipt(db: Queryable, botId: string, raw: string): Promise<ToolOutcome | null> {
   let value: unknown;
   try { value = JSON.parse(raw); } catch { return null; }
   const parsed = argumentsSchema.safeParse(value);

@@ -1,12 +1,11 @@
 // Prova da matriz de silenciar (A13; F14 passo 4; T13) contra PostgreSQL real, o motor de execução real, o provedor falso e o FCM falso:
-// o despachante não envia o tipo silenciado de um bot (nem do Chat geral) e os demais continuam chegando, o silêncio vale também para o
-// que já estava na caixa de saída e voltar a receber vale na hora, a matriz lista só os bots ativos mais o Chat geral, e a alteração é
+// o despachante não envia o tipo silenciado de um bot e os demais continuam chegando, o silêncio vale também para o
+// que já estava na caixa de saída e voltar a receber vale na hora, a matriz lista só os bots ativos (o antigo Chat geral saiu dela), e a alteração é
 // idempotente, validada e auditada só quando muda algo.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateKeyPairSync } from 'node:crypto';
 import { PUSH_EVENT_LABELS } from '@aion/shared';
 import type { FcmServiceAccount } from '../config';
-import { GeneralChatService } from '../general-chat/service';
 import { ORIGIN, createRunsWorld, type RunsWorld } from '../runs/test-support';
 import { PushDispatcher } from './dispatcher';
 import { createFcmClient } from './fcm';
@@ -59,7 +58,7 @@ const eventStatuses = async (runId: string) =>
   ).rows.map((row) => (row.drop_reason === null ? [row.kind, row.status] : [row.kind, row.status, row.drop_reason]));
 
 describe('a matriz de silenciar (A13)', () => {
-  it('um tipo silenciado de um bot não gera push, e os outros tipos, os outros bots e o Chat geral continuam chegando', async () => {
+  it('um tipo silenciado de um bot não gera push, e os outros tipos e os outros bots continuam chegando', async () => {
     await reset();
     const silenced = await world.createBot({ name: 'Bot silenciado' });
     const other = await world.createBot({ name: 'Bot que segue' });
@@ -118,36 +117,10 @@ describe('a matriz de silenciar (A13)', () => {
     expect(await dispatcher().tickOnce()).toBe(2);
     expect(world.upstreams.fcmMessages.map((message) => [message.data.title, message.data.body])).toEqual([[bot.name, PUSH_EVENT_LABELS.approval_expired]]);
   });
-
-  it('o Chat geral tem a própria linha: silenciá-lo não silencia os bots, e silenciar um bot não silencia o Chat geral', async () => {
-    await reset();
-    const bot = await world.createBot({ name: 'Bot vizinho' });
-    const sessions = new GeneralChatService({ pool: world.pool });
-    const session = await sessions.create();
-    await world.conversations.setPreference({ sessionId: session.id }, 'opencode/glm-5.1', null);
-
-    // Só o Chat geral silencia a conclusão: a do bot chega.
-    await push.setMute(null, 'run_completed', true, ORIGIN);
-    const chatRun = (await world.conversations.send({ sessionId: session.id }, 'concluir no chat')).id;
-    const botRun = await world.send(bot, 'concluir no bot');
-    await Promise.all([world.waitForStatus(chatRun, 'completed'), world.waitForStatus(botRun, 'completed')]);
-    await dispatcher().tickOnce();
-    expect(delivered()).toEqual([[bot.name, 'run_completed']]);
-
-    // Troca: o bot silencia e o Chat geral volta a receber.
-    await push.setMute(null, 'run_completed', false, ORIGIN);
-    await push.setMute(bot.id, 'run_completed', true, ORIGIN);
-    world.upstreams.fcmMessages.length = 0;
-    const chatAgain = (await world.conversations.send({ sessionId: session.id }, 'concluir de novo no chat')).id;
-    const botAgain = await world.send(bot, 'concluir de novo no bot');
-    await Promise.all([world.waitForStatus(chatAgain, 'completed'), world.waitForStatus(botAgain, 'completed')]);
-    await dispatcher().tickOnce();
-    expect(delivered()).toEqual([['Chat geral', 'run_completed']]);
-  });
 });
 
 describe('listar e alterar a matriz', () => {
-  it('lista os bots ativos em ordem alfabética e o Chat geral por último, com os tipos silenciados na ordem da allowlist; o arquivado sai e volta com o que tinha', async () => {
+  it('lista os bots ativos em ordem alfabética, sem a linha do antigo Chat geral, com os tipos silenciados na ordem da allowlist; o arquivado sai e volta com o que tinha', async () => {
     await reset();
     const zeta = await world.createBot({ name: 'Zeta matriz' });
     const alfa = await world.createBot({ name: 'alfa matriz' });
@@ -157,11 +130,12 @@ describe('listar e alterar a matriz', () => {
     await push.setMute(alfa.id, 'run_failed', true, ORIGIN);
     await push.setMute(arquivado.id, 'run_completed', true, ORIGIN);
     await world.bots.archive(arquivado.id, ORIGIN);
+    await world.pool.query("INSERT INTO push_mutes (bot_id, kind, created_at) VALUES (NULL, 'run_failed', now())"); // silêncio antigo do Chat geral, no banco até a C4
 
     const targets = (await push.listPreferences()).targets;
     const names = targets.map((target) => target.name);
-    expect(names.at(-1)).toBe('Chat geral');
-    expect(targets.at(-1)).toEqual({ botId: null, name: 'Chat geral', muted: [] });
+    expect(names).not.toContain('Chat geral');
+    expect(targets.every((target) => target.botId !== null)).toBe(true);
     expect(names).not.toContain('Bot arquivado matriz');
     expect(names.indexOf('alfa matriz')).toBeLessThan(names.indexOf('Zeta matriz')); // sem distinguir maiúsculas
     expect(targets.find((target) => target.botId === alfa.id)?.muted).toEqual(['run_failed', 'approval_expired']);
@@ -181,16 +155,12 @@ describe('listar e alterar a matriz', () => {
     expect(await push.setMute(bot.id, 'run_completed', true, ORIGIN)).toMatchObject({ muted: ['run_completed', 'approval_pending'] });
     expect(await push.setMute(bot.id, 'run_completed', false, ORIGIN)).toMatchObject({ muted: ['approval_pending'] });
     expect(await push.setMute(bot.id, 'run_completed', false, ORIGIN)).toMatchObject({ muted: ['approval_pending'] }); // já recebia
-    expect(await push.setMute(null, 'run_failed', true, ORIGIN)).toEqual({ botId: null, name: 'Chat geral', muted: ['run_failed'] });
-    await push.setMute(null, 'run_failed', false, ORIGIN);
 
     const audit = await world.pool.query<{ target: string; details: unknown }>("SELECT target, details FROM audit_log WHERE action = 'push.mute_set' ORDER BY id");
     expect(audit.rows).toEqual([
       { target: bot.id, details: { kind: 'approval_pending', muted: true } },
       { target: bot.id, details: { kind: 'run_completed', muted: true } },
       { target: bot.id, details: { kind: 'run_completed', muted: false } },
-      { target: 'general_chat', details: { kind: 'run_failed', muted: true } },
-      { target: 'general_chat', details: { kind: 'run_failed', muted: false } },
     ]);
   });
 
@@ -204,7 +174,7 @@ describe('listar e alterar a matriz', () => {
     await insert(bot.id, 'run_failed');
     await expect(insert(bot.id, 'run_failed')).rejects.toMatchObject({ code: '23505' });
     await insert(null, 'run_failed');
-    await expect(insert(null, 'run_failed')).rejects.toMatchObject({ code: '23505' }); // NULL não escapa da unicidade do Chat geral
+    await expect(insert(null, 'run_failed')).rejects.toMatchObject({ code: '23505' }); // NULL não escapa da unicidade do antigo Chat geral (no banco até a C4)
     await expect(insert(bot.id, 'qualquer_coisa')).rejects.toMatchObject({ code: '23514' });
   });
 });

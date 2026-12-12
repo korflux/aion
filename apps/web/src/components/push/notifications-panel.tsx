@@ -1,6 +1,6 @@
 'use client';
 
-// Configurações → Notificações (F14; phase 5, T4: o título e a coluna são da moldura da área, `SettingsArea`; design "Tela: Configurações"): o estado do push neste navegador (ativar, negado, indisponível), com a faixa
+// Configurações → Notificações (F14; o título e a coluna são do modal de Configurações, `settings-modal.tsx`): o estado do push neste navegador (ativar, negado, indisponível), com a faixa
 // de instrução quando a permissão foi negada, a lista dos dispositivos registrados com "Remover", as chaves "Mostrar conteúdo nos avisos" (`ContentSwitches`, phase 16) e a
 // matriz de silenciar por bot e por tipo (`MuteMatrix`, T13). O token de cada dispositivo nunca chega à tela: só o rótulo e as datas.
 import { ERROR_CODES, type PushDevice } from '@aion/shared';
@@ -50,7 +50,7 @@ function ThisBrowser() {
       return (
         <p className="flex items-center gap-2 text-sm text-fg">
           <StatusBadge tone="success">Ativadas</StatusBadge>
-          Este navegador recebe um aviso quando um bot terminar, falhar ou pedir a sua aprovação.
+          Este navegador recebe um aviso quando um agente terminar, falhar ou pedir a sua aprovação.
         </p>
       );
     default:
@@ -59,7 +59,7 @@ function ThisBrowser() {
           <p className="text-sm text-muted">
             {status === 'error'
               ? 'Não foi possível ativar as notificações. Tente de novo.'
-              : 'Receba um aviso quando um bot terminar, falhar ou pedir a sua aprovação. O aviso mostra o que aconteceu, ou só o nome do bot e o tipo do evento se você desligar o conteúdo abaixo.'}
+              : 'Receba um aviso quando um agente terminar, falhar ou pedir a sua aprovação. O aviso mostra o que aconteceu, ou só o nome do agente e o tipo do evento se você desligar o conteúdo abaixo.'}
           </p>
           <Button variant="primary" disabled={busy} onClick={() => void enable()}>
             {busy ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" aria-hidden /> : <Bell className="size-4" strokeWidth={1.5} aria-hidden />}
@@ -161,9 +161,9 @@ export function NotificationsPanel() {
 
       <section aria-labelledby="notificacoes-silenciar">
         <h2 id="notificacoes-silenciar" className={sectionTitle}>
-          Avisos por bot
+          Avisos por agente
         </h2>
-        <p className="mb-3 text-sm text-muted">Desligue um tipo de aviso para silenciá-lo naquele bot. O que continua ligado segue chegando em todos os dispositivos.</p>
+        <p className="mb-3 text-sm text-muted">Desligue um tipo de aviso para silenciá-lo naquele agente. O que continua ligado segue chegando em todos os dispositivos.</p>
         <MuteMatrix />
       </section>
     </div>

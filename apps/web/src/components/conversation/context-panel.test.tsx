@@ -28,7 +28,7 @@ const state = (compaction: Compaction | undefined, current: ContextState['operat
   usage: { last: null, main: USAGE, summary: USAGE, total: USAGE, cost: null },
 });
 
-const render = (value: ContextState) => renderToStaticMarkup(<SessionProvider session={SESSION}><TooltipProvider><ContextPanel state={value} source={{ kind: 'bot', id: '64c4da7d-9c2b-455f-a270-8a2399d6f498' }} /></TooltipProvider></SessionProvider>);
+const render = (value: ContextState) => renderToStaticMarkup(<SessionProvider session={SESSION}><TooltipProvider><ContextPanel state={value} source={{ botId: '64c4da7d-9c2b-455f-a270-8a2399d6f498' }} /></TooltipProvider></SessionProvider>);
 
 describe('aviso da compactação automática no indicador', () => {
   it('diz "compactado" no nome acessível quando o último pedido foi resumido ou colapsado em índice', () => {

@@ -1,9 +1,10 @@
-// Prova da validação do formulário do bot no cliente: o que é enviado (normalizado) e a frase de cada erro.
+// Prova da validação do formulário do editor do agente no cliente (só edição; a criação é o diálogo da cor): o que é enviado (normalizado) e a frase de cada erro.
 import { describe, expect, it } from 'vitest';
-import { EMPTY_FORM, errorsFromApi, formFromBot, isPresetColor, validateBotForm, type BotFormValues } from './bot-form';
+import { errorsFromApi, formFromBot, isPresetColor, validateBotForm, type BotFormValues } from './bot-form';
 import { initialOf, readableNameColor } from './bot-display';
 
-const form = (overrides: Partial<BotFormValues> = {}): BotFormValues => ({ ...EMPTY_FORM, name: 'Financeiro', ...overrides });
+/** O formulário como o editor o abre para um agente salvo com os padrões (cor azul, 50 etapas, sem modelo). */
+const form = (overrides: Partial<BotFormValues> = {}): BotFormValues => ({ name: 'Financeiro', color: '#60A5FA', model: null, effort: null, stepLimit: '50', contextWindowTokens: null, ...overrides });
 
 describe('validateBotForm', () => {
   it('contexto preserva herança e os quatro presets (64k a 512k) sem confundir com a troca do modelo', () => {
@@ -11,28 +12,27 @@ describe('validateBotForm', () => {
       const values = form({ contextWindowTokens });
       expect(validateBotForm({ ...values, model: 'opencode/deepseek-v4.1-flash' }).draft?.contextWindowTokens).toBe(contextWindowTokens);
       // Ao editar um bot salvo, a escolha própria volta ao formulário igual.
-      expect(formFromBot({ id: 'x', name: 'Bot', color: '#60A5FA', archivedAt: null, instructions: '', model: null, effort: null, stepLimit: 30, contextWindowTokens } as never).contextWindowTokens).toBe(contextWindowTokens);
+      expect(formFromBot({ id: 'x', name: 'Bot', color: '#60A5FA', archivedAt: null, model: null, effort: null, stepLimit: 30, contextWindowTokens } as never).contextWindowTokens).toBe(contextWindowTokens);
     }
     // 32k saiu das opções: um valor fora da lista (ex.: de uma versão antiga) não vira escolha própria, o formulário cai em "Usar global".
-    expect(formFromBot({ id: 'x', name: 'Bot', color: '#60A5FA', archivedAt: null, instructions: '', model: null, effort: null, stepLimit: 30, contextWindowTokens: 32768 } as never).contextWindowTokens).toBeNull();
+    expect(formFromBot({ id: 'x', name: 'Bot', color: '#60A5FA', archivedAt: null, model: null, effort: null, stepLimit: 30, contextWindowTokens: 32768 } as never).contextWindowTokens).toBeNull();
   });
   it('envia o rascunho normalizado: nome aparado, cor em maiúsculas e limite numérico', () => {
-    const result = validateBotForm(form({ name: '  Financeiro  ', color: '#abcdef', instructions: 'Controle.', stepLimit: ' 40 ' }));
+    const result = validateBotForm(form({ name: '  Financeiro  ', color: '#abcdef', stepLimit: ' 40 ' }));
     expect(result).toEqual({
-      draft: { name: 'Financeiro', color: '#ABCDEF', instructions: 'Controle.', model: null, effort: null, stepLimit: 40, contextWindowTokens: null },
+      draft: { name: 'Financeiro', color: '#ABCDEF', model: null, effort: null, stepLimit: 40, contextWindowTokens: null },
       errors: null,
     });
   });
 
-  it('o formulário inicial só falta o nome; com nome, os padrões passam (50 etapas, cor azul)', () => {
-    expect(validateBotForm(EMPTY_FORM).errors).toEqual({ name: 'Informe um nome.' });
-    expect(validateBotForm(form()).draft).toMatchObject({ color: '#60A5FA', stepLimit: 50, instructions: '', model: null, effort: null });
+  it('o nome é obrigatório ao editar (na criação ele é opcional); com nome, os padrões passam (50 etapas, cor azul)', () => {
+    expect(validateBotForm(form({ name: '' })).errors).toEqual({ name: 'Informe um nome.' });
+    expect(validateBotForm(form()).draft).toMatchObject({ color: '#60A5FA', stepLimit: 50, model: null, effort: null });
   });
 
   it('não há personagem: o formulário e o rascunho não levam `mascot` (a Faísca é única), nem ao partir de um bot salvo', () => {
-    expect(EMPTY_FORM).not.toHaveProperty('mascot');
     expect(validateBotForm(form()).draft).not.toHaveProperty('mascot');
-    const saved = { id: 'x', name: 'Contábil', color: '#F472B6', archivedAt: null, instructions: 'a', model: null, effort: null, stepLimit: 30 } as never;
+    const saved = { id: 'x', name: 'Contábil', color: '#F472B6', archivedAt: null, model: null, effort: null, stepLimit: 30 } as never;
     expect(formFromBot(saved)).toMatchObject({ name: 'Contábil', color: '#F472B6' });
     expect(formFromBot(saved)).not.toHaveProperty('mascot');
   });
@@ -44,12 +44,11 @@ describe('validateBotForm', () => {
   });
 
   it('cada campo recusado mostra a própria frase, e todos aparecem de uma vez', () => {
-    const result = validateBotForm(form({ name: 'n'.repeat(61), color: 'azul', instructions: 'i'.repeat(8001), stepLimit: '0' }));
+    const result = validateBotForm(form({ name: 'n'.repeat(61), color: 'azul', stepLimit: '0' }));
     expect(result.draft).toBeNull();
     expect(result.errors).toEqual({
       name: 'Use até 60 caracteres.',
       color: 'Use o formato #RRGGBB, por exemplo #60A5FA.',
-      instructions: 'As instruções passaram de 8.000 caracteres.',
       stepLimit: 'Informe um número inteiro de 1 a 100.',
     });
   });

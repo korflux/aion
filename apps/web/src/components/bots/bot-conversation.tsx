@@ -1,7 +1,7 @@
 'use client';
 
 // Conversa do bot em /bots/[id]: carrega o bot e entrega a conversa (mensagens, streaming e composer) a `ConversationView`.
-// Bot arquivado troca o composer pela faixa "Bot arquivado" com o botão "Desarquivar" (design: estados da conversa).
+// Bot arquivado troca o composer pela faixa "Agente arquivado" com o botão "Desarquivar" (design: estados da conversa).
 import type { Bot } from '@aion/shared';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
@@ -14,9 +14,11 @@ import { BotLoadError, BotLoading, BotNotFound } from './bot-states';
 import { unarchiveBot } from './bots-api';
 import { rememberLastBot } from './bots-store';
 import { useBot } from './use-bot';
+import { useSettingsHref } from '@/components/settings/use-settings-href';
 
 /** Faixa de bot arquivado: explica o estado e oferece desarquivar; conflito de nome orienta a renomear. */
 function ArchivedBanner({ bot, onRestored }: { bot: Bot; onRestored: (bot: Bot) => void }) {
+  const settingsHref = useSettingsHref();
   const { csrfToken } = useSession();
   const [busy, setBusy] = useState(false);
   const [conflict, setConflict] = useState(false);
@@ -26,7 +28,7 @@ function ArchivedBanner({ bot, onRestored }: { bot: Bot; onRestored: (bot: Bot) 
     setConflict(false);
     try {
       const restored = await unarchiveBot(bot.id, csrfToken);
-      toast('Bot desarquivado');
+      toast('Agente desarquivado');
       onRestored(restored);
     } catch (error) {
       if (error instanceof ApiError && error.code === 'BOT_NAME_TAKEN') setConflict(true);
@@ -39,16 +41,16 @@ function ArchivedBanner({ bot, onRestored }: { bot: Bot; onRestored: (bot: Bot) 
     <div className="px-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:px-6">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2 rounded-lg border border-line bg-surface grad-sheen p-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm font-medium text-fg">Bot arquivado</p>
+          <p className="text-sm font-medium text-fg">Agente arquivado</p>
           <Button variant="primary" size="sm" onClick={() => void restore()} disabled={busy}>
             Desarquivar
           </Button>
         </div>
         {conflict ? (
           <p className="text-sm text-danger">
-            Já existe um bot ativo com esse nome.{' '}
-            <Link href={`/bots/${bot.id}/editar`} className="font-medium underline underline-offset-4">
-              Renomeie este bot
+            Já existe um agente ativo com esse nome.{' '}
+            <Link href={settingsHref('agentes', bot.id)} className="font-medium underline underline-offset-4">
+              Renomeie este agente
             </Link>{' '}
             para desarquivar.
           </p>
@@ -94,5 +96,5 @@ export function BotConversation({ id }: { id: string }) {
   if (load.status === 'error') return <BotLoadError message={load.message} onRetry={retry} />;
 
   const { bot } = load;
-  return <ConversationView owner={{ kind: 'bot', bot }} footer={bot.archivedAt ? <ArchivedBanner bot={bot} onRestored={replace} /> : null} />;
+  return <ConversationView bot={bot} onBotChange={replace} footer={bot.archivedAt ? <ArchivedBanner bot={bot} onRestored={replace} /> : null} />;
 }
