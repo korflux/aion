@@ -33,6 +33,9 @@ export const SCHEDULE_KINDS: readonly { value: ScheduleKind; label: string }[] =
   { value: 'cron', label: 'Cron' },
 ];
 
+/** No celular (passo 6 do plano do celular) estes tipos ficam atrás de "Avançado", num segundo controle; o desktop mostra os sete juntos. */
+export const ADVANCED_SCHEDULE_KINDS: readonly ScheduleKind[] = ['interval', 'yearly', 'cron'];
+
 /** Nome completo (acessível) e letra de cada dia (design: pílulas S T Q Q S S D). */
 export const WEEKDAY_LABELS: Record<Weekday, { letter: string; name: string }> = {
   MO: { letter: 'S', name: 'Segunda-feira' },

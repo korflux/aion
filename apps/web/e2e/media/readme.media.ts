@@ -32,6 +32,8 @@ const DISPLAY_RULES: [string, string][] = [
   ['^Resposta: Monta um plano.*$', 'Plano de estudos pronto: 3 blocos por semana, com revisão aos domingos.'],
   // Depois de criar a rotina, o modelo falso ecoa o resultado da ferramenta ("Encontrei: Rotina criada e ATIVA: ...").
   ['^Encontrei: Rotina criada e ATIVA: "([^"]+)".*$', 'Pronto: criei a tarefa "$1", que já está valendo. Se não quiser, recuse ou edite pelo cartão.'],
+  // Depois de mudar a Alma, ele ecoa o resultado do `edit_soul`.
+  ['^Encontrei: Alma atualizada[\\s\\S]*$', 'Combinado: as revisões ficam para os domingos, em sessões de 30 minutos.'],
   ['\\s*\\[(?:gmail|rotina:[^\\]]*)\\]', ''],
   ['^opencode/', ''],
 ];
@@ -166,7 +168,7 @@ test('capturas e GIF do README', async ({ page, browser }) => {
 
   // Telas no desktop.
   await page.goto('/');
-  await expect(page.getByText('Como posso ajudar?')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Bom dia|Boa tarde|Boa noite)/);
   await shot(page, 'inicio');
 
   await page.goto(`/bots/${finance}`);
@@ -175,6 +177,11 @@ test('capturas e GIF do README', async ({ page, browser }) => {
 
   await page.goto(`/bots/${news}`);
   await expect(page.getByText('Notícias do mercado').first()).toBeVisible();
+  // O perfil abre ao lado na Alma; a aba Tarefas mostra a tarefa que o cartão da conversa anuncia.
+  await page.getByRole('tab', { name: 'Tarefas' }).click();
+  await expect(page.getByRole('tab', { name: 'Tarefas' })).toHaveAttribute('aria-selected', 'true');
+  // O ponteiro sai de cima da aba para a captura não mostrar o estado de hover.
+  await page.mouse.move(0, 0);
   await shot(page, 'rotina');
 
   // As tarefas programadas vivem dentro do agente: a lista na aba Tarefas do perfil (visível na captura acima) e o editor em `/bots/:id/tarefas/:routineId`.
@@ -200,7 +207,7 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   // Celular.
   await page.setViewportSize(MOBILE);
   await page.goto('/');
-  await expect(page.getByText('Como posso ajudar?')).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(/^(Bom dia|Boa tarde|Boa noite)/);
   await shot(page, 'celular-inicio');
   await page.goto(`/bots/${finance}`);
   await expect(page.getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
@@ -229,7 +236,7 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   await waitConversation(page, headers, study, 'soul_updated');
   await page.setViewportSize(DESKTOP);
   await page.goto(`/bots/${study}/alma`);
-  await expect(page.getByText('Revisar aos domingos, em sessões de 30 minutos.').first()).toBeVisible();
+  await expect(page.getByText('Revisar aos domingos, em sessões de 30 minutos.').filter({ visible: true }).first()).toBeVisible();
   await shot(page, 'alma');
 
   // GIF: o dono pede pelo composer, o bot trabalha, pede aprovação, o dono permite e o bot conclui. A rota de envio acrescenta o

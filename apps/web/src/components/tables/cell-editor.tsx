@@ -9,7 +9,7 @@ import { cn } from '@/lib/cn';
 import { fieldInput } from './values';
 
 /** Classes comuns: ocupa a célula inteira, sem alterar a altura da linha além do necessário. Borda neutra (tema neutro, A2); o foco é o anel global de `:focus-visible` (token de foco, TOK-01, 2 px de contorno a 2 px de distância, sem regra local). Medido a 1440 px: o anel cabe no preenchimento da célula (4 px em cima e embaixo, 8 px nos lados) e não é cortado pela grade nem coberto pelo cabeçalho fixo. */
-const base = 'w-full min-w-0 rounded-sm border border-line-strong bg-surface px-1.5 py-1 text-sm text-fg disabled:opacity-50';
+const base = 'w-full min-w-0 rounded-md border border-line-strong bg-surface px-1.5 py-1 text-sm text-fg disabled:opacity-50';
 
 export function CellEditor({ id, column, value, zone, disabled, onChange, onCommit }: {
   id: string;

@@ -18,7 +18,7 @@ export function PopoverContent({ className, sideOffset = 8, align = 'start', ...
         sideOffset={sideOffset}
         align={align}
         className={cn(
-          'z-50 origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-lg border border-line bg-surface grad-sheen shadow-float',
+          'z-[70] origin-(--radix-popover-content-transform-origin) overflow-hidden rounded-lg border border-line bg-surface grad-sheen shadow-float',
           'animate-[popover-in_150ms_var(--ease-out)]',
           className,
         )}

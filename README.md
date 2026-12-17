@@ -40,7 +40,7 @@ decisão fica auditada e cada aprendizado da Alma pode ser desfeito.
 
 | | |
 |---|---|
-| **Agentes com perfil** | Cada agente tem nome, cor, uma conversa contínua e um perfil com quatro abas: Tarefas, Aprovações, Biblioteca e Alma. |
+| **Agentes com perfil** | Cada agente tem nome, cor, uma conversa contínua e um perfil com quatro abas: Alma, Tarefas, Aprovações e Biblioteca. |
 | **Alma que aprende** | Instruções e objetivo num texto versionado de até 10.000 caracteres, que o agente reescreve sozinho e você desfaz pelo cartão (ou desliga "Aprende sozinha"). Memória versionada e Regras Globais que valem para todos. |
 | **Aprovações no servidor** | Ações externas pausam a execução e pedem aprovação com os parâmetros legíveis. A regra do agente prevalece sobre a global, e as globais ficam em Permissões. |
 | **Tarefas programadas** | Diárias, semanais, mensais ou por dia útil, com fuso próprio, dentro de cada agente. O agente cria a tarefa quando você pede; você recusa ou edita pelo cartão. |

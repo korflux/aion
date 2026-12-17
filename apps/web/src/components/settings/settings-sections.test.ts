@@ -1,9 +1,10 @@
 // Prova de que as 8 seções do modal de Configurações e os redirecionamentos das rotas antigas formam um conjunto consistente: ids únicos na ordem do design, a
-// leitura de `?config=` (fechado, índice, seção), os endereços que abrem e fecham o modal preservando os outros parâmetros (e o agente aberto só na seção Agentes),
+// leitura de `?config=` (fechado, índice, seção), os endereços que abrem e fecham o modal preservando os outros parâmetros (o agente aberto só na seção Agentes e a
+// conexão aberta só em Conexões),
 // e cada rota antiga de `/configuracoes/*` (e o editor antigo do agente) levando, de forma permanente, a uma seção que existe. O 308 em si (status e query string) é provado no E2E contra o servidor de produção.
 import { describe, expect, it } from 'vitest';
 import config from '../../../next.config';
-import { SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, settingsHref, settingsSectionOf, withoutSettings } from './settings-sections';
+import { SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, connectionOf, settingsHref, settingsSectionOf, withoutSettings } from './settings-sections';
 
 describe('seções de Configurações', () => {
   it('são 8, com id único e a ordem do design', () => {
@@ -41,6 +42,17 @@ describe('seções de Configurações', () => {
     expect(settingsHref('/bots/b1', 'config=agentes&agente=b1', 'conexoes')).toBe('/bots/b1?config=conexoes');
     expect(settingsHref('/', '', 'geral', 'b1')).toBe('/?config=geral');
     expect(withoutSettings('/bots/b1', 'config=agentes&agente=b1')).toBe('/bots/b1');
+  });
+
+  it('a conexão aberta vale só na seção Conexões, e o id desconhecido cai na lista-resumo', () => {
+    expect(settingsHref('/', '', 'conexoes', 'composio')).toBe('/?config=conexoes&conexao=composio');
+    expect(settingsHref('/', 'config=conexoes&conexao=composio', 'conexoes')).toBe('/?config=conexoes');
+    expect(settingsHref('/', 'config=conexoes&conexao=composio', 'agentes', 'b1')).toBe('/?config=agentes&agente=b1');
+    expect(settingsHref('/', 'config=agentes&agente=b1', 'conexoes', 'web')).toBe('/?config=conexoes&conexao=web');
+    expect(withoutSettings('/', 'config=conexoes&conexao=python')).toBe('/');
+    expect(connectionOf('python')).toEqual({ id: 'python', label: 'Python' });
+    expect(connectionOf('nao-existe')).toBeNull();
+    expect(connectionOf(null)).toBeNull();
   });
 });
 

@@ -4,7 +4,22 @@
 // Biblioteca do agente com filtro por tipo e busca; a página da tarefa sem o campo Bot; e o "Para" do Início. Axe e rolagem horizontal em cada tela, em 1440 e 375 px.
 // Usa a chave global do provedor, então roda no projeto serial das aprovações (`chromium-approvals`), junto do perfil.
 import type { Page } from '@playwright/test';
-import { ORIGIN, apiHeaders, attachShot, backLink, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName } from './support/fixtures';
+import {
+  ORIGIN,
+  apiHeaders,
+  attachShot,
+  backLink,
+  chooseHomeTarget,
+  ensureCredential,
+  expect,
+  expectNoA11yViolations,
+  expectNoHorizontalScroll,
+  homeField,
+  homeTargetChip,
+  homeTargetMenu,
+  test,
+  uniqueBotName,
+} from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -62,6 +77,10 @@ test('Alma: o cartão "Alma atualizada" leva à página da Alma, que lista o apr
 
   await card.getByRole('link', { name: 'Ver Alma' }).click();
   await expect(page).toHaveURL(`/bots/${agent.id}/alma`);
+  // No desktop a Alma do agente também abre em leitura (passo 5 do plano do web): o texto aprendido à vista, "Versões" e "Editar", que abre o editor.
+  await expect(page.locator('#conteudo .markdown').getByText(learned)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Versões', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
   const editor = page.getByRole('textbox', { name: `Alma de ${agent.name}` });
   await expect(editor).toHaveValue(new RegExp(learned.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   const aside = page.getByRole('complementary', { name: `Sobre a Alma de ${agent.name}` });
@@ -117,12 +136,12 @@ test('Biblioteca do agente: lista docs e tabelas do agente, filtra por tipo e bu
   await page.goto(`/bots/${agent.id}/tarefas/nova`);
   await expect(page.getByRole('heading', { level: 1, name: 'Nova tarefa' })).toBeVisible();
   await expect(page.getByLabel(/^(?:Bot|Agente)$/)).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Cancelar' })).toHaveAttribute('href', `/bots/${agent.id}/perfil`);
+  await expect(page.getByRole('link', { name: 'Cancelar' })).toHaveAttribute('href', `/bots/${agent.id}/perfil?aba=tarefas`);
   await expectNoA11yViolations(page);
 
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/bots/${agent.id}/biblioteca`);
-  await expect(backLink(page)).toHaveAttribute('href', `/bots/${agent.id}/perfil`);
+  await expect(backLink(page)).toHaveAttribute('href', `/bots/${agent.id}/perfil?aba=biblioteca`);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
 });
@@ -133,18 +152,21 @@ test('Início: o "Para" envia ao agente escolhido e abre a conversa dele', async
   const agent = await createAgent(page, headers, 'Destino Passo6');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
-  const target = page.getByRole('combobox', { name: 'Para' });
-  // Navegador novo, sem agente aberto antes: o padrão é o primeiro agente ativo da lista, e o Chat geral não é mais opção.
-  const listed = (await (await page.request.get('/api/bots', { headers })).json()) as { bots: { id: string; archivedAt: string | null }[] };
+  // Navegador novo, sem agente aberto antes: o padrão é o primeiro agente ativo da lista, e o Chat geral não é mais opção no menu do "Para" (W7).
+  const listed = (await (await page.request.get('/api/bots', { headers })).json()) as { bots: { id: string; name: string; archivedAt: string | null }[] };
   const firstActive = listed.bots.find((bot) => bot.archivedAt === null)!;
-  await expect(target).toHaveValue(firstActive.id);
-  await expect(target.locator('option[value="chat"]')).toHaveCount(0);
-  await target.selectOption(agent.id);
-  const field = page.getByRole('textbox', { name: 'Pergunte ao Aion' });
+  await expect(homeTargetChip(page, firstActive.name)).toBeVisible();
+  await homeTargetChip(page).click();
+  await expect(homeTargetMenu(page).getByRole('menuitemradio').filter({ hasText: agent.name })).toBeVisible(); // aberto, com os agentes
+  await expect(homeTargetMenu(page).getByRole('menuitemradio').filter({ hasText: 'Chat geral' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(homeTargetMenu(page)).toBeHidden();
+  await chooseHomeTarget(page, agent);
+  const field = homeField(page, agent.name);
   await expect(field).toBeEnabled();
   await field.fill('Olá pelo Início');
   await field.press('Enter');
   await expect(page).toHaveURL(`/bots/${agent.id}`);
   await expect(page.getByText('Olá pelo Início', { exact: true })).toBeVisible();
-  await expect(page.getByText('Resposta: Olá pelo Início')).toBeVisible();
+  await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resposta: Olá pelo Início')).toBeVisible();
 });

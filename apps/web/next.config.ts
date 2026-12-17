@@ -59,8 +59,9 @@ const AGENT_AREA_REDIRECTS: Record<string, string> = {
 };
 
 const config: NextConfig = {
-  // A pilha E2E usa saída fixa isolada para não apagar/encerrar uma prévia local em .next.
-  distDir: process.env.AION_E2E_ISOLATED_BUILD === '1' ? '.next-e2e' : '.next',
+  // A pilha E2E builda em `.next-e2e-<base>` (AION_E2E_BUILD_DIR, validado em tests/support/e2e-env.ts) para não apagar nem encerrar uma prévia local
+  // em .next, nem o build de outra execução do E2E no mesmo checkout.
+  distDir: process.env.AION_E2E_BUILD_DIR ?? '.next',
   output: 'standalone',
   outputFileTracingRoot: fileURLToPath(new URL('../../', import.meta.url)),
   transpilePackages: ['@aion/shared'],

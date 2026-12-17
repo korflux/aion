@@ -5,13 +5,14 @@
 // estreitas e rolagem interna se a altura não couber (celular deitado).
 //
 // Foco ao fechar: o Radix só devolve o foco ao `Dialog.Trigger`, e este modal é CONTROLADO (o botão que o abre só
-// muda um estado, não é um Trigger). Por isso `Modal` guarda o elemento que tinha o foco no momento de abrir e
-// `ModalContent` o refoca ao fechar. Sem isso o foco cairia no <body> e quem navega por teclado perderia a posição.
+// muda um estado, não é um Trigger). Por isso `Modal` guarda o elemento que tinha o foco no momento de abrir (`focusOrigin`, que troca o item de
+// menu pelo botão do menu) e `ModalContent` o refoca ao fechar. Sem isso o foco cairia no <body> e quem navega por teclado perderia a posição.
 // Quem for focar um campo ao abrir deve usar `onOpenAutoFocus` (não `autoFocus`): com `autoFocus` o Radix enxerga o
 // próprio campo como o "foco anterior" e nada volta ao botão de origem.
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { createContext, useContext, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { cn } from '@/lib/cn';
+import { focusOrigin } from '@/lib/focus-origin';
 
 const OpenerContext = createContext<RefObject<HTMLElement | null> | null>(null);
 
@@ -25,7 +26,7 @@ export function Modal({ open, onOpenChange, children }: ModalProps) {
   const opener = useRef<HTMLElement | null>(null);
   // Roda na abertura, antes de o Radix mover o foco para dentro (o efeito dele é passivo e vem depois).
   useLayoutEffect(() => {
-    if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (open) opener.current = focusOrigin();
   }, [open]);
   return (
     <OpenerContext value={opener}>
@@ -52,7 +53,7 @@ export function ModalContent({ title, description, leading, className, children,
   const heading = <DialogPrimitive.Title className="min-w-0 text-[18px]/[26px] font-semibold text-fg">{title}</DialogPrimitive.Title>;
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
       <DialogPrimitive.Content
         // Sem descrição, declara `aria-describedby` vazio (o Radix avisa no console quando não há nenhum dos dois).
         {...(description ? {} : { 'aria-describedby': undefined })}
@@ -64,7 +65,7 @@ export function ModalContent({ title, description, leading, className, children,
           opener?.current?.focus();
         }}
         className={cn(
-          'fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto',
+          'fixed left-1/2 top-1/2 z-[60] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[440px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto',
           'rounded-lg border border-line bg-surface grad-sheen p-6 shadow-float',
           'data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]',
           className,

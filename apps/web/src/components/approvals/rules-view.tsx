@@ -1,10 +1,13 @@
 'use client';
 
 // Tela Aprovações (F10; design "Tela: Aprovações"): as ações do Composio que o bot pode chamar (o servidor as registra ao abrir a tela,
-// então aparecem ANTES do primeiro uso) e as já usadas, agrupadas por app, cada uma com o controle segmentado da regra GLOBAL (Permitir,
-// Perguntar, Negar, Neutro) e, abaixo, os bots que têm regra própria. A alteração vale na próxima chamada e é confirmada por toast. A
-// regra do bot sempre prevalece sobre a global. Acima da busca, "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Neutro tudo" aplicam a regra
-// global a TODAS as ações conhecidas de uma vez (F12): o servidor decide o conjunto, então a busca não restringe o lote.
+// então aparecem ANTES do primeiro uso) e as já usadas, agrupadas por app, cada uma com a regra GLOBAL (Permitir, Perguntar, Negar, Regra do
+// agente) e, abaixo, os bots que têm regra própria. A alteração vale na próxima chamada e é confirmada por toast. A regra do bot sempre prevalece
+// sobre a global. Acima da busca, "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Regra do agente em tudo" aplicam a regra global a TODAS as
+// ações conhecidas de uma vez (F12): o servidor decide o conjunto, então a busca não restringe o lote.
+//
+// No desktop a regra de cada ação é um seletor que abre um menu (`RuleMenu`, W9 do plano do web); no celular (catálogo `cfgPermissoes`) a linha é um bloco com a regra
+// no selo e abre a escolha numa folha (`RuleSheet`), os dois em `rule-sheet.tsx`.
 //
 // O servidor é a fonte da verdade: cada alteração devolve a lista inteira e a tela passa a mostrá-la. Enquanto a chamada está
 // em curso o controle já mostra a opção escolhida (feedback imediato) e volta ao valor anterior se o servidor recusar.
@@ -22,9 +25,13 @@ import { useSession } from '@/lib/session-context';
 import { fetchApprovalRules, setAllGlobalRules, setGlobalRule } from './approvals-api';
 import { BulkRuleButtons } from './bulk-rule-buttons';
 import { filterActions, groupByApp } from './approvals-state';
-import { SegmentedControl, type SegmentedOption } from './segmented-control';
+import { RuleMenu, RuleSheet } from './rule-sheet';
+import type { SegmentedOption } from './segmented-control';
 
 const GLOBAL_OPTIONS: readonly SegmentedOption<GlobalRule>[] = GLOBAL_RULE_VALUES.map((value) => ({ value, label: RULE_LABELS[value] }));
+
+/** O que a regra global significa, no topo da seção e na folha de cada ação (texto do catálogo `cfgPermissoes`). */
+const GLOBAL_HELP = 'A regra do agente prevalece. "Regra do agente" deixa a decisão com cada agente; o agente sem regra pede a sua aprovação.';
 
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; rules: ApprovalRules };
 
@@ -71,20 +78,25 @@ function BotRuleMarkers({ action }: { action: ActionRuleView }) {
 }
 
 function ActionRow({ action, value, saving, onChange }: { action: ActionRuleView; value: GlobalRule; saving: boolean; onChange: (value: GlobalRule) => void }) {
+  const label = `Regra global de ${action.label}`;
   return (
-    <li className="border-b border-line py-3 last:border-b-0">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4">
+    <li className="border-b border-line py-3 last:border-b-0 max-md:px-3">
+      {/* `relative`: no celular o gatilho da folha cobre este bloco (nome e regra), e o toque em qualquer ponto dele abre a escolha. */}
+      <div className="relative flex items-center justify-between gap-3 md:gap-4">
         <div className="min-w-0">
           <p className="text-sm font-medium text-fg [overflow-wrap:anywhere]">{action.label}</p>
           <p className="font-mono text-[13px]/5 text-subtle [overflow-wrap:anywhere]">{action.action}</p>
         </div>
-        <SegmentedControl
-          label={`Regra global de ${action.label}`}
+        <RuleMenu label={label} options={GLOBAL_OPTIONS} value={value} onChange={onChange} disabled={saving} className="max-md:hidden" />
+        <RuleSheet
+          title={action.label}
+          description={`Regra global. ${GLOBAL_HELP}`}
+          label={label}
           options={GLOBAL_OPTIONS}
           value={value}
           onChange={onChange}
           disabled={saving}
-          className="w-full md:w-auto"
+          className="md:hidden"
         />
       </div>
       <BotRuleMarkers action={action} />
@@ -137,7 +149,7 @@ export function ApprovalRulesView() {
     [csrfToken],
   );
 
-  /** "Permitir/Perguntar/Negar/Neutro tudo": uma chamada ao servidor, que aplica numa transação só e devolve a lista inteira. */
+  /** "Permitir/Perguntar/Negar/Regra do agente em tudo": uma chamada ao servidor, que aplica numa transação só e devolve a lista inteira. */
   const changeAll = useCallback(
     async (value: GlobalRule) => {
       setBulk(true);
@@ -194,10 +206,11 @@ export function ApprovalRulesView() {
   return (
     <div className="mx-auto w-full max-w-[760px] px-4 pb-16 md:px-6">
       <h2 className="text-sm font-medium text-fg">Regras globais</h2>
-      <p className="mt-1 text-xs text-subtle">A regra do agente sempre prevalece. Neutro deixa cada agente decidir.</p>
+      <p className="mt-1 text-xs text-subtle">Regra global por ação. {GLOBAL_HELP}</p>
 
       <BulkRuleButtons
         label="Todas as ações"
+        scope="global"
         allowWarning={`As ${actions.length} ações conhecidas passam a ser permitidas sem pedir aprovação, não só as que a busca mostra, e a regra global de cada uma é substituída. Agentes com regra própria continuam seguindo a deles.`}
         disabled={bulk}
         onApply={(value) => void changeAll(value)}
@@ -219,7 +232,7 @@ export function ApprovalRulesView() {
               {group.appName}
             </h3>
             <InternalCategoryNote appSlug={group.appSlug} />
-            <ul className="mt-1">
+            <ul className="mt-1 max-md:mt-1.5 max-md:overflow-hidden max-md:rounded-md max-md:border max-md:border-line max-md:bg-surface">
               {group.actions.map((action) => (
                 <ActionRow
                   key={action.action}

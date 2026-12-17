@@ -13,7 +13,7 @@ import type { CredentialStatus } from '@aion/shared';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { SwitchTrack } from '@/components/ui/switch-track';
+import { Switch } from '@/components/ui/switch-track';
 import { apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { SecretKeyField, type SecretKeyMessages } from './secret-key-field';
@@ -99,23 +99,11 @@ export function WebSearchSettings() {
       ) : (
         <div className="flex flex-col gap-4">
           <section aria-labelledby={`${baseId}-pesquisa`} className="rounded-md border border-line bg-surface grad-sheen p-4 md:p-5">
-            <div className="flex min-h-11 items-center justify-between gap-4">
+            <div className="relative flex min-h-11 items-center justify-between gap-4">
               <h2 id={`${baseId}-pesquisa`} className="text-sm font-medium text-fg">
                 Pesquisa na web
               </h2>
-              {/* `aria-disabled` em vez de `disabled` durante a gravação: o botão desabilitado perderia o foco do teclado no meio de um uso por Espaço. */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={load.enabled}
-                aria-label="Pesquisa na web"
-                aria-busy={saving || undefined}
-                aria-disabled={saving || undefined}
-                onClick={() => void toggle()}
-                className="-mr-1 flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md aria-disabled:opacity-60"
-              >
-                <SwitchTrack on={load.enabled} />
-              </button>
+              <Switch checked={load.enabled} label="Pesquisa na web" busy={saving} disabled={saving} onToggle={() => void toggle()} className="-mr-1" />
             </div>
             <p className="text-xs text-muted">Os agentes podem pesquisar e ler páginas da internet.</p>
             <p className="mt-1 text-xs text-muted">As consultas e as URLs são enviadas à Parallel. Memória, regras e conversas não saem do Aion.</p>

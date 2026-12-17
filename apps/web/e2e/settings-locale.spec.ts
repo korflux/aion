@@ -58,7 +58,7 @@ test('Geral: o padrão, idioma e fuso gravam ao mudar com "Salvo" e persistem se
     await page.context().request.put(`${ORIGIN}/api/settings`, { headers, data: { ...DEFAULTS, ownerName: 'Marco' } });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/bots');
-    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes', exact: true }).click();
     const dialog = page.getByRole('dialog');
     const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
     await nav.getByRole('link', { name: 'Geral', exact: true }).click();
@@ -318,7 +318,7 @@ test('Geral: "Como te chamar" grava ao mudar com "Salvo", o nome inválido é re
     const headers = await restoreDefaults(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/bots');
-    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes', exact: true }).click();
     const dialog = page.getByRole('dialog');
     const nav = dialog.getByRole('navigation', { name: 'Seções de Configurações' });
     await nav.getByRole('link', { name: 'Geral', exact: true }).click();

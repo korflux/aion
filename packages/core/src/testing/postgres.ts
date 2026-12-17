@@ -149,6 +149,10 @@ export async function startTestPostgres(): Promise<TestPostgres> {
     password,
     port,
     persistent: false,
+    // Cluster descartável: sem durabilidade (fsync, commit síncrono, páginas completas), o que tira a espera de disco de cada commit e de cada
+    // `CREATE DATABASE`; nada aqui sobrevive ao processo, então não há o que recuperar de uma queda. `max_connections` acima do padrão (100)
+    // porque cada worker do Vitest abre pools próprios (o mundo das execuções usa até 20 conexões) e a suíte batia em "too many clients".
+    postgresFlags: ['-c', 'fsync=off', '-c', 'synchronous_commit=off', '-c', 'full_page_writes=off', '-c', 'max_connections=500'],
     onLog: () => undefined,
     onError: () => undefined,
   });
@@ -166,16 +170,18 @@ export interface TestDatabase {
 }
 
 /**
- * Cria um banco vazio e único para um arquivo de teste. O banco é sempre UTF8, como o PostgreSQL de produção: o
- * cluster embarcado herda a codificação do SO (WIN1252 no Windows pt-BR), o que recusaria emoji e acentos
- * combinados em texto livre (nome de bot) só nos testes locais. `template0` é o que permite escolher a codificação.
+ * Cria um banco único para um arquivo de teste: vazio por padrão, ou cópia de `template` (o template migrado de
+ * `createMigratedTestDatabase`, em `migrate.ts`). O banco é sempre UTF8, como o PostgreSQL de produção: o cluster
+ * embarcado herda a codificação do SO (WIN1252 no Windows pt-BR), o que recusaria emoji e acentos combinados em texto
+ * livre (nome de bot) só nos testes locais. `template0` é o que permite escolher a codificação; o template migrado já
+ * nasce UTF8 a partir dele.
  */
-export async function createTestDatabase(adminUrl: string): Promise<TestDatabase> {
+export async function createTestDatabase(adminUrl: string, { template = 'template0' }: { template?: string } = {}): Promise<TestDatabase> {
   const name = `aion_test_${randomBytes(6).toString('hex')}`;
   const admin = new pg.Client({ connectionString: adminUrl });
   await admin.connect();
   try {
-    await admin.query(`CREATE DATABASE ${name} TEMPLATE template0 ENCODING 'UTF8'`);
+    await admin.query(`CREATE DATABASE ${name} TEMPLATE ${template} ENCODING 'UTF8'`);
   } finally {
     await admin.end();
   }

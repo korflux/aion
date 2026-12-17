@@ -56,7 +56,7 @@ test('lista origens reais, pagina cinquenta, abre, baixa, exclui e conserva mens
   const scopedQueries: URLSearchParams[] = [];
   const recordScope = (response: import('@playwright/test').Response) => { if (/\/api\/attachments\?/.test(response.url())) scopedQueries.push(new URL(response.url()).searchParams); };
   page.on('response', recordScope);
-  await page.goto(`/bots/${id}`); await page.getByRole('link', { name: 'Arquivos do agente', exact: true }).focus(); await page.keyboard.press('Enter');
+  await page.goto(`/bots/${id}`); await page.getByRole('button', { name: 'Mais', exact: true }).focus(); await page.keyboard.press('Enter'); await page.getByRole('menuitem', { name: 'Arquivos do agente', exact: true }).focus(); await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: `Arquivos de ${uniqueBotName('Arquivos Alfa')}`, exact: true })).toBeVisible();
   await expect(page.getByRole('combobox', { name: 'Origem' })).toHaveCount(0);
   await expect(page.getByRole('list', { name: 'Arquivos anexados' }).locator(':scope > li')).toHaveCount(50);
@@ -69,6 +69,8 @@ test('lista origens reais, pagina cinquenta, abre, baixa, exclui e conserva mens
   await page.evaluate(() => window.dispatchEvent(new Event('focus'))); await expect(page.getByRole('button', { name: 'Carregar mais' })).toBeEnabled();
   expect(scopedQueries.length).toBeGreaterThan(3); expect(scopedQueries.every((query) => !query.has('origin') && query.get('botId') === id)).toBe(true);
   page.off('response', recordScope);
+  // O atalho do editor do agente é só do desktop (no celular os arquivos ficam no perfil, catálogo "Ajustes do agente"); as evidências acima deixam 375 px.
+  await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByRole('link', { name: 'Voltar à conversa' }).click(); await openBotAction(page, 'editar'); await page.getByRole('link', { name: 'Abrir arquivos do agente' }).click();
   await expect(page.getByRole('heading', { name: `Arquivos de ${uniqueBotName('Arquivos Alfa')}`, exact: true })).toBeVisible();
   await page.goto(`/bots/${archived}/arquivos`); await expect(page.getByText('Agente arquivado', { exact: true })).toBeVisible();
@@ -244,7 +246,7 @@ test('arquivos do bot preservam escopo nos erros, foco no último excluído e re
   expect(queries.every((query) => !query.has('origin') && query.get('botId') === id)).toBe(true); await page.unroute(/\/api\/attachments(?:\?.*)?$/);
   const retained = await upload('remover-junto-bot.txt'); const globalBefore = await listed(page, headers);
   expect((await request.post(`${ORIGIN}/api/bots/${id}/archive`, { headers })).status()).toBe(200);
-  await page.goto(`/bots/${id}`); await expect(botActionEntry(page, 'arquivos')).toBeVisible(); await botEvidence(page, 'conversa-arquivada');
+  await page.goto(`/bots/${id}`); await expect(botActionEntry(page)).toBeVisible(); await botEvidence(page, 'conversa-arquivada');
   await openBotAction(page, 'arquivos'); await expect(page.getByRole('checkbox', { name: 'Selecionar remover-junto-bot.txt' })).toBeVisible(); await botEvidence(page, 'bot-retido-arquivado');
   expect((await request.delete(`${ORIGIN}/api/bots/${id}`, { headers, data: { confirmName: name } })).status()).toBe(204);
   expect((await request.get(`${ORIGIN}/api/attachments/${retained}/content`, { headers })).status()).toBe(404);

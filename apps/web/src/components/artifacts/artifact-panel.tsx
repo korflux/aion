@@ -5,11 +5,11 @@
 // editar, salvar, conflito, histórico e compartilhamento são os de sempre, sem lógica duplicada.
 //
 // LAYOUT (container query nomeada `conversation`, posta por `ConversationView` na raiz da conversa): a decisão ao lado x tela cheia é pela largura DA CONVERSA e não pela da janela,
-// porque o painel de seções do shell (264 a 360 px) e a barra de ícones comem largura que o viewport não mostra.
-//   - Conversa estreita (menos de 56 rem, e todo o celular): o painel cobre a conversa inteira (tela cheia na área do conteúdo, sem a barra inferior, que a conversa não tem) e o
+// porque o trilho (64 px) e o painel de agentes (288 px, recolhível) comem largura que o viewport não mostra.
+//   - Conversa estreita (menos de 65,5 rem, a régua do lateral de `ConversationView`, e todo o celular): o painel cobre a conversa inteira (tela cheia na área do conteúdo, sem a barra inferior, que a conversa não tem) e o
 //     controle é o "Voltar" para a conversa. A conversa fica escondida por baixo (`ConversationView` a deixa `invisible`: sai da ordem de foco e da árvore de acessibilidade sem
 //     perder a posição da rolagem).
-//   - Conversa larga (56 rem ou mais): o painel é a coluna da direita, com 44 % da largura (entre 26 e 44 rem), e o controle é "Fechar painel". Cada um dos dois controles existe
+//   - Conversa larga (65,5 rem ou mais): o painel é a coluna da direita, com 520 px (lateral de artefato do catálogo do web), e o controle é "Fechar painel". Cada um dos dois controles existe
 //     só na sua largura (o outro é `display: none`), então o leitor de tela ouve um só.
 // Sem suporte a container query o padrão é a tela cheia, que serve em qualquer largura.
 //
@@ -30,6 +30,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { BotLoading } from '@/components/bots/bot-states';
 import { Button } from '@/components/ui/button';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
+import { focusOrigin } from '@/lib/focus-origin';
 import { ARTIFACT_PARAM, artifactKey, artifactPageHref, KIND_LABEL, parseArtifactKey, type ArtifactLinks, type ArtifactTarget } from './artifact-card';
 
 const DocView = dynamic(() => import('@/components/docs/doc-view').then((module) => module.DocView), { loading: () => <BotLoading label="Carregando doc" /> });
@@ -95,10 +96,10 @@ export function ArtifactPanel({ target, guard, onClose }: { target: ArtifactTarg
 
   // O foco vai para o painel ao abrir (quem navega por teclado ou leitor de tela cai nele) e volta ao que o abriu, o cartão, ao fechar.
   useEffect(() => {
-    const opener = document.activeElement;
+    const opener = focusOrigin();
     panel.current?.focus({ preventScroll: true });
     return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
 
@@ -112,13 +113,13 @@ export function ArtifactPanel({ target, guard, onClose }: { target: ArtifactTarg
       ref={panel}
       aria-label={PANEL_LABEL[target.type]}
       tabIndex={-1}
-      className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col bg-panel grad-panel outline-none @4xl/conversation:static @4xl/conversation:inset-auto @4xl/conversation:z-auto @4xl/conversation:w-[44%] @4xl/conversation:max-w-[44rem] @4xl/conversation:min-w-[26rem] @4xl/conversation:shrink-0 @4xl/conversation:border-l @4xl/conversation:border-line"
+      className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col bg-panel outline-none @[65.5rem]/conversation:static @[65.5rem]/conversation:inset-auto @[65.5rem]/conversation:z-auto @[65.5rem]/conversation:w-[520px] @[65.5rem]/conversation:shrink-0 @[65.5rem]/conversation:border-l @[65.5rem]/conversation:border-line"
     >
-      <header className="flex h-[52px] shrink-0 items-center gap-1 border-b border-line px-3">
-        <Button variant="ghost" size="icon" aria-label="Voltar" className="-ml-2 @4xl/conversation:hidden" onClick={close}>
+      <header className="flex h-12 md:h-[52px] shrink-0 items-center gap-1 border-b border-line px-3">
+        <Button variant="ghost" size="icon" aria-label="Voltar" className="-ml-2 @[65.5rem]/conversation:hidden" onClick={close}>
           <ArrowLeft className="size-[18px]" strokeWidth={1.5} aria-hidden />
         </Button>
-        <Button variant="ghost" size="icon" aria-label="Fechar painel" className="-ml-2 hidden @4xl/conversation:inline-flex" onClick={close}>
+        <Button variant="ghost" size="icon" aria-label="Fechar painel" className="-ml-2 hidden @[65.5rem]/conversation:inline-flex" onClick={close}>
           <X className="size-[18px]" strokeWidth={1.5} aria-hidden />
         </Button>
         <p className="min-w-0 flex-1 truncate px-1 text-sm font-medium text-muted">{KIND_LABEL[target.type]}</p>

@@ -110,7 +110,8 @@ function render(bot: Bot, state: Partial<ConversationState> = {}, openArtifact: 
 }
 
 /** A legenda do cartão que começa pelo ícone de 14 px (`lucide`): o cartão sem Faísca. Com a Faísca, a legenda é só o título. */
-const LEGEND_ICON = /<p class="mb-1 flex items-center gap-1\.5 text-xs font-medium text-muted"><svg[^>]*class="lucide /;
+// O título do cartão cresce para 14/600 só no celular (`max-md:`); no desktop segue em 12 e neutro.
+const LEGEND_ICON = /<p class="mb-1 flex items-center gap-1\.5 text-xs font-medium max-md:text-sm max-md:font-semibold text-muted"><svg[^>]*class="lucide /;
 
 /** A legenda da linha discreta (`SystemLine`, phase 18): o ícone de 16 px e o título, sem a moldura do cartão. */
 const LINE_ICON = /<section aria-label="[^"]*" class="w-full text-sm text-muted"><div class="flex[^"]*"><p class="flex min-w-0 items-center gap-2 text-sm[^"]*"><svg[^>]*class="lucide /;
@@ -327,7 +328,7 @@ describe('resposta do bot sem balão nem Faísca ao lado (phase 18, UI-07; A4 e 
   it('a mensagem do dono continua em balão alinhado à direita (A5)', () => {
     const html = render(BOT, { items: [userMessage('Minha pergunta'), answerMessage('Resposta.')] });
     expect(html).toMatch(/message-group flex flex-col items-end/);
-    expect(html).toMatch(/<div id="message-\d+" class="max-w-\[88%\][^"]*rounded-lg bg-surface[^"]*">Minha pergunta</);
+    expect(html).toMatch(/<div id="message-\d+" class="max-w-\[85%\][^"]*rounded-lg bg-surface[^"]*">Minha pergunta</);
   });
 });
 
@@ -676,10 +677,10 @@ describe('painel do artefato (phase 14, passo 7; A5, A6, A7)', () => {
   it('no celular o painel é a tela cheia com "Voltar"; ao lado da conversa o mesmo controle é "Fechar painel" (um só aparece em cada largura, pela largura da conversa)', () => {
     const html = panel(PLANO);
     // Voltar: visível por padrão (conversa estreita) e some quando a conversa é larga o bastante para o painel caber ao lado.
-    expect(tagOf(html, 'Voltar')).toContain('@4xl/conversation:hidden');
+    expect(tagOf(html, 'Voltar')).toContain('@[65.5rem]/conversation:hidden');
     // Fechar painel: escondido por padrão e visível só com a conversa larga.
-    expect(tagOf(html, 'Fechar painel')).toMatch(/class="[^"]*\bhidden\b[^"]*@4xl\/conversation:inline-flex/);
+    expect(tagOf(html, 'Fechar painel')).toMatch(/class="[^"]*\bhidden\b[^"]*@\[65\.5rem\]\/conversation:inline-flex/);
     // Estreita, o painel cobre a conversa (absoluto sobre ela); larga, ocupa a própria coluna.
-    expect(html).toMatch(/<aside[^>]*class="[^"]*\babsolute\b[^"]*@4xl\/conversation:static/);
+    expect(html).toMatch(/<aside[^>]*class="[^"]*\babsolute\b[^"]*@\[65\.5rem\]\/conversation:static/);
   });
 });

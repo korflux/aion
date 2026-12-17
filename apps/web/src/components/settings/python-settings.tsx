@@ -13,8 +13,8 @@ import { Button } from '@/components/ui/button';
 import { fetchPythonStatus } from './settings-api';
 import { StatusBadge, type BadgeTone } from './status-badge';
 
-/** Selo e texto de apoio de cada estado (textos do design). */
-const STATES: Record<PythonStatus['status'], { tone: BadgeTone; badge: string; text: string }> = {
+/** Selo e texto de apoio de cada estado (textos do design). Fonte única do selo: a lista-resumo de Conexões no celular (`connections-settings.tsx`) usa o mesmo. */
+export const PYTHON_STATES: Record<PythonStatus['status'], { tone: BadgeTone; badge: string; text: string }> = {
   available: {
     tone: 'success',
     badge: 'Disponível',
@@ -63,7 +63,7 @@ export function PythonSettings() {
     };
   }, [attempt]);
 
-  const state = load.status === 'ready' ? STATES[load.python] : null;
+  const state = load.status === 'ready' ? PYTHON_STATES[load.python] : null;
   return (
     <>
       {load.status === 'error' ? (

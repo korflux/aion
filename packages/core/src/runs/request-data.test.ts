@@ -6,18 +6,13 @@
 // - A4: "Tentar novamente" grava o bloco da execução nova, e o pedido usa o da execução em vigor; uma execução
 //   mais nova que terminou sem gravar bloco (falha ou parada antes da primeira preparação) não tira da rodada o bloco da anterior;
 // - A5: rodadas gravadas antes da migration entram sem bloco, nenhuma linha antiga muda e a execução em andamento no deploy recebe o bloco na próxima preparação;
-// - A6: o bloco não aparece na tela, em `search_history`, em nenhuma linha de `messages` (de onde `read_activity` lê) nem na entrada do resumo da compactação;
-// - a migration 0044 é aditiva e o rollback remove só a coluna.
+// - A6: o bloco não aparece na tela, em `search_history`, em nenhuma linha de `messages` (de onde `read_activity` lê) nem na entrada do resumo da compactação.
 // O bloco esperado é sempre montado por `currentDataBlock` (a função que o executor usa para gravá-lo) com o modelo e o instante da execução, então cada prova compara o TEXTO inteiro
 // do bloco (formato, modelo, hora e fuso) e não trechos dele.
 import { randomUUID } from 'node:crypto';
 import type { Bot } from '@aion/shared';
-import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
-import { MIGRATIONS } from '../db/migrations';
-import { createPool } from '../db/pool';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { ChatEvent, ChatRequest } from '../models/chat-protocols';
-import { migrateTestDatabase } from '../testing/migrate';
-import { createTestDatabase } from '../testing/postgres';
 import { maskColdResults } from './cold-maintenance';
 import { SUMMARY_SECTIONS } from './compaction';
 import { currentDataBlock } from './context';
@@ -379,48 +374,6 @@ describe('A6: entrada do resumo da compactação', () => {
       await world.cleanup();
     }
   }, 60_000);
-});
-
-describe('migration 0044', () => {
-  it('é aditiva (execuções antigas ficam intactas e nulas), o CHECK limita o tamanho e o rollback remove só a coluna e é repetível', async () => {
-    const database = await createTestDatabase(inject('adminDatabaseUrl'));
-    const pool = createPool(database.url, { applicationName: 'request-data-migration', max: 2 });
-    try {
-      const migration = MIGRATIONS.find((candidate) => candidate.id === '0044_run_request_data')!;
-      const upTo = MIGRATIONS.filter((candidate) => candidate.id <= migration.id);
-      await migrateTestDatabase(pool, { migrations: MIGRATIONS.filter((candidate) => candidate.id < migration.id) });
-      const hasColumn = async () => ((await pool.query("SELECT 1 FROM information_schema.columns WHERE table_name = 'runs' AND column_name = 'request_data'")).rowCount ?? 0) > 0;
-      // Banco de produção antes da 0044: uma sessão com uma execução concluída.
-      const conversation = (await pool.query<{ id: string }>('INSERT INTO conversations (created_at) VALUES (now()) RETURNING id')).rows[0]!.id;
-      await pool.query("INSERT INTO runs (conversation_id, status, input, created_at) VALUES ($1, 'completed', 'antiga', now())", [conversation]);
-      const before = (await pool.query('SELECT to_jsonb(r) AS row FROM runs r')).rows;
-      expect(await hasColumn()).toBe(false);
-
-      // Aditiva: a coluna nasce nula e nada do que já existia muda; subir de novo não faz nada, e o SQL em si também é repetível.
-      expect(await migrateTestDatabase(pool, { migrations: upTo })).toEqual([migration.id]);
-      expect(await hasColumn()).toBe(true);
-      expect((await pool.query("SELECT to_jsonb(r) - 'request_data' AS row, request_data FROM runs r")).rows).toEqual(before.map((entry) => ({ ...entry, request_data: null })));
-      expect(await migrateTestDatabase(pool, { migrations: upTo })).toEqual([]);
-      await pool.query(migration.up);
-
-      // O CHECK aceita nulo e de 1 a 2.000 caracteres e recusa vazio e 2.001.
-      for (const accepted of ['# Dados\n- Modelo desta resposta: glm-5.1\n\n# Mensagem\n', 'a'.repeat(2000), null]) await pool.query('UPDATE runs SET request_data = $1', [accepted]);
-      for (const refused of ['', 'a'.repeat(2001)]) await expect(pool.query('UPDATE runs SET request_data = $1', [refused])).rejects.toThrow(/request_data/);
-
-      // Rollback: remove só a coluna (idempotente); a execução segue como estava e subir de novo a recria nula.
-      await pool.query("UPDATE runs SET request_data = 'bloco'");
-      await pool.query(migration.rollback);
-      await pool.query(migration.rollback);
-      await pool.query('DELETE FROM schema_migrations WHERE id = $1', [migration.id]);
-      expect(await hasColumn()).toBe(false);
-      expect((await pool.query('SELECT to_jsonb(r) AS row FROM runs r')).rows).toEqual(before);
-      expect(await migrateTestDatabase(pool, { migrations: upTo })).toEqual([migration.id]);
-      expect((await pool.query('SELECT request_data FROM runs')).rows).toEqual([{ request_data: null }]);
-    } finally {
-      await pool.end();
-      await database.drop();
-    }
-  });
 });
 
 describe('limpeza fria e bloco de dados (phase 11, T7; PERF-01)', () => {

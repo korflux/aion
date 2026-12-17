@@ -1,7 +1,7 @@
 // Provas de serialização usadas pelos construtores, sem calcular valores de fórmula no navegador.
 import { tableFormulaSchema, tableQueryDefinitionSchema, type DataTable, type FormulaNode, type TableColumn, type TableFilter } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
-import { filterOperators, formulaSize, moveItem, operationNode, queryDefinition, serializeFormula } from './configuration';
+import { filterColumnNames, filterOperators, formulaSize, moveItem, operationNode, queryDefinition, serializeFormula, sortSummary, withColumnCondition } from './configuration';
 import { changeColumnType } from './structure-editor';
 import { presentFilter, serializeFilter } from './view-editor';
 
@@ -37,5 +37,23 @@ describe('tables configuração visual', () => {
     expect(changeColumnType({ ...datetime, type: 'money', currency: 'BRL' }, 'number')).toEqual({ id, name: datetime.name, type: 'number' });
     const view = { id, version: 2, name: 'Salva', columns: [number.id, id], filter: null };
     expect(tableQueryDefinitionSchema.parse(queryDefinition(view))).toEqual({ columns: view.columns, filter: null });
+  });
+  it('chip de filtro do celular acrescenta a condição só quando não muda o sentido nem passa do limite', () => {
+    expect(withColumnCondition(null, number)).toEqual({ op: 'and', filters: [{ op: 'empty', columnId: number.id }] });
+    const and: TableFilter = { op: 'and', filters: [{ op: 'gte', columnId: id, value: '2026-10-10T15:30:00.120Z' }] };
+    expect(withColumnCondition(and, number)).toEqual({ op: 'and', filters: [...and.filters, { op: 'empty', columnId: number.id }] });
+    // Coluna já filtrada, raiz "qualquer condição", predicado solto e 20 condições ficam como estão.
+    expect(withColumnCondition(and, datetime)).toBe(and);
+    const or: TableFilter = { op: 'or', filters: [{ op: 'empty', columnId: id }] };
+    expect(withColumnCondition(or, number)).toBe(or);
+    const single: TableFilter = { op: 'empty', columnId: id };
+    expect(withColumnCondition(single, number)).toBe(single);
+    const full: TableFilter = { op: 'and', filters: Array.from({ length: 20 }, () => ({ op: 'empty', columnId: id }) as TableFilter) };
+    expect(withColumnCondition(full, number)).toBe(full);
+    expect(tableQueryDefinitionSchema.safeParse({ filter: withColumnCondition(and, number) }).success).toBe(true);
+    const named = [datetime, { ...number, name: 'Quantidade' }];
+    expect(filterColumnNames(withColumnCondition(and, number), named)).toEqual(['Entrega', 'Quantidade']);
+    expect(sortSummary([{ columnId: number.id, direction: 'desc' }, { columnId: 'removida', direction: 'asc' }], named)).toBe('Quantidade, decrescente · Coluna removida, crescente');
+    expect(sortSummary(undefined, named)).toBe('');
   });
 });

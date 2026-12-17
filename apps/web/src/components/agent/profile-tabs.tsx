@@ -3,7 +3,7 @@
 // As quatro abas do perfil do agente (`profile-panel.tsx`), cada uma lida só quando é aberta e sem nada novo no servidor além das rotas do passo 4:
 //  - Tarefas: as tarefas programadas do agente (o store de rotinas, recortado pelo agente) e o feed "Hoje" (A8): as execuções do agente desde a meia-noite no fuso
 //    do dono, relidas quando o estado do agente muda.
-//  - Aprovações: as pendentes do agente com Aprovar e Recusar (a mesma rota do cartão da conversa) e o histórico das resolvidas (A7), paginado.
+//  - Aprovações: as pendentes do agente com "Permitir uma vez" e "Negar" (a mesma rota do cartão da conversa) e o histórico das resolvidas (A7), paginado.
 //  - Biblioteca: os itens mais recentes da Biblioteca do agente; doc e tabela abrem no painel de artefato da conversa (ou na página própria, no celular).
 //  - Alma: os cartões da Alma e da memória e "Aprendeu recentemente" (A3), as últimas versões da Alma gravadas pelo próprio agente; a mais recente, se ainda é a
 //    vigente, tem Desfazer (restaura a versão anterior como versão nova). Versões mais antigas não têm Desfazer: desfazê-las levaria junto o que veio depois.
@@ -19,26 +19,20 @@ import {
   type BotSummary,
   type LibraryItem,
   type MemoryView,
-  type PendingActivity,
   type RecentActivity,
 } from '@aion/shared';
 import { CalendarClock, Check, ChevronRight, FileText, Image as ImageIcon, Layers, Paperclip, Plus, Table2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { toast } from 'sonner';
 import { conversationHref, originLabel } from '@/components/activities/activities-state';
-import { respondApproval } from '@/components/approvals/approvals-api';
-import { formatExpiry } from '@/components/approvals/approvals-state';
-import { notifyApprovalsChanged } from '@/components/approvals/pending-approvals';
+import { PendingApprovalItem } from '@/components/approvals/pending-approval-item';
 import { fetchMemory } from '@/components/memory/memory-api';
 import { useRoutines } from '@/components/routines/routines-store';
 import { useAppSettings } from '@/components/settings/settings-provider';
-import { Button } from '@/components/ui/button';
+import { Button, FLOATING_BUTTON_MOBILE } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { browserTimeZone, formatNextRun, formatRelativeTime, formatTimeInZone, startOfDayInZone } from '@/lib/format';
-import { useSession } from '@/lib/session-context';
-import { useNow } from '@/lib/use-now';
 import { fetchAgentActivities, fetchApprovalHistory, fetchLibrary, fetchSoulAutolearn } from './agent-api';
 import { SoulLearnings } from './soul-learnings';
 import { useSettingsHref } from '@/components/settings/use-settings-href';
@@ -73,7 +67,7 @@ function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactN
   return (
     <div className="flex items-baseline justify-between gap-2">
       <h3 className="text-sm font-semibold text-fg">{children}</h3>
-      {aside ? <span className="text-xs text-muted">{aside}</span> : null}
+      {aside ? <span className="flex items-baseline text-xs text-muted">{aside}</span> : null}
     </div>
   );
 }
@@ -130,7 +124,17 @@ function TasksPane({ bot, runState }: { bot: Bot; runState: BotSummary['runState
   return (
     <>
       <section aria-labelledby="perfil-tarefas" className="flex flex-col gap-1">
-        <SectionTitle aside={active > 0 ? `${active} ${active === 1 ? 'ativa' : 'ativas'}` : undefined}>
+        <SectionTitle
+          aside={
+            <>
+              {active > 0 ? `${active} ${active === 1 ? 'ativa' : 'ativas'}` : null}
+              {/* "+ Nova tarefa" no título da seção no desktop (catálogo do web, "Perfil: Tarefas"); no celular é o botão flutuante abaixo. */}
+              <Link href={`/bots/${bot.id}/tarefas/nova`} aria-label="Nova tarefa programada" className="ml-3 font-medium text-link hover:underline max-md:hidden">
+                + Nova tarefa
+              </Link>
+            </>
+          }
+        >
           <span id="perfil-tarefas">Tarefas programadas</span>
         </SectionTitle>
         {status === 'ready' || mine.length > 0 ? (
@@ -152,10 +156,11 @@ function TasksPane({ bot, runState }: { bot: Bot; runState: BotSummary['runState
         ) : (
           <p role="status" className="text-sm text-muted">{status === 'error' ? 'Não foi possível carregar as tarefas.' : 'Carregando tarefas…'}</p>
         )}
-        <Button asChild variant="ghost" size="sm" className="self-start">
-          <Link href={`/bots/${bot.id}/tarefas/nova`}>
+        {/* No celular, o botão flutuante "Tarefa" do canto (passo 5 do plano do celular); no desktop a porta é o "+ Nova tarefa" do título. */}
+        <Button asChild variant="primary" className={cn('md:hidden', FLOATING_BUTTON_MOBILE)}>
+          <Link href={`/bots/${bot.id}/tarefas/nova`} aria-label="Nova tarefa programada">
             <Plus className="size-4" strokeWidth={1.5} aria-hidden />
-            Nova tarefa programada
+            <span aria-hidden>Tarefa</span>
           </Link>
         </Button>
       </section>
@@ -233,7 +238,7 @@ function ApprovalsPane({ bot, runState }: { bot: Bot; runState: BotSummary['runS
           pending.data.pending.length > 0 ? (
             <ul className="flex flex-col gap-2">
               {pending.data.pending.map((item) => (
-                <PendingApproval key={item.approvalId} bot={bot} item={item} onDone={refresh} />
+                <PendingApprovalItem key={item.approvalId} item={item} onDone={refresh} />
               ))}
             </ul>
           ) : (
@@ -285,46 +290,6 @@ function ApprovalsPane({ bot, runState }: { bot: Bot; runState: BotSummary['runS
   );
 }
 
-/** Pendência do agente com Aprovar (uma vez) e Recusar, pela mesma rota do cartão da conversa; "Sempre" fica no cartão, onde a ação inteira está à vista. */
-function PendingApproval({ bot, item, onDone }: { bot: Bot; item: PendingActivity; onDone: () => void }) {
-  const { csrfToken } = useSession();
-  const now = useNow(30_000);
-  const [busy, setBusy] = useState(false);
-  async function respond(decision: 'allow_once' | 'deny') {
-    setBusy(true);
-    try {
-      await respondApproval(item.approvalId, decision, csrfToken);
-      notifyApprovalsChanged();
-      onDone();
-    } catch (error) {
-      toast.error(apiErrorMessage(error));
-      setBusy(false);
-    }
-  }
-  const detail = [item.accountLabel, item.docTitle ? `Doc "${item.docTitle}"` : undefined, formatExpiry(item.expiresAt, now)].filter(Boolean).join(' · ');
-  return (
-    <li className="flex flex-col gap-2 rounded-md border border-line bg-surface p-3">
-      <div className="min-w-0">
-        <p className="text-sm font-medium text-fg">{item.actionLabel}</p>
-        <p className="text-xs text-muted">{detail}</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => void respond('allow_once')}>
-          Aprovar
-        </Button>
-        <Button size="sm" disabled={busy} onClick={() => void respond('deny')}>
-          Recusar
-        </Button>
-        {item.messageId !== null ? (
-          <Link href={`/bots/${bot.id}?mensagem=${item.messageId}`} className="ml-auto text-xs font-medium text-info underline-offset-4 hover:underline">
-            Ver na conversa
-          </Link>
-        ) : null}
-      </div>
-    </li>
-  );
-}
-
 // ---- Biblioteca ----
 
 /** Quantos itens a aba mostra; a lista inteira, com busca e filtros, é a página da Biblioteca. */
@@ -368,9 +333,16 @@ function LibraryPane({ bot, artifactHref }: { bot: Bot; artifactHref: (target: {
           <p className="text-sm text-muted">A Biblioteca de {bot.name} está vazia.</p>
         )
       ) : null}
-      <Button asChild size="sm" className="self-start">
-        <Link href={`/bots/${bot.id}/biblioteca`}>Abrir a Biblioteca</Link>
-      </Button>
+      {/* "Arquivos da conversa" é a lista de todos os anexos do agente, inclusive os pendentes; no celular é a única porta fixa para ela, desde que o cabeçalho da conversa
+          trocou os atalhos pela folha do perfil (M2 do plano do celular). */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button asChild size="sm">
+          <Link href={`/bots/${bot.id}/biblioteca`}>Abrir a Biblioteca</Link>
+        </Button>
+        <Button asChild size="sm" variant="ghost">
+          <Link href={`/bots/${bot.id}/arquivos`}>Arquivos da conversa</Link>
+        </Button>
+      </div>
     </section>
   );
 }

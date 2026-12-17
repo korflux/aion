@@ -29,7 +29,7 @@ export function AttachmentChips({ attachments, busy }: AttachmentChipsProps) {
           <button type="button" disabled={busy} aria-label={`Remover ${item.file.name}`} onClick={() => attachments.remove(item.key)} className={item.image ? 'absolute right-0 top-0 z-10 flex size-8 items-center justify-center rounded-full text-fg' : 'flex size-8 shrink-0 items-center justify-center rounded-md'}><X className={item.image ? 'size-5 rounded-full bg-app/80 p-1' : 'size-3'} aria-hidden /></button>
         </div>)}
       </div> : null}
-      {attachments.notice ? <div className="text-xs text-danger"><p role="alert">{attachments.notice}</p>{attachments.items.filter((item) => item.status === 'error').map((item) => <button key={item.key} type="button" disabled={busy} aria-label={`Tentar novamente ${item.file.name}`} onClick={() => attachments.retry(item.key)} className="mr-2 rounded-sm py-1 text-xs underline">Tentar novamente</button>)}</div> : loadingMessage ? <p role="status" className="text-xs text-muted">{loadingMessage}</p> : null}
+      {attachments.notice ? <div className="text-xs text-danger"><p role="alert">{attachments.notice}</p>{attachments.items.filter((item) => item.status === 'error').map((item) => <button key={item.key} type="button" disabled={busy} aria-label={`Tentar novamente ${item.file.name}`} onClick={() => attachments.retry(item.key)} className="mr-2 rounded-md py-1 text-xs underline">Tentar novamente</button>)}</div> : loadingMessage ? <p role="status" className="text-xs text-muted">{loadingMessage}</p> : null}
     </>
   );
 }

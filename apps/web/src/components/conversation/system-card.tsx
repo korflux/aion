@@ -90,7 +90,7 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
       );
     case 'run_limit':
       return (
-        <SystemCard icon={Gauge} title={card.continuation?.automatic ? `Continuação automática ${card.continuation.count}/3` : "Limite atingido"} tone="warning" bot={bot} faiscaState="error" actions={card.limit === 'tokens' && !card.continuation?.automatic && onRetry ? <Button variant="secondary" size="sm" onClick={onRetry}>Continuar</Button> : null}>
+        <SystemCard icon={Gauge} title={card.continuation?.automatic ? `Continuação automática ${card.continuation.count}/3` : "Limite atingido"} tone="warning" bot={bot} faiscaState="error" actions={card.limit === 'tokens' && !card.continuation?.automatic && onRetry ? <Button variant="primary" size="sm" onClick={onRetry}>Continuar</Button> : null}>
           <p>{card.continuation?.automatic ? 'O Aion retomou esta etapa automaticamente. O trecho anterior ficou incompleto e as ações confirmadas foram preservadas.' : card.limit === 'steps' ? 'O limite de chamadas de ferramenta desta execução foi atingido.' : card.limit === 'tokens' ? 'A resposta atingiu o limite de saída do modelo e está incompleta. Continuar preserva as ações já concluídas.' : 'O limite de tempo ativo desta execução foi atingido.'}</p>
           <CompletedSteps steps={card.steps} />
         </SystemCard>
@@ -134,7 +134,7 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
           faiscaState="error"
           actions={
             onRetry ? (
-              <Button variant="secondary" size="sm" onClick={onRetry}>
+              <Button variant="primary" size="sm" onClick={onRetry}>
                 Tentar novamente
               </Button>
             ) : null

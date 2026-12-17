@@ -14,12 +14,12 @@ import type { Bot, BotCreate } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from 'vitest';
 import { queueContextMaintenance } from '../conversation/run-queue';
 import { createLegacyChatSession } from '../testing/legacy-chat-approval';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, withTransaction, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { PushService } from '../push/service';
 import { createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { firstPlainLine } from './preview';
 import { BotService, nameKeyOf, type ModelSelectionValidator } from './service';
 
@@ -74,9 +74,8 @@ const auditRows = async () =>
   )).rows;
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'bots-test', max: 6 });
-  await migrateTestDatabase(pool);
   service = new BotService({ pool, models, now: () => now });
 });
 
@@ -182,10 +181,9 @@ describe('jornada de um bot: criar, nome único, editar, arquivar e desarquivar'
   });
 
   it('lista em ordem alfabética sem diferenciar maiúsculas, com ativos e arquivados juntos', async () => {
-    const db = await createTestDatabase(inject('adminDatabaseUrl'));
+    const db = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
     const isolated = createPool(db.url, { applicationName: 'bots-test-list', max: 2 });
     try {
-      await migrateTestDatabase(isolated);
       const svc = new BotService({ pool: isolated, models, now: () => now });
       const [charlie, , bravo] = [
         await svc.create(input('charlie', { color: '#F87171' }), ORIGIN),

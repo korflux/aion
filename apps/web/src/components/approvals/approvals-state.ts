@@ -1,6 +1,7 @@
 // Funções puras da tela Aprovações e do cartão de aprovação (sem React): filtro e agrupamento das ações por app, e o texto do tempo
 // restante. Separadas dos componentes para serem provadas por teste unitário e reutilizadas pela tela e pelo editor do bot.
 import type { ActionRuleView } from '@aion/shared';
+import { foldText as fold } from '@/lib/format';
 
 /** Ações de um mesmo app, na ordem em que o servidor as entrega (app e nome da ação). */
 export interface AppGroup {
@@ -8,9 +9,6 @@ export interface AppGroup {
   appName: string;
   actions: ActionRuleView[];
 }
-
-/** Texto sem acentos e em minúsculas, para a busca ignorar maiúsculas e acentuação ("e-mail" acha "E-MAIL"). */
-const fold = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Ações cujo nome legível, slug ou app contêm todas as palavras digitadas. Busca vazia devolve tudo. */
 export function filterActions(actions: readonly ActionRuleView[], query: string): ActionRuleView[] {

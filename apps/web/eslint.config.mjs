@@ -9,7 +9,7 @@ export default defineConfig(
   ...nextVitals,
   ...nextTypescript,
   // As duas saídas geradas têm a mesma exclusão; todas as regras continuam valendo para código e testes.
-  globalIgnores(['.next/**', '.next-e2e/**', 'next-env.d.ts', 'playwright-report/**', 'test-results/**']),
+  globalIgnores(['.next/**', '.next-e2e*/**', 'next-env.d.ts', 'playwright-report/**', 'test-results/**']),
   {
     rules: {
       '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],

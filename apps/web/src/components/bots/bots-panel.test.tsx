@@ -1,5 +1,6 @@
-// Prova da lista de bots de uma linha (phase 18, A25): o HTML de `BotsPanel` no servidor, com o store trocado por bots fixos. Cada bot é UM link com a Faísca, o nome e a bolinha de não
-// lido; o texto de estado só fica à vista com o bot aguardando ou com erro, e nos demais estados é só do leitor de tela (`sr-only`). O desenho em 1440 e 375 px e o ao vivo são do E2E
+// Prova da lista do painel de agentes (phase 18, A25; W2 do plano do web): o HTML de `BotsPanel` no servidor, com o store trocado por bots fixos. Cada bot é UM link (`AgentRow`) com a
+// Faísca, o nome, a prévia e a bolinha de não lido; o estado só fica à vista trabalhando, aguardando ou com erro (no desktop abrindo a segunda linha, como no catálogo do
+// web; no celular, num selo), e nos demais estados o texto é só do leitor de tela (`sr-only`). O desenho em 1440 e 375 px e o ao vivo são do E2E
 // (`e2e/bots.spec.ts`). Renderização no servidor, sem DOM.
 import type { BotSummary } from '@aion/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -10,7 +11,7 @@ const state = vi.hoisted(() => ({ bots: [] as unknown[] }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/bots/zz' }));
 vi.mock('./bots-store', async (importOriginal) => ({ ...(await importOriginal<typeof import('./bots-store')>()), useLiveBots: () => ({ status: 'ready', bots: state.bots }) }));
 
-const bot = (id: string, name: string, runState: BotSummary['runState'], color: string): BotSummary => ({ id, name, color, runState, archivedAt: null, unread: false, preview: '' }) as unknown as BotSummary;
+const bot = (id: string, name: string, runState: BotSummary['runState'], color: string): BotSummary => ({ id, name, color, runState, archivedAt: null, unread: false, preview: `Prévia de ${name}` }) as unknown as BotSummary;
 
 describe('lista de bots (A25)', () => {
   state.bots = [bot('1', 'Ocioso', 'idle', '#4ADE80'), bot('2', 'Trabalhador', 'working', '#60A5FA'), bot('3', 'Aguardador', 'waiting', '#FB923C'), bot('4', 'Falhou', 'error', '#F87171'), bot('5', 'Concluiu', 'done', '#FBBF24')];
@@ -26,21 +27,28 @@ describe('lista de bots (A25)', () => {
     expect(rows[0]).toContain('>Ocioso<');
   });
 
-  it('o estado de atenção vai para uma segunda linha abaixo do nome, que fica inteiro; sem atenção a linha segue única', () => {
-    // Nome e estado são irmãos numa coluna (`flex-col`): o estado não divide a linha com o nome, então não o trunca.
-    const stacked = (row: string, name: string, text: string) => new RegExp(`flex-col"><span class="truncate[^"]*">${name}</span><span class="[^"]*text-xs/4[^"]*">${text}</span>`).test(row);
-    expect(stacked(rows[2] ?? '', 'Aguardador', 'Aguardando aprovação')).toBe(true);
-    expect(stacked(rows[3] ?? '', 'Falhou', 'Última execução falhou')).toBe(true);
-    expect(rows[0]).not.toContain('text-xs/4');
+  it('o nome e a prévia ficam em duas linhas, uma sobre a outra, e o nome não divide a linha com o estado', () => {
+    // Nome e prévia são irmãos numa coluna (`flex-col`), cada um com reticências; no desktop o estado abre a linha da prévia, e o selo do celular fica fora dela.
+    for (const [index, name, state] of [[2, 'Aguardador', 'Aguardando aprovação'], [3, 'Falhou', 'Última execução falhou']] as const) {
+      expect(rows[index]).toMatch(
+        new RegExp(`flex-col"><span class="truncate[^"]*">${name}</span><span class="truncate[^"]*"><span class="max-md:hidden"><span class="[^"]*">${state}</span><span aria-hidden="true"> · </span></span>Prévia de ${name}</span></span>`),
+      );
+    }
+    expect(rows[0]).toMatch(/flex-col"><span class="truncate[^"]*">[^<]+<\/span><span class="truncate[^"]*">Prévia de [^<]+<\/span><\/span>/);
   });
 
-  it('o texto de estado fica à vista só quando o bot aguarda o dono ou está com erro; nos outros é só do leitor de tela', () => {
-    const visibleState = (row: string, text: string) => new RegExp(`<span class="(?![^"]*sr-only)[^"]*">${text}</span>`).test(row);
-    expect(visibleState(rows[2] ?? '', 'Aguardando aprovação')).toBe(true);
-    expect(visibleState(rows[3] ?? '', 'Última execução falhou')).toBe(true);
-    for (const [index, text] of [[0, 'Livre'], [1, 'Trabalhando…'], [4, 'Concluiu agora']] as const) {
-      expect(visibleState(rows[index] ?? '', text), text).toBe(false);
+  it('no desktop o estado de exceção abre a segunda linha na cor dele; no celular é um selo, só abaixo de 768 px', () => {
+    const line = (row: string, text: string, tone: string) => new RegExp(`<span class="max-md:hidden"><span class="${tone}">${text}</span>`).test(row);
+    expect(line(rows[1] ?? '', 'Trabalhando…', 'text-fg'), 'Trabalhando').toBe(true);
+    expect(line(rows[2] ?? '', 'Aguardando aprovação', 'text-warning'), 'Aguardando').toBe(true);
+    expect(line(rows[3] ?? '', 'Última execução falhou', 'text-danger'), 'Erro').toBe(true);
+    const badge = (row: string, text: string) => new RegExp(`<span class="[^"]*md:hidden[^"]*"><span class="(?![^"]*sr-only)[^"]*">(?:<span[^>]*></span>)?${text}</span>`).test(row);
+    expect(badge(rows[1] ?? '', 'Trabalhando'), 'Trabalhando').toBe(true);
+    expect(badge(rows[2] ?? '', 'Aguardando'), 'Aguardando').toBe(true);
+    expect(badge(rows[3] ?? '', 'Erro'), 'Erro').toBe(true);
+    for (const [index, text] of [[0, 'Livre'], [4, 'Concluiu agora']] as const) {
       expect(new RegExp(`<span class="[^"]*sr-only[^"]*">${text}</span>`).test(rows[index] ?? ''), text).toBe(true);
+      expect(rows[index], text).not.toMatch(/Trabalhando|Aguardando|Erro/);
     }
   });
 });

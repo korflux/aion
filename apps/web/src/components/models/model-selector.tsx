@@ -8,6 +8,7 @@
 // - chips "Todos", "Anthropic" e "OpenCode Go" abaixo da busca (só com mais de um provedor na lista) que filtram tudo por provedor;
 // - em "Todos": Favoritos, Recentes (5) e um grupo por provedor, recolhível, com o contador de modelos; Favoritos e Recentes mostram o nome completo ("anthropic/Claude Haiku 5.5") e os grupos,
 //   o nome sem o prefixo. Cada linha tem o NOME numa linha só dele (quebra em vez de cortar, em 340 px e em 375 px) e, embaixo, o preço, os selos "Visão" e "Effort" e o selo do teste;
+//   no celular a linha tem no mínimo 48 px, a opção de folha do catálogo ("Conversa: modelo");
 // - com texto na busca vem uma lista só, de todos os provedores, e cada resultado mostra o provedor;
 // - modelo oculto em Conexões sai das escolhas novas e só aparece, com o selo "Oculto", quando é a escolha atual (A9); modelo da Anthropic com o saldo esgotado aparece "Indisponível" e não
 //   se escolhe até uma chamada passar (A21).
@@ -26,7 +27,7 @@
 import { MODEL_TEST_REASON_MESSAGES, localModelId, providerOfModel, type EffortLevel, type ModelEntry, type ModelProvider } from '@aion/shared';
 import { Check, ChevronDown, LoaderCircle, MoreHorizontal, Star, X } from 'lucide-react';
 import Link from 'next/link';
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { StatusBadge } from '@/components/settings/status-badge';
 import { BottomSheet, BottomSheetClose, BottomSheetContent, BottomSheetTrigger } from '@/components/ui/bottom-sheet';
@@ -109,7 +110,7 @@ function ModelRow({ row, label, provider, reasonId, selected, tabbable, testing,
   const refuse = unavailable && !selected;
 
   return (
-    <li className="rounded-sm hover:bg-surface-hover" onKeyDown={onKeyDown} onFocus={onFocus}>
+    <li className="rounded-md hover:bg-surface-hover" onKeyDown={onKeyDown} onFocus={onFocus}>
       <div className="flex items-center gap-0.5 pr-1">
         <button
           ref={buttonRef}
@@ -121,7 +122,7 @@ function ModelRow({ row, label, provider, reasonId, selected, tabbable, testing,
           aria-disabled={refuse || undefined}
           disabled={locked && !testing}
           onClick={refuse ? undefined : onPick}
-          className={cn('flex min-h-10 min-w-0 flex-1 items-start gap-2 rounded-sm px-2 py-2 text-left text-sm text-fg disabled:opacity-50', refuse && 'opacity-60')}
+          className={cn('flex min-h-10 min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-sm text-fg disabled:opacity-50 max-md:min-h-12 max-md:items-center', refuse && 'opacity-60')}
         >
           <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center" aria-hidden>
             {selected ? <Check className="size-4" strokeWidth={2} /> : null}
@@ -137,8 +138,8 @@ function ModelRow({ row, label, provider, reasonId, selected, tabbable, testing,
                 <span className="text-xs tabular-nums text-muted" title={PRICE_HINT}>
                   {priceLabel(entry.price)}
                 </span>
-                {hasVision(entry) ? <span className="rounded-sm border border-line px-1 text-[11px] text-muted">Visão</span> : null}
-                {hasEffort(entry) ? <span className="rounded-sm border border-line px-1 text-[11px] text-muted">Effort</span> : null}
+                {hasVision(entry) ? <span className="rounded-md border border-line px-1 text-xs text-muted">Visão</span> : null}
+                {hasEffort(entry) ? <span className="rounded-md border border-line px-1 text-xs text-muted">Effort</span> : null}
                 {entry.hidden === true ? <StatusBadge tone="neutral">Oculto</StatusBadge> : null}
                 {unavailable ? <StatusBadge tone="warning">Indisponível</StatusBadge> : null}
                 <TestBadge entry={entry} />
@@ -194,7 +195,7 @@ function ListSkeleton() {
   return (
     <div aria-busy="true" aria-label="Carregando modelos" className="flex flex-col gap-2 p-3">
       {[0, 1, 2, 3].map((item) => (
-        <div key={item} className="h-9 animate-pulse rounded-sm bg-app" />
+        <div key={item} className="h-9 animate-pulse rounded-md bg-app" />
       ))}
     </div>
   );
@@ -231,12 +232,42 @@ export interface ModelSelectorProps {
   side?: 'top' | 'bottom';
   /** O gatilho: um único botão; o seletor o controla (abre, `aria-expanded`, devolve o foco ao fechar). */
   children: ReactNode;
+  /**
+   * Aberto por fora (opcional): a folha do "+" do composer no celular abre o seletor sem tocar no gatilho. Sem `open`, o seletor controla o próprio estado;
+   * com ele, `onOpenChange` recebe todo pedido de abrir ou fechar (o gatilho, Esc, toque fora).
+   */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /**
+   * Celular, aberto por fora: `'effort'` põe o foco no controle de effort da base da folha (a linha de effort e o "Effort" da folha do "+" abrem esta
+   * mesma folha), e `closeFocus` devolve o foco a quem abriu, no lugar do gatilho do modelo. Sem eles, o foco segue o padrão do diálogo.
+   */
+  openFocus?: 'effort';
+  closeFocus?: () => HTMLElement | null;
+  /**
+   * Níveis de effort do modelo atual quando quem usa já os tem: o composer os recebe da conversa, a mesma fonte do botão de effort, e a folha mostra o
+   * mesmo controle mesmo para um modelo fora do catálogo lido. Sem ele, vêm do catálogo.
+   */
+  effortLevels?: EffortLevel[];
 }
 
-export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', children }: ModelSelectorProps) {
+export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', children, open: controlledOpen, onOpenChange, openFocus, closeFocus, effortLevels }: ModelSelectorProps) {
   const { csrfToken } = useSession();
   const mobile = useMediaQuery('(max-width: 767px)');
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const open = controlledOpen ?? ownOpen;
+  // Foco no effort ao abrir pela linha de effort: o controle só monta quando o modelo atual tem níveis, às vezes depois da leitura dos modelos, então o
+  // pedido fica pendente e o ref de callback o cumpre quando o controle aparece.
+  const effortNode = useRef<HTMLDivElement | null>(null);
+  const effortFocusPending = useRef(false);
+  const focusEffort = (node: HTMLDivElement) => node.querySelector<HTMLElement>('input[type="range"]')?.focus();
+  const effortRef = useCallback((node: HTMLDivElement | null) => {
+    effortNode.current = node;
+    if (node && effortFocusPending.current) {
+      effortFocusPending.current = false;
+      focusEffort(node);
+    }
+  }, []);
   const { state, upsert, reload } = useModels(open);
   const [query, setQuery] = useState('');
   /** Chip escolhido (nulo = "Todos") e os grupos recolhidos; os dois voltam ao padrão ao fechar. */
@@ -266,11 +297,12 @@ export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', chi
   const currentKey = value.model === null ? NONE_KEY : searching ? `res:${value.model}` : `all:${value.model}`;
   const tabbableKey = rows.some((row) => row.key === activeKey) ? activeKey : rows.some((row) => row.key === currentKey) ? currentKey : (rows[0]?.key ?? null);
   const currentEntry = models.find((model) => model.id === value.model);
-  const currentLevels = levelsOf(currentEntry);
+  const currentLevels = effortLevels ?? levelsOf(currentEntry);
   const anyTesting = testingId !== null;
 
   function handleOpenChange(next: boolean) {
-    setOpen(next);
+    setOwnOpen(next);
+    onOpenChange?.(next);
     if (!next) {
       setQuery('');
       setChip(null);
@@ -454,7 +486,7 @@ export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', chi
                           aria-expanded={!isCollapsed}
                           aria-controls={`${baseId}-${group.provider}-lista`}
                           onClick={() => toggleGroup(group.provider)}
-                          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-sm px-1 text-left uppercase hover:bg-surface-hover"
+                          className="flex min-h-9 w-full items-center justify-between gap-2 rounded-md px-1 text-left uppercase hover:bg-surface-hover"
                         >
                           <span>
                             {PROVIDER_LABELS[group.provider]} <span className="normal-case">({group.entries.length})</span>
@@ -482,7 +514,11 @@ export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', chi
         ) : null}
       </div>
 
-      {currentLevels.length > 0 ? <EffortControl levels={currentLevels} value={value.effort} onChange={(effort) => onChange({ model: value.model, effort })} /> : null}
+      {currentLevels.length > 0 ? (
+        <div ref={effortRef}>
+          <EffortControl levels={currentLevels} value={value.effort} onChange={(effort) => onChange({ model: value.model, effort })} />
+        </div>
+      ) : null}
     </>
   );
 
@@ -490,7 +526,25 @@ export function ModelSelector({ value, onChange, noneLabel, side = 'bottom', chi
     return (
       <BottomSheet open={open} onOpenChange={handleOpenChange}>
         <BottomSheetTrigger asChild>{children}</BottomSheetTrigger>
-        <BottomSheetContent title="Selecionar modelo">{body}</BottomSheetContent>
+        <BottomSheetContent
+          title="Selecionar modelo"
+          className="h-[70dvh]"
+          onOpenAutoFocus={(event) => {
+            if (openFocus !== 'effort') return;
+            event.preventDefault();
+            if (effortNode.current) focusEffort(effortNode.current);
+            else effortFocusPending.current = true;
+          }}
+          onCloseAutoFocus={(event) => {
+            effortFocusPending.current = false;
+            const target = closeFocus?.();
+            if (!target) return;
+            event.preventDefault();
+            target.focus();
+          }}
+        >
+          {body}
+        </BottomSheetContent>
       </BottomSheet>
     );
   }

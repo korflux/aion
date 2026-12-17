@@ -18,7 +18,7 @@ async function setup(page: Page, name: string, model = 'opencode/deepseek-v4.1-f
   expect(response.status(), await response.text()).toBe(201);
   const { id } = await response.json();
   await page.goto(`/bots/${id}`);
-  await expect(page.getByRole('button', { name: 'Anexar arquivo' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Anexar', exact: true })).toBeVisible();
   return { id, headers, request };
 }
 
@@ -58,7 +58,9 @@ test('anexa PDF e PNG, recodifica, envia, abre e baixa, conserva fila e estados 
     await info.attach(`${width}-removal-geometry`, { body: JSON.stringify(geometry), contentType: 'application/json' });
     expect(geometry.visibleWidth, JSON.stringify(geometry)).toBeGreaterThanOrEqual(32); expect(geometry.visibleHeight, JSON.stringify(geometry)).toBeGreaterThanOrEqual(32);
   }
-  await page.getByRole('button', { name: 'Anexar arquivo' }).click();
+  // Em 375 px o anexar mora na folha do "+" (catálogo, "Conversa: folha do +"): "Arquivo" no limite avisa em vez de abrir o seletor.
+  await page.getByRole('button', { name: 'Anexar, ditar e ajustes', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Na mensagem', exact: true }).getByRole('button', { name: 'Arquivo', exact: true }).click();
   await expect(page.locator('form.composer').getByRole('alert')).toHaveText('Uma mensagem aceita até 5 arquivos.');
   await field.press('Enter');
   const log = page.getByRole('log', { name: 'Conversa' });

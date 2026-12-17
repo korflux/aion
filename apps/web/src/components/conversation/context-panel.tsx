@@ -2,15 +2,20 @@
 
 // Indicador de contexto do composer da conversa do agente e do Início (phase 8; ação única "Compactar agora" desde a phase 9, F6).
 //
-// Só a bola de ocupação fica visível, à esquerda do seletor de modelo; o clique abre um dropdown compacto com o essencial: percentual de uso da janela, avisos,
+// No desktop o composer mostra a bola de ocupação com "Contexto N%" ou "Contexto desatualizado" (W5 do plano do web), à direita, antes do ditado; o clique abre um dropdown compacto com o essencial: percentual de uso da janela, avisos,
 // o estado de uma compactação em andamento e a única ação do painel, o botão textual "Compactar agora" (resume a conversa antiga com o modelo e consome tokens;
 // o texto é obrigatório porque a ação custa dinheiro e não é universalmente reconhecível). A elisão manual saiu: não há mais ação sem custo nem rótulo "Comprimir:".
 // Somente o servidor mede e decide elegibilidade; números ausentes aparecem como indisponíveis, nunca como zero. A ocupação é sempre a razão que a medição do servidor
 // entrega (tokens medidos ÷ orçamento de entrada): trocar a janela é resolvido lá (phase 9, T11), que devolve a mesma medição sobre o orçamento da janela vigente e sem
 // "Desatualizado" quando a janela foi a única mudança. O painel nunca recalcula orçamento nem decide o que é desatualizado; "Desatualizado" é conteúdo ou configuração nova.
+//
+// Celular (catálogo, "Contexto e compactar"): a bola não aparece no composer; a linha "Contexto" da folha do "+" abre o MESMO conteúdo numa folha de baixo
+// (`sheetOpen`), com a mesma conta de ocupação (CTX-08, `contextSummary`) e o mesmo "Compactar agora" (CTX-11). O estado (pedido em curso, erro) é um só para
+// o dropdown e a folha.
 import { contextFailureMessage, type ContextState } from '@aion/shared';
-import { LoaderCircle, X } from 'lucide-react';
+import { Layers, LoaderCircle, X } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
+import { BottomSheet, BottomSheetContent, SheetHeader } from '@/components/ui/bottom-sheet';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -34,8 +39,8 @@ function OccupancyRing({ ratio }: { ratio: number | null }) {
  * Ação do painel com dica (o botão vai em `children`). A dica fica num invólucro focável porque botão desabilitado não recebe ponteiro nem foco, e o motivo de
  * estar indisponível também precisa aparecer; habilitado, o invólucro sai da ordem de tabulação e o foco vai direto ao botão.
  */
-function HintedAction({ hint, disabled, children }: { hint: string; disabled: boolean; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : -1} className="inline-flex rounded-md outline-offset-2">{children}</span></TooltipTrigger><TooltipContent side="top" className="max-w-56 whitespace-normal">{hint}</TooltipContent></Tooltip>;
+function HintedAction({ hint, disabled, children, className }: { hint: string; disabled: boolean; children: ReactNode; className?: string }) {
+  return <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : -1} className={cn('inline-flex rounded-md outline-offset-2', className)}>{children}</span></TooltipTrigger><TooltipContent side="top" className="max-w-56 whitespace-normal">{hint}</TooltipContent></Tooltip>;
 }
 
 /** Dica do botão habilitado: diz o que a ação faz e que ela custa tokens, sem prometer redução (o resumo pode sair maior que a origem). */
@@ -67,16 +72,35 @@ export function describeContextState(state: ContextState | null): { compacting: 
   return { compacting, status, autoNote };
 }
 
+/**
+ * Ocupação como o indicador a mostra (CTX-08: a razão que a medição do servidor entrega, nunca recalculada aqui), fonte única da bola, do dropdown, da folha e
+ * da linha "Contexto" da folha do "+" no celular. `percent` é o texto curto ("≈ 82%", "Desatualizado", "Ainda não calculado") e `label` o acrescenta do aviso
+ * da compactação automática ("≈ 72% · compactado"): é o que segue "Contexto:" no nome acessível do gatilho.
+ */
+export function contextSummary(state: ContextState | null): { ratio: number | null; percent: string; label: string } {
+  const measurement = state?.measurement;
+  // Razão da medição como o servidor a entrega (orçamento já na janela vigente, ver o cabeçalho); com `stale` ela é a da última medição, anunciada como "Desatualizado".
+  const ratio = measurement && measurement.inputBudget > 0 ? measurement.inputTokens / measurement.inputBudget : null;
+  const percent = measurement?.stale ? 'Desatualizado' : ratio !== null ? `≈ ${Math.round(ratio * 100)}%` : measurement ? 'Sem espaço para entrada' : 'Ainda não calculado';
+  const { autoNote } = describeContextState(state);
+  return { ratio, percent, label: autoNote ? `${percent} · compactado` : percent };
+}
+
 export interface ContextPanelProps {
   /** A abertura não sugere consumo nem manutenção de uma conversa inexistente: mostra só o estado "ainda não calculado". */
   mode?: 'conversation' | 'opening';
   state: ContextState | null;
   source?: ConversationSource;
   onState?: (state: ContextState) => void;
+  /** Folha do celular, aberta pela linha "Contexto" da folha do "+" (o composer controla). Sem ela, só a bola e o dropdown. */
+  sheetOpen?: boolean;
+  onSheetOpenChange?: (open: boolean) => void;
+  /** Para onde o foco volta quando a folha fecha (ela não tem gatilho próprio: quem a abriu foi uma linha de outra folha, que já saiu da tela). */
+  onSheetCloseFocus?: () => void;
 }
 
-/** Bola + dropdown sobre o Popover do kit: abrir apenas lê metadados; a ação paga exige clique deliberado. */
-export function ContextPanel({ state, source, onState, mode = 'conversation' }: ContextPanelProps) {
+/** Bola + dropdown sobre o Popover do kit e, no celular, a folha: abrir apenas lê metadados; a ação paga exige clique deliberado. */
+export function ContextPanel({ state, source, onState, mode = 'conversation', sheetOpen = false, onSheetOpenChange, onSheetCloseFocus }: ContextPanelProps) {
   const opening = mode === 'opening';
   const { csrfToken } = useSession();
   const [open, setOpen] = useState(false);
@@ -85,13 +109,10 @@ export function ContextPanel({ state, source, onState, mode = 'conversation' }: 
   // Bloqueia dois cliques antes mesmo de o React atualizar o botão; a idempotência definitiva fica no servidor.
   const locked = useRef(false);
   const measurement = state?.measurement;
-  // Razão da medição como o servidor a entrega (orçamento já na janela vigente, ver o cabeçalho); com `stale` ela é a da última medição, anunciada como "Desatualizado".
-  const ratio = measurement && measurement.inputBudget > 0 ? measurement.inputTokens / measurement.inputBudget : null;
-  const percent = measurement?.stale ? 'Desatualizado' : ratio !== null ? `≈ ${Math.round(ratio * 100)}%` : measurement ? 'Sem espaço para entrada' : 'Ainda não calculado';
+  const { ratio, percent, label } = contextSummary(state);
   const operation = state?.operation;
   const active = operation?.status === 'queued' || operation?.status === 'running';
   const { compacting, status, autoNote } = describeContextState(state);
-  const label = autoNote ? `${percent} · compactado` : percent;
   // Elegibilidade decidida só pelo servidor: `summarizeEnabled` já inclui o que impede qualquer manutenção (arquivado, ocupado, aprovação pendente), o perfil validado,
   // a chave do provedor e ter histórico a cobrir. `enabled`/`reason` valem para estados antigos sem esses campos.
   const eligible = state?.eligibility.summarizeEnabled ?? state?.eligibility.enabled;
@@ -129,41 +150,71 @@ export function ContextPanel({ state, source, onState, mode = 'conversation' }: 
     if (next) { setError(null); void readState(); }
   }
 
-  return <Popover open={open} onOpenChange={changeOpen}>
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label={`Contexto: ${label}`} aria-expanded={open} className={cn('shrink-0', tone)}>
-            {compacting ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <OccupancyRing ratio={ratio} />}
+  /**
+   * O conteúdo, igual no dropdown e na folha. `sheet`: a folha tem o título próprio (`SheetHeader`), a frase do que o 90% faz e "Compactar agora" na largura toda
+   * (catálogo, "Contexto e compactar"); o dropdown segue compacto.
+   */
+  const details = (sheet: boolean) => <>
+    {sheet ? null : <div className="flex items-center justify-between gap-2"><p className="font-medium">Contexto</p>{ratio === null || measurement?.stale ? <p className={cn('text-xs', tone)}>{percent}</p> : null}</div>}
+    {sheet && (ratio === null || measurement?.stale) ? <p className={cn('text-sm', tone)}>{percent}</p> : null}
+    {/* Só o percentual de uso da janela (mesma razão da bola: entrada estimada ÷ orçamento de entrada); números absolutos confundiam: o orçamento de entrada é menor que a janela escolhida (reserva de saída e margem). */}
+    {ratio !== null ? <div className={cn('mt-1 flex items-center gap-2', sheet && 'mt-0 flex-col-reverse items-stretch')}>
+      <div role="meter" aria-label="Uso da janela" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))} aria-valuetext={`${Math.round(ratio * 100)}% da janela em uso`} className={cn('min-w-0 flex-1 overflow-hidden rounded-full bg-line', sheet ? 'h-2' : 'h-1.5')}>
+        <div className={cn('h-full rounded-full bg-current', tone)} style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%` }} />
+      </div>
+      <span className={cn('shrink-0 tabular-nums', sheet ? 'text-sm' : 'text-xs', tone)}>{Math.round(ratio * 100)}% da janela</span>
+    </div> : null}
+    {measurement?.stale ? <p className="mt-1 text-xs text-warning">Desatualizado desde a última medição.</p> : null}
+    {sheet && !opening ? <p className="mt-3 text-[13px]/5 text-muted">Acima de 90% o Aion resume o histórico antigo sozinho. Compactar agora faz isso já, com o Modelo do resumo.</p> : null}
+    {!opening ? <>
+      <div className={cn('mt-3 flex items-center gap-2', sheet ? 'pt-1' : 'border-t border-line pt-3')}>
+        <HintedAction hint={disabled && reason ? reason : COMPACT_HINT} disabled={disabled} className={sheet ? 'min-w-0 flex-1' : undefined}>
+          <Button variant="secondary" size={sheet ? 'md' : 'sm'} disabled={disabled} className={sheet ? 'w-full' : undefined} onClick={() => void act('summarize')}>
+            {sheet ? <Layers className="size-4" strokeWidth={1.5} aria-hidden /> : null}
+            Compactar agora
           </Button>
-        </PopoverTrigger>
-      </TooltipTrigger>
-      <TooltipContent side="top">Contexto: {label}</TooltipContent>
-    </Tooltip>
-    {/* Foco inicial no próprio dropdown: focar o 1º controle abria a dica dele e o Escape fechava a dica em vez do dropdown. */}
-    <PopoverContent side="top" align="start" collisionPadding={16} aria-label="Contexto" tabIndex={-1} onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }} className="w-72 max-w-[calc(100vw-2rem)] p-3 text-sm text-fg outline-none">
-      <div className="flex items-center justify-between gap-2"><p className="font-medium">Contexto</p>{ratio === null || measurement?.stale ? <p className={cn('text-xs', tone)}>{percent}</p> : null}</div>
-      {/* Só o percentual de uso da janela (mesma razão da bola: entrada estimada ÷ orçamento de entrada); números absolutos confundiam: o orçamento de entrada é menor que a janela escolhida (reserva de saída e margem). */}
-      {ratio !== null ? <div className="mt-1 flex items-center gap-2">
-        <div role="meter" aria-label="Uso da janela" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.round(ratio * 100))} aria-valuetext={`${Math.round(ratio * 100)}% da janela em uso`} className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-line">
-          <div className={cn('h-full rounded-full bg-current', tone)} style={{ width: `${Math.min(100, Math.max(0, ratio * 100))}%` }} />
-        </div>
-        <span className={cn('shrink-0 text-xs tabular-nums', tone)}>{Math.round(ratio * 100)}% da janela</span>
-      </div> : null}
-      {measurement?.stale ? <p className="mt-1 text-xs text-warning">Desatualizado desde a última medição.</p> : null}
-      {!opening ? <>
-        <div className="mt-3 flex items-center gap-2 border-t border-line pt-3">
-          <HintedAction hint={disabled && reason ? reason : COMPACT_HINT} disabled={disabled}>
-            <Button variant="secondary" size="sm" disabled={disabled} onClick={() => void act('summarize')}>Compactar agora</Button>
-          </HintedAction>
-          {active && operation.cancelable ? <HintedAction hint="Cancelar a compactação em andamento." disabled={pending}>
-            <Button variant="secondary" size="icon" aria-label="Cancelar compactação" disabled={pending} onClick={() => void act('cancel')}><X className="size-4" aria-hidden /></Button>
-          </HintedAction> : null}
-        </div>
-        <p role="status" aria-live="polite" className="mt-2 min-h-4 text-xs text-muted">{status}</p>
-        {autoNote ? <p className="mt-1 text-xs text-muted">{autoNote}</p> : null}
-        {error ?<p role="alert" className="mt-1 text-xs text-danger">{error}</p> : null}
-      </> : null}
-    </PopoverContent>
-  </Popover>;
+        </HintedAction>
+        {active && operation.cancelable ? <HintedAction hint="Cancelar a compactação em andamento." disabled={pending}>
+          <Button variant="secondary" size="icon" aria-label="Cancelar compactação" disabled={pending} onClick={() => void act('cancel')}><X className="size-4" aria-hidden /></Button>
+        </HintedAction> : null}
+      </div>
+      <p role="status" aria-live="polite" className="mt-2 min-h-4 text-xs text-muted">{status}</p>
+      {autoNote ? <p className="mt-1 text-xs text-muted">{autoNote}</p> : null}
+      {error ?<p role="alert" className="mt-1 text-xs text-danger">{error}</p> : null}
+    </> : null}
+  </>;
+
+  return <>
+    <Popover open={open} onOpenChange={changeOpen}>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <PopoverTrigger asChild>
+            <Button variant="ghost" size="sm" aria-label={`Contexto: ${label}`} aria-expanded={open} className={cn('shrink-0 gap-1.5 px-2 font-normal', tone)}>
+              {compacting ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin motion-reduce:animate-none" aria-hidden /> : <OccupancyRing ratio={ratio} />}
+              <span aria-hidden>{state?.measurement?.stale ? 'Contexto desatualizado' : ratio !== null ? `Contexto ${Math.round(ratio * 100)}%` : 'Contexto'}</span>
+            </Button>
+          </PopoverTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top">Contexto: {label}</TooltipContent>
+      </Tooltip>
+      {/* Foco inicial no próprio dropdown: focar o 1º controle abria a dica dele e o Escape fechava a dica em vez do dropdown. */}
+      <PopoverContent side="top" align="start" collisionPadding={16} aria-label="Contexto" tabIndex={-1} onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); }} className="w-72 max-w-[calc(100vw-2rem)] p-3 text-sm text-fg outline-none">
+        {details(false)}
+      </PopoverContent>
+    </Popover>
+    {onSheetOpenChange ? <BottomSheet open={sheetOpen} onOpenChange={onSheetOpenChange}>
+      {/* Mesmo cuidado do dropdown com o foco inicial, e a mesma releitura ao abrir (o foco inicial acontece uma vez, quando a folha abre); ao fechar, o foco
+          volta a quem o composer indica (o "+"). */}
+      <BottomSheetContent
+        title="Contexto"
+        tabIndex={-1}
+        onOpenAutoFocus={(event) => { event.preventDefault(); (event.currentTarget as HTMLElement).focus(); setError(null); void readState(); }}
+        onCloseAutoFocus={(event) => { if (!onSheetCloseFocus) return; event.preventDefault(); onSheetCloseFocus(); }}
+        className="text-sm text-fg outline-none"
+      >
+        <SheetHeader title="Contexto da conversa" description="Quanto do limite do modelo a conversa já ocupa." />
+        <div className="min-h-0 overflow-y-auto px-4 pb-4">{details(true)}</div>
+      </BottomSheetContent>
+    </BottomSheet> : null}
+  </>;
 }

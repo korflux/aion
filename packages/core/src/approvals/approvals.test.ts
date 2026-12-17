@@ -1210,7 +1210,7 @@ describe('o conector por níveis no motor (T29)', () => {
   });
 });
 
-describe('regras em massa: Permitir, Perguntar, Negar e Neutro tudo (F12, T18)', () => {
+describe('regras em massa: Permitir, Perguntar, Negar e neutro em tudo (F12, T18)', () => {
   let world: RunsWorld;
   beforeAll(async () => {
     world = await createRunsWorld();
@@ -1263,7 +1263,7 @@ describe('regras em massa: Permitir, Perguntar, Negar e Neutro tudo (F12, T18)',
     expect(await approvals.resolve(world.pool, bot.id, SEND)).toBe('allow');
     expect(await approvals.resolve(world.pool, other.id, SEND)).toBe('ask');
 
-    // "Neutro tudo": remove todas as regras do bot, volta a valer a global, e o outro bot segue intacto. Repetir não faz nada nem audita.
+    // "Usar a global em tudo": remove todas as regras do bot, volta a valer a global, e o outro bot segue intacto. Repetir não faz nada nem audita.
     const audits = (await bulkAudits()).length;
     expect(await approvals.removeAllBotRules(bot.id, ORIGIN)).toBe(3);
     expect((await approvals.listBotRules(bot.id)).rules).toEqual([]);

@@ -34,10 +34,10 @@ export function ConfirmDialog({
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(next) => (pending ? undefined : onOpenChange(next))}>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/60 data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
         <DialogPrimitive.Content
           onCloseAutoFocus={onCloseAutoFocus}
-          className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-32px)] max-w-[440px] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-surface grad-sheen p-6 shadow-float data-[state=open]:animate-[tooltip-in_200ms_var(--ease-out)]"
+          className="fixed left-1/2 top-1/2 z-[60] w-[calc(100vw-32px)] max-w-[440px] -translate-x-1/2 -translate-y-1/2 rounded-lg border border-line bg-surface grad-sheen p-6 shadow-float data-[state=open]:animate-[tooltip-in_200ms_var(--ease-out)]"
         >
           <DialogPrimitive.Title className="break-words text-[18px]/[26px] font-semibold text-fg">{title}</DialogPrimitive.Title>
           <DialogPrimitive.Description className="mt-2 break-words text-sm text-muted">{description}</DialogPrimitive.Description>

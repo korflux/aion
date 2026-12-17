@@ -38,11 +38,11 @@ export const fetchBotRules = (botId: string): Promise<BotRules> => apiFetch<BotR
 export const setBotRule = (botId: string, action: string, value: BotRule, csrfToken: string): Promise<BotRules> =>
   apiFetch<BotRules>(`/api/bots/${botId}/approval-rules/${encodeURIComponent(action)}`, { method: 'PUT', body: { value }, csrfToken });
 
-/** Remove a regra do bot: volta a valer a global. */
+/** Remove a regra do bot ("Usar a global"): volta a valer a global. */
 export const removeBotRule = (botId: string, action: string, csrfToken: string): Promise<BotRules> =>
   apiFetch<BotRules>(`/api/bots/${botId}/approval-rules/${encodeURIComponent(action)}`, { method: 'DELETE', csrfToken });
 
-/** "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Neutro tudo" da tela Aprovações: a regra global de TODAS as ações conhecidas (F12); devolve a lista atualizada. */
+/** "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Regra do agente em tudo" da tela Aprovações: a regra global de TODAS as ações conhecidas (F12); devolve a lista atualizada. */
 export const setAllGlobalRules = (value: GlobalRule, csrfToken: string): Promise<ApprovalRules> =>
   apiFetch<ApprovalRules>('/api/approval-rules', { method: 'PUT', body: { value }, csrfToken });
 
@@ -50,6 +50,6 @@ export const setAllGlobalRules = (value: GlobalRule, csrfToken: string): Promise
 export const setAllBotRules = (botId: string, value: BotRule, csrfToken: string): Promise<BotRules> =>
   apiFetch<BotRules>(`/api/bots/${botId}/approval-rules`, { method: 'PUT', body: { value }, csrfToken });
 
-/** "Neutro tudo" do bot: remove todas as regras próprias, e a global volta a valer em cada ação. */
+/** "Usar a global em tudo" do bot: remove todas as regras próprias, e a global volta a valer em cada ação. */
 export const removeAllBotRules = (botId: string, csrfToken: string): Promise<BotRules> =>
   apiFetch<BotRules>(`/api/bots/${botId}/approval-rules`, { method: 'DELETE', csrfToken });

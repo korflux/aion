@@ -521,13 +521,15 @@ contratos de `@aion/shared` (bots, Atividades, regras de aprovação, rotinas e 
   (1) execute o SQL do campo `rollback` no console do PostgreSQL (é idempotente: só recria e preenche se a coluna não existe); (2) volte o código de
   `api`, `worker` e `web` para a versão anterior à phase 5 (a `api` antiga lê e grava `bots.mascot`); (3) apague o registro da migration,
   `DELETE FROM schema_migrations WHERE id = '0028_drop_bot_mascot';`, para que um deploy futuro a aplique de novo (com a variável ligada).
-- **Navegação:** o app abre no **Início** (`/`, também o destino do login; um `next` válido continua valendo), centrado desde a phase 18: saudação (nome de "Como te chamar"),
-  a pergunta "Como posso ajudar?", o campo de mensagem com "Para" (escolhe o agente que recebe a mensagem) e, abaixo, a pendência que vence primeiro (com "Ver todas")
-  e os agentes ativos com a última novidade de cada um. `/bots` segue abrindo o último agente. No desktop, a barra de ícones tem a estrela (Início), **Agentes** (com o
-  número de aprovações pendentes) e, na base, Configurações; o painel ao lado lista os agentes, também no Início (`shell/nav-config.ts`). Desde o plano de agentes
-  **não há barra inferior** no celular: o Início lista os agentes e tem a engrenagem, e as demais telas têm "Voltar" ao pai fixo da hierarquia (Início, conversa,
-  perfil, páginas do perfil e histórico da tarefa; `shell/mobile-nav.ts`), não ao histórico do navegador. Rotinas, Aprovações, Artefatos e Chats deixaram de ser
-  telas (`/rotinas`, `/aprovacoes`, `/artefatos`, `/chat` e `/chats` respondem 308 para o Início). O ícone do PWA não tem atalhos.
+- **Navegação:** o app abre no **Início** (`/`, também o destino do login; um `next` válido continua valendo): saudação (nome de "Como te chamar"), o campo de
+  mensagem com "Para" (escolhe o agente que recebe a mensagem) e, abaixo, a pendência que vence primeiro, com as ações no cartão (e "Ver todas"), e os agentes ativos
+  com a última novidade de cada um. No desktop, o trilho de 64 px tem Início, **Agentes** (abre a conversa do último agente, com a bolinha de não lido), **Aprovações**
+  (`/pendencias`, com o número de pendentes) e, na base, Ajustes; o painel de agentes, com busca, aparece só nas telas de agente (Ctrl+B recolhe; abaixo de 1200 px abre
+  por cima). **O celular tem barra inferior** com os mesmos quatro destinos (`shell/nav-destinations.ts`), em que Agentes é a lista `/bots` com filtros. A barra aparece
+  nas telas de navegação (abas, listas e leituras) e some na conversa, nos editores e com o teclado aberto. Fora das abas, o celular tem "Voltar" ao pai fixo
+  da hierarquia (Início, conversa, perfil, páginas do perfil e histórico da tarefa; `shell/mobile-nav.ts`), não ao histórico do navegador; cada página do perfil
+  volta à aba dela (`?aba=`). Rotinas, Aprovações, Artefatos e Chats deixaram de ser telas próprias (`/rotinas`, `/aprovacoes`, `/artefatos`, `/chat` e `/chats`
+  respondem 308 para o Início; a aba Aprovações usa `/pendencias` porque o navegador pode ter guardado o 308 de `/aprovacoes`). O ícone do PWA não tem atalhos.
 - **Configurações em modal com 8 seções:** abre sobre a tela atual pela query `?config=<seção>` (o link é compartilhável e o "Voltar" do navegador fecha); `?config=`
   vazio é o índice (no celular, a lista das seções; no desktop, Geral). Seções: **Geral** (gasto do mês, como te chamar, idioma e fuso, contexto com a janela padrão e o
   Modelo do resumo, e a chave "Aprende sozinha" da Alma), **Agentes** (lista, editor do agente em `?config=agentes&agente=<id>`, criar e arquivados), **Conexões**
@@ -908,20 +910,18 @@ Pare a multiplicação ao primeiro piloto com aumento de consumo, duplicação/p
 
 ```bash
 pnpm -r typecheck && pnpm -r lint     # tipos e lint de todos os pacotes
-pnpm test                             # unitários e de integração (PostgreSQL embarcado)
+pnpm test                             # unitários e de integração (PostgreSQL embarcado), a suíte inteira: é a do gate
+pnpm test:changed                     # só os testes cujo grafo de módulos toca o que não foi commitado (--changed HEAD~1: o último commit);
+                                      # para o ciclo de desenvolvimento; não substitui o pnpm test do gate
 pnpm test smoke                       # sobe api e worker reais (bundles de produção) e confere health e fila
-pnpm --filter @aion/web test:e2e      # Playwright + axe contra a pilha de produção (1ª vez: playwright install chromium)
-                                      # o spec do TOTP roda num projeto à parte, depois dos demais (o TOTP é estado global);
-                                      # para rodar só ele: playwright test totp --no-deps
-                                      # idem o do seletor de modelo (chave do provedor e favoritos são estado global):
-                                      # playwright test model-selector --project=chromium-models --no-deps
-                                      # idem o da conversa (também mexe na chave do provedor e nos favoritos):
-                                      # playwright test conversation --project=chromium-conversation --no-deps
-                                      # idem o das tarefas (o worker as dispara; um teste espera ~2 min o worker
-                                      # disparar uma rotina única): playwright test routines --project=chromium-routines --no-deps
-                                      # idem o das notificações (dispositivos de push são estado global; usa o Chromium completo no modo
-                                      # sem tela, que respeita a permissão de notificações): playwright test notifications
-                                      # --project=chromium-notifications --no-deps
+pnpm --filter @aion/web test:e2e      # Playwright + axe contra a pilha de produção (1ª vez: playwright install chromium): builda uma vez
+                                      # e sobe 5 pilhas em paralelo (banco, portas, worker e web próprios), cada uma com a sua cadeia de
+                                      # grupos (STACKS em apps/web/playwright.config.ts); argumentos extras vão a todas (ex.: um filtro de spec).
+                                      # Relatório e artefatos por pilha em apps/web/playwright-report/<porta> e test-results/<porta>
+                                      # uma pilha só: AION_E2E_SHARD=<1-5> pnpm --filter @aion/web exec playwright test
+                                      # um spec só, sem a cadeia antes dele (estado global, então um worker):
+                                      # pnpm --filter @aion/web exec playwright test totp --no-deps --workers=1
+                                      # (sem AION_E2E_SHARD a config monta uma cadeia única com todos os grupos, em série)
                                       # a pilha do E2E sobe api, worker e web reais contra um provedor falso, um Composio falso e um FCM falso
 pnpm --filter @aion/sandbox test:container  # exige Docker: constrói a imagem do sandbox e roda as suítes de execução, fuga e
                                       # limites e a prova worker -> sandbox real (fora do `pnpm test`, pois exige o Node 26 da imagem)
@@ -931,6 +931,13 @@ pnpm audit --audit-level high         # vulnerabilidades conhecidas
 
 Para usar um PostgreSQL existente nos testes, defina `AION_TEST_DATABASE_URL` com um superusuário
 (ex.: `postgres://postgres:senha@localhost:5432/postgres`); cada arquivo de teste cria o próprio banco nele.
+
+Custo da suíte (`packages/core/src/testing`): o cluster embutido sobe sem durabilidade (`fsync`, `synchronous_commit` e `full_page_writes` desligados) e com
+`max_connections=500`, porque é descartável e cada worker do Vitest abre pools próprios. Os testes que só precisam do schema final usam
+`createMigratedTestDatabase`, que clona um template migrado uma vez por cluster (`aion_tpl_<hash do registro>`) em vez de reaplicar as migrations
+em cada banco; quem prova a própria migração (migrator, rollbacks, migration isolada, subida da API num banco vazio) segue com `createTestDatabase`
+vazio. As provas com dados de rollback e de migration isolada ficam só para as migrations recentes (0053 em diante em `rollback-with-data.test.ts`,
+0055 em diante em `migrator.test.ts`); o plano de rollback de todas continua provado no banco vazio.
 
 ## Integração contínua
 
@@ -944,7 +951,7 @@ advisory alto reprova. O deploy do Easypanel é automático no push da `main` e 
 
 ### CI proibido
 
-O CI está proibido por decisão do dono (2026-10-16, seção `## CI` do `AGENTS.md`): `.github/workflows/ci.yml` não roda em
+O CI está proibido por decisão do dono (2026-10-16): `.github/workflows/ci.yml` não roda em
 push nem em pull request e também não é disparado pelo `workflow_dispatch`, nem no fim de phase, nem para conferir uma
 entrega. O arquivo continua no repositório só como registro do que ele rodaria: typecheck, lint, testes com PostgreSQL 17,
 gitleaks e `pnpm audit` (job `verify`), E2E com Playwright e axe (`e2e`), o build das quatro imagens Docker, `api`,

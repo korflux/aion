@@ -16,6 +16,7 @@ import { ConfirmDialog } from '@/components/settings/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Select } from '@/components/ui/select';
 import { apiErrorMessage, ApiError } from '@/lib/api-client';
+import { focusOrigin } from '@/lib/focus-origin';
 import { useSession } from '@/lib/session-context';
 import { useNow } from '@/lib/use-now';
 import { deleteFile, deleteFiles, fetchFiles } from './files-api';
@@ -65,10 +66,10 @@ export function FilesView({ bot }: { bot?: Bot } = {}) {
     finally { if (mounted.current) { setPending(false); setMore(false); setTarget(null); void refresh(); } }
   }
   /** Guarda o gatilho para devolver foco, inclusive se a exclusão retirar a linha. */
-  function askDelete(files: FileItem[], opener: HTMLElement | null = document.activeElement as HTMLElement) { returnFocus.current = opener; setTarget(files); }
+  function askDelete(files: FileItem[], opener: HTMLElement | null = focusOrigin()) { returnFocus.current = opener; setTarget(files); }
   const page = load.status === 'ready' ? load.page : null; const selectedFiles = page?.items.filter((item) => selected.has(item.id)) ?? []; const selectedBytes = selectedFiles.reduce((sum, file) => sum + file.originalBytes, 0);
   const eligible = page?.items.filter((item) => !item.inUse) ?? []; const quota = page ? quotaState(page.usedBytes, page.maxBytes) : null;
-  return <div className="mx-auto w-full max-w-[760px] px-4 pb-10 md:px-6">{bot ? <header className="flex min-h-[52px] items-center gap-3 py-2">
+  return <div className="mx-auto w-full max-w-[760px] px-4 pb-10 md:px-6">{bot ? <header className="flex min-h-12 md:min-h-[52px] items-center gap-3 py-2">
       <Tooltip><TooltipTrigger asChild><Button asChild variant="ghost" size="icon"><Link href={`/bots/${bot.id}`} aria-label="Voltar à conversa"><ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden /></Link></Button></TooltipTrigger><TooltipContent side="bottom">Voltar à conversa</TooltipContent></Tooltip>
       <BotAvatar owner={bot} size={32} still state={bot.archivedAt ? 'sleep' : 'idle'} />
       <div className="min-w-0 flex-1"><h1 className="truncate text-[18px]/[26px] font-semibold" style={{ color: readableNameColor(bot.color) }} title={`Arquivos de ${bot.name}`}>Arquivos de {bot.name}</h1>{bot.archivedAt ? <p className="text-xs text-muted">Agente arquivado</p> : null}</div>

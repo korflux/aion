@@ -4,6 +4,8 @@
 // `routine-card.tsx`, `memory-card.tsx` e `objective.tsx`) usarem a MESMA forma sem se importarem em círculo:
 //   - `SystemCard`: o CARTÃO neutro, só para o que pede uma decisão ou uma retomada do dono (aprovação, rotina criada ou alterada, falha, limite): bloco de largura total
 //     em `--bg-surface` com uma borda fina neutra, sem borda lateral colorida e sem brilho; o tom (`warning`, `danger`) só pinta o título e o ícone da legenda.
+//     No celular (ServerCard do catálogo `docs/identidade/telas/12-celular-e-app.html`): `p-3`, título em 14/600, texto em 13, a borda inteira no tom do cartão e as
+//     ações sempre numa linha abaixo do corpo.
 //   - `SystemLine`: a LINHA, para o que só informa (memória, objetivo, rotina executada, avisos): ícone pequeno, texto e link ou ação inline, sem moldura nem fundo. O corpo
 //     opcional (o diff da memória, o texto do objetivo) vai logo abaixo, recuado e menor. Ambos são `<section aria-label>`, então continuam uma região para leitor de tela.
 //
@@ -24,15 +26,22 @@ import { cn } from '@/lib/cn';
 
 export type CardTone = 'bot' | 'warning' | 'danger';
 
-/** Cor do título do cartão por tom: neutro por padrão; só aviso e erro ganham cor, no texto e no ícone (nunca em borda ou fundo). */
+/** Cor do título do cartão por tom: neutro por padrão; só aviso e erro ganham cor, no texto e no ícone (nunca em fundo; a borda só no celular, `TONE_BORDER`). */
 const TONE_TEXT: Record<CardTone, string> = {
   bot: 'text-muted',
   warning: 'text-warning',
   danger: 'text-danger',
 };
 
+/** Borda do cartão no celular: o tom marca o cartão inteiro, para o que pede decisão se destacar na rolagem. */
+const TONE_BORDER: Record<CardTone, string> = {
+  bot: '',
+  warning: 'max-md:border-warning/40',
+  danger: 'max-md:border-danger/40',
+};
+
 /**
- * Contêiner do cartão. `actions` fica à direita do corpo (no mobile, abaixo, com a Faísca ainda à esquerda do corpo). Com `faiscaState` a Faísca de 32 px
+ * Contêiner do cartão. `actions` fica à direita do corpo (no celular, sempre na linha de baixo, com a Faísca ainda à esquerda do corpo). Com `faiscaState` a Faísca de 32 px
  * ocupa o lugar do ícone da legenda; o título e o texto do cartão continuam sendo quem diz o estado (a Faísca é decorativa).
  */
 export function SystemCard({
@@ -59,7 +68,8 @@ export function SystemCard({
     <section
       aria-label={title}
       className={cn(
-        'flex w-full flex-wrap items-start gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2.5',
+        'flex w-full flex-wrap items-start gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2.5 max-md:gap-y-2.5 max-md:py-3',
+        TONE_BORDER[tone],
         'animate-[card-in_150ms_var(--ease-out)]',
       )}
     >
@@ -67,14 +77,14 @@ export function SystemCard({
       <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
         {showFaisca && bot ? <BotAvatar owner={bot} size={32} state={faiscaState} still={faiscaState !== 'waiting'} /> : null}
         <div className="min-w-0 flex-1">
-          <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium', TONE_TEXT[tone])}>
+          <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium max-md:text-sm max-md:font-semibold', TONE_TEXT[tone])}>
             {showFaisca ? null : <Icon className="size-3.5 shrink-0" strokeWidth={1.5} data-icon={Icon.displayName} aria-hidden />}
             {title}
           </p>
-          <div className="text-sm text-fg [overflow-wrap:anywhere]">{children}</div>
+          <div className="text-sm text-fg [overflow-wrap:anywhere] max-md:text-[13px]/[18px]">{children}</div>
         </div>
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2 max-md:basis-full">{actions}</div> : null}
     </section>
   );
 }

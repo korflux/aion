@@ -35,6 +35,24 @@ export function moveItem<T>(items: T[], index: number, delta: number): T[] {
 }
 /** Predicado novo começa em ausência para não inventar valor de um tipo diferente. */
 export function emptyPredicate(column: TableColumn): TableFilter { return { op: 'empty', columnId: column.id }; }
+/**
+ * Chip de filtro do celular: abre "Filtrar e organizar" já com uma condição na coluna escolhida. Só acrescenta quando isso não muda o sentido nem passa dos
+ * limites do contrato: sem filtro, cria o grupo "todas as condições"; com raiz "todas as condições" abaixo de 20 predicados, acrescenta ao fim; com raiz
+ * "qualquer condição" ou predicado solto, ou com a coluna já filtrada, devolve o filtro como está (embrulhar mudaria a profundidade).
+ */
+export function withColumnCondition(filter: TableFilter | null | undefined, column: TableColumn): TableFilter | null {
+  if (!filter) return { op: 'and', filters: [emptyPredicate(column)] };
+  if (filterReferences(filter, column.id) || !('filters' in filter) || filter.op !== 'and' || predicateCount(filter) >= 20) return filter;
+  return { ...filter, filters: [...filter.filters, emptyPredicate(column)] };
+}
+/** Ordem em texto curto para o celular ("Quantidade, crescente · Produto, decrescente"); vazia sem ordenação. */
+export function sortSummary(sort: TableQueryDefinition['sort'], columns: TableColumn[]): string {
+  return (sort ?? []).map((item) => `${columns.find((column) => column.id === item.columnId)?.name ?? 'Coluna removida'}, ${item.direction === 'asc' ? 'crescente' : 'decrescente'}`).join(' · ');
+}
+/** Colunas citadas no filtro, sem repetir, para resumir a consulta no celular. */
+export function filterColumnNames(filter: TableFilter | null | undefined, columns: TableColumn[]): string[] {
+  return columns.filter((column) => filterReferences(filter, column.id)).map((column) => column.name);
+}
 /** Conta somente predicados; grupos usam o limite de profundidade separado do contrato. */
 export function predicateCount(filter: TableFilter | null): number { return !filter ? 0 : 'filters' in filter ? filter.filters.reduce((total, child) => total + predicateCount(child), 0) : 1; }
 /** A lista reflete os operadores realmente admitidos pelo servidor para o tipo efetivo. */

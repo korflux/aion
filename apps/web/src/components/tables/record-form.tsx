@@ -7,12 +7,18 @@
 //   - Registro existente: edição livre como na grade, cada campo salva sozinho ao ser confirmado (sair do campo, escolher a opção, marcar a
 //     seleção múltipla ou aplicar a relação), com a revisão do registro (`expectedVersion`) e sem botão de salvar. "Fechar" grava o que ainda
 //     estiver pendente antes de sair. Conflito preserva o texto digitado e oferece recarregar, sem sobrescrever a outra sessão.
+//
+// No celular (tela `tabelaRegistro` do catálogo do celular) é um campo por coluna e as relações descem para o bloco "Relações" no fim, como linhas de lista
+// (`TableField` com `row`); a ordem muda só por CSS (`order`), então o foco e o teclado seguem a ordem das colunas. No desktop as relações ficam no lugar.
 import type { DataTable, TableCell, TableRecord, TableWrite } from '@aion/shared';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Drawer, DrawerContent } from '@/components/ui/drawer';
+import { SectionLabel } from '@/components/ui/list';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { ApiError, apiErrorMessage, apiFetch } from '@/lib/api-client';
+import { cn } from '@/lib/cn';
+import { focusOrigin } from '@/lib/focus-origin';
 import { useSession } from '@/lib/session-context';
 import { TableField } from './field';
 import { fieldInput, parseField } from './values';
@@ -58,8 +64,10 @@ export function RecordForm({ table, record, zone, onClose, onSaved, onReload }: 
   const [deleting, setDeleting] = useState(false);
   const busy = useRef(false);
   const attempt = useRef<{ signature: string; id: string } | null>(null);
-  const opener = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement as HTMLElement);
+  const opener = useRef<HTMLElement | null>(focusOrigin());
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline);
+  /** A primeira relação abre o bloco "Relações" do celular. */
+  const firstRelation = table.columns.find((column) => column.type === 'relation')?.id;
   useEffect(() => {
     if (!dirty) return;
     const prevent = (event: BeforeUnloadEvent) => { event.preventDefault(); };
@@ -128,19 +136,23 @@ export function RecordForm({ table, record, zone, onClose, onSaved, onReload }: 
   }
   return <>
     <Drawer open onOpenChange={(open) => { if (!open) void requestClose(); }}>
-      <DrawerContent size="record" title={creating ? 'Novo registro' : 'Editar registro'} onCloseAutoFocus={(event) => { event.preventDefault(); (opener.current?.isConnected ? opener.current : document.getElementById("table-new-record"))?.focus(); }}>
+      <DrawerContent size="record" title={creating ? 'Novo registro' : 'Editar registro'} onCloseAutoFocus={(event) => { event.preventDefault(); (opener.current?.isConnected ? opener.current : Array.from(document.querySelectorAll<HTMLElement>("[data-new-record]")).find((button) => button.offsetParent !== null))?.focus(); }}>
         <header className="border-b border-line px-4 py-3 md:px-6"><h2 className="text-lg font-semibold">{creating ? 'Novo registro' : 'Editar registro'}</h2><p className="mt-0.5 break-words text-sm text-muted">{table.name}{creating ? '' : ' · As alterações são salvas ao sair de cada campo.'}</p></header>
         <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (creating) void save(); else void commit(); }}>
-          <div className="flex-1 space-y-4 overflow-y-auto p-4 md:p-6">{table.columns.map((column) => {
+          <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-4 md:p-6">{table.columns.map((column) => {
             const immediate = column.type === 'select' || column.type === 'boolean' || column.type === 'multiselect' || column.type === 'relation';
-            return <div key={column.id} onBlur={(event) => { if (!creating && !immediate && !event.currentTarget.contains(event.relatedTarget as Node | null)) void commit(); }}>
-              <label htmlFor={`record-${column.id}`} className="mb-1 block break-words text-sm font-medium">{column.name}</label>
-              <TableField id={`record-${column.id}`} column={column} columns={table.columns} value={draft[column.id]} zone={zone} disabled={(creating && saving) || conflict} onChange={(value) => change(column.id, value, !creating && immediate)} />
-              {record?.errors?.[column.id] ? <p className="mt-1 text-sm text-danger">Não foi possível calcular este campo.</p> : null}
-            </div>;
+            const relation = column.type === 'relation';
+            return <Fragment key={column.id}>
+              {relation && column.id === firstRelation ? <SectionLabel as="h3" className="my-0 max-md:order-last md:hidden">Relações</SectionLabel> : null}
+              <div className={cn(relation && 'max-md:order-last')} onBlur={(event) => { if (!creating && !immediate && !event.currentTarget.contains(event.relatedTarget as Node | null)) void commit(); }}>
+                <label htmlFor={`record-${column.id}`} className={cn('mb-1 block break-words text-sm font-medium', relation && 'max-md:sr-only')}>{column.name}</label>
+                <TableField id={`record-${column.id}`} column={column} columns={table.columns} value={draft[column.id]} zone={zone} row disabled={(creating && saving) || conflict} onChange={(value) => change(column.id, value, !creating && immediate)} />
+                {record?.errors?.[column.id] ? <p className="mt-1 text-sm text-danger">Não foi possível calcular este campo.</p> : null}
+              </div>
+            </Fragment>;
           })}
-            {error ? <p role="alert" className="text-sm text-danger">{error}</p> : null}
-            {conflict ? <div className="space-y-2 text-sm"><p>Seu rascunho foi preservado. Recarregue os dados para começar uma nova edição.</p><Button variant="secondary" onClick={() => setDiscard(true)}>Recarregar dados</Button></div> : null}
+            {error ? <p role="alert" className="text-sm text-danger max-md:order-last">{error}</p> : null}
+            {conflict ? <div className="space-y-2 text-sm max-md:order-last"><p>Seu rascunho foi preservado. Recarregue os dados para começar uma nova edição.</p><Button variant="secondary" onClick={() => setDiscard(true)}>Recarregar dados</Button></div> : null}
           </div>
           <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-4 py-3 md:px-6">
             {creating ? <>

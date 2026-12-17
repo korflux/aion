@@ -25,8 +25,8 @@ export function ArchiveDialog({ open, onOpenChange, botName, busy, onConfirm, ch
     <DialogPrimitive.Root open={open} onOpenChange={(next) => (busy ? undefined : onOpenChange(next))}>
       <DialogPrimitive.Trigger asChild>{children}</DialogPrimitive.Trigger>
       <DialogPrimitive.Portal>
-        <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
-        <DialogPrimitive.Content className="fixed inset-0 z-50 m-auto h-fit w-[calc(100vw-32px)] max-w-[440px] animate-[tooltip-in_200ms_var(--ease-out)] rounded-lg border border-line bg-surface grad-sheen p-6 shadow-float">
+        <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
+        <DialogPrimitive.Content className="fixed inset-0 z-[60] m-auto h-fit w-[calc(100vw-32px)] max-w-[440px] animate-[tooltip-in_200ms_var(--ease-out)] rounded-lg border border-line bg-surface grad-sheen p-6 shadow-float">
           <DialogPrimitive.Title className="text-[18px]/[26px] font-semibold text-fg">Arquivar este agente?</DialogPrimitive.Title>
           <DialogPrimitive.Description className="mt-2 text-sm text-muted [overflow-wrap:anywhere]">
             <strong className="font-medium text-fg">{botName}</strong> sai da lista principal e vai para Arquivados. As tarefas deste agente serão

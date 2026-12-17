@@ -17,7 +17,7 @@
 //      lado no desktop (conversa utilizável, "Fechar painel", Voltar do navegador, link direto), a tela cheia em 375 px ("Voltar" à mesma conversa), a tabela embutida e "Abrir em tela inteira".
 //   A30: Biblioteca, vazio, cartão, painel com doc em leitura, painel com doc em edição, painel com tabela e aviso de conflito, cada um em 1280 e 375 px, com axe e sem rolagem horizontal (`proveScreen`).
 //   7. Aprovação da exclusão de doc (A35, decisão 23): o bot pede `doc_delete` de um doc "Plano" com acesso, o worker real pausa na aprovação, e o título "Plano" aparece ao lado da ação no cartão da conversa
-//      (pendente e respondido) e na linha abaixo da ação em "Aguardando você", no Início (a tela Aprovações saiu); o cartão de exclusão de registros de tabela segue com o nome da tabela. A30 nessas
+//      (pendente e respondido) e na linha abaixo da ação em "Aguardando você", na tela Aprovações (`/pendencias`, WEB-06); o cartão de exclusão de registros de tabela segue com o nome da tabela. A30 nessas
 //      telas, em 1280 e 375 px.
 //
 // UMA RESPOSTA COM TRÊS CHAMADAS (A4). O provedor falso faz uma chamada por mensagem, então a resposta "cria o doc e altera a tabela duas vezes" são três respostas reais (três execuções). O teste prova
@@ -32,11 +32,13 @@ import type { DataTable, Doc, DocSummary, DocVersionList, TableColumnInput } fro
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { tableMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import { E2E_PORTS } from '../../../tests/support/e2e-env';
-import { ORIGIN, apiHeaders, attachShot, backLink, contentOf, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, openHomePending, openSettings, test, uniqueBotName, watchPage } from './support/fixtures';
+import { ORIGIN, apiHeaders, attachShot, backLink, contentOf, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, openPendingList, pendingDetail, openSettings, test, uniqueBotName, watchPage } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
 const DESKTOP = { width: 1280, height: 800 };
+/** Largura em que o painel do artefato fica AO LADO: a conversa (1440 − trilho de 64 − painel de agentes de 288 = 1088 px) passa dos 65,5 rem; em 1280 ele abre por cima. */
+const DESKTOP_WIDE = { width: 1440, height: 900 };
 const MOBILE = { width: 375, height: 812 };
 const CONTROL = `http://127.0.0.1:${E2E_PORTS.control}`;
 const FAKE_PROVIDER = 'valid-e2e-artifacts-1111';
@@ -163,12 +165,12 @@ async function proveScreen(page: Page, info: TestInfo, name: string): Promise<vo
   await attachShot(page, info, `A30-${name}`);
 }
 
-/** A30 nas duas larguras da mesma tela (a tela continua aberta: a largura só muda o layout). Termina em 1280 px. */
-async function proveBothWidths(page: Page, info: TestInfo, name: string): Promise<void> {
+/** A30 nas duas larguras da mesma tela (a tela continua aberta: a largura só muda o layout). Termina na largura do desktop pedida (1280 px por padrão). */
+async function proveBothWidths(page: Page, info: TestInfo, name: string, desktop = DESKTOP): Promise<void> {
   await page.setViewportSize(MOBILE);
   await proveScreen(page, info, `${name}-375`);
-  await page.setViewportSize(DESKTOP);
-  await proveScreen(page, info, `${name}-1280`);
+  await page.setViewportSize(desktop);
+  await proveScreen(page, info, `${name}-${desktop.width}`);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -246,7 +248,7 @@ test('A1: a Biblioteca do agente junta os docs e as tabelas dele com tipo e tít
 
   // "Compartilhar" (A29), agora na página própria do doc: acrescentar o Beta ao doc do Alfa muda o doc, e ele passa a aparecer na Biblioteca do Beta.
   await page.goto(`/docs/${alphaDoc.id}`);
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await page.getByRole('button', { name: 'Compartilhar com agentes', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: `Compartilhar · ${alphaDoc.title}`, exact: true });
   await expect(drawer.getByRole('checkbox', { name: alpha.name, exact: true })).toBeChecked();
   await drawer.getByRole('checkbox', { name: beta.name, exact: true }).check();
@@ -259,14 +261,16 @@ test('A1: a Biblioteca do agente junta os docs e as tabelas dele com tipo e tít
   await expect(item(alphaTable.name)).toHaveCount(0);
   // E a tabela, pelo mesmo botão na página própria dela (A29: o compartilhamento de tabela não se perdeu).
   await page.goto(`/tabelas/${alphaTable.id}`);
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await page.getByRole('button', { name: 'Mais ações da tabela', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Compartilhar com agentes', exact: true }).click();
   await expect(page.getByRole('dialog', { name: `Compartilhar · ${alphaTable.name}`, exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
 
   // "Novo doc" na Biblioteca do Alfa: o título vazio e o de 121 caracteres são recusados com a mensagem e nada é criado; o de 120 cria, com o Alfa já marcado, e abre a página do doc (A8).
   await page.goto(`/bots/${alpha.id}/biblioteca`);
   const docsBefore = (await docsOfBot(page, headers, alpha.id)).length;
-  await page.getByRole('button', { name: 'Novo doc', exact: true }).click();
+  await page.getByRole('button', { name: 'Novo', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Doc', exact: true }).click();
   const newDoc = page.getByRole('dialog', { name: 'Novo doc', exact: true });
   await newDoc.getByRole('button', { name: 'Criar doc' }).click();
   await expect(newDoc.getByRole('alert')).toHaveText('Dê um título ao doc.');
@@ -289,7 +293,8 @@ test('A1: a Biblioteca do agente junta os docs e as tabelas dele com tipo e tít
   // "Nova tabela" na Biblioteca do Beta: o nome vazio não habilita "Criar tabela", o bot já vem escolhido (o agente da Biblioteca), e criar abre a página da tabela.
   // O "sem escolher o bot, Criar tabela não habilita" saiu com a área Artefatos: aberto pela Biblioteca, o diálogo sempre nasce com o agente dela.
   await page.goto(`/bots/${beta.id}/biblioteca`);
-  await page.getByRole('button', { name: 'Nova tabela', exact: true }).click();
+  await page.getByRole('button', { name: 'Novo', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Tabela', exact: true }).click();
   const newTable = page.getByRole('dialog', { name: 'Nova tabela', exact: true });
   await expect(newTable.getByRole('button', { name: 'Criar tabela' })).toBeDisabled();
   await expect(newTable.getByLabel('Agente', { exact: true })).toHaveValue(beta.id);
@@ -329,29 +334,31 @@ test('A3: "Tabelas" e "Artefatos" saíram do cabeçalho, do menu e de Configura�
   const bot = await createBot(page, headers, 'Art Navegação');
   const library = `/bots/${bot.id}/biblioteca`;
 
-  // Desktop: o ícone "Tabelas do bot" e o "Artefatos" não existem mais; "Biblioteca" leva à Biblioteca do agente.
+  // Desktop: "Tabelas do bot" e "Artefatos" não existem mais; o "Mais" do cabeçalho (WEB-04) leva à Biblioteca do agente.
   await page.setViewportSize(DESKTOP);
   await page.goto(`/bots/${bot.id}`);
-  await expect(page.getByRole('link', { name: 'Arquivos do agente', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Mais', exact: true }).click();
+  await expect(page.getByRole('menuitem', { name: 'Arquivos do agente', exact: true })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'Biblioteca', exact: true })).toHaveAttribute('href', library);
+  await expect(page.getByRole('menuitem', { name: /Tabelas do bot|^Artefatos$/ })).toHaveCount(0);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('link', { name: 'Tabelas do bot' })).toHaveCount(0);
   await expect(page.getByRole('link', { name: 'Artefatos', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('link', { name: 'Biblioteca', exact: true })).toHaveAttribute('href', library);
 
-  // Celular: o menu "Mais ações do agente" tem Biblioteca e não tem Tabelas nem Artefatos.
+  // Celular: a folha do perfil (M2) tem Biblioteca e não tem Tabelas nem Artefatos; Biblioteca abre o perfil na aba dela, que leva à página da Biblioteca.
   await page.setViewportSize(MOBILE);
   await page.goto(`/bots/${bot.id}`);
-  await page.getByRole('button', { name: 'Mais ações do agente', exact: true }).click();
-  const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem', { name: 'Tabelas', exact: true })).toHaveCount(0);
-  await expect(menu.getByRole('menuitem', { name: 'Artefatos', exact: true })).toHaveCount(0);
-  await expect(menu.getByRole('menuitem', { name: 'Biblioteca', exact: true })).toHaveAttribute('href', library);
-  await menu.getByRole('menuitem', { name: 'Biblioteca', exact: true }).click();
-  await expect(page).toHaveURL(`${ORIGIN}${library}`);
+  await page.getByRole('button', { name: new RegExp(`^Perfil de .*: Alma, Tarefas, Aprovações e Biblioteca`) }).click();
+  const sheet = page.getByRole('dialog', { name: /^Perfil de / });
+  await expect(sheet.getByRole('link', { name: /^Tabelas/ })).toHaveCount(0);
+  await expect(sheet.getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
+  await expect(sheet.getByRole('link', { name: /^Biblioteca/ })).toHaveAttribute('href', `/bots/${bot.id}/perfil?aba=biblioteca`);
+  await page.goto(library);
   await expect(page.getByRole('heading', { level: 1, name: `Biblioteca de ${bot.name}` })).toBeVisible();
-  // No celular o "Voltar" da Biblioteca leva ao pai fixo, o perfil do agente (`mobile-nav.ts`).
-  await expect(backLink(page)).toHaveAttribute('href', `/bots/${bot.id}/perfil`);
+  // No celular o "Voltar" da Biblioteca leva ao pai fixo, o perfil do agente na aba Biblioteca (`mobile-nav.ts`).
+  await expect(backLink(page)).toHaveAttribute('href', `/bots/${bot.id}/perfil?aba=biblioteca`);
   await backLink(page).click();
-  await expect(page).toHaveURL(`${ORIGIN}/bots/${bot.id}/perfil`);
+  await expect(page).toHaveURL(`${ORIGIN}/bots/${bot.id}/perfil?aba=biblioteca`);
   // Phase 18 (A19): o Início não tem atalho de Artefatos.
   await page.goto('/');
   await expect(contentOf(page).getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
@@ -711,7 +718,7 @@ test('A11 e A15: o bot grava a versão seguinte enquanto o dono edita e o confli
   await page.getByRole('textbox', { name: 'Texto do doc em Markdown' }).fill('Versão três, do dono.');
   await page.getByRole('button', { name: 'Salvar', exact: true }).click();
   await expect(reading).toContainText('Versão três, do dono.');
-  await page.getByRole('button', { name: 'Histórico', exact: true }).click();
+  await page.getByRole('button', { name: 'Histórico de versões', exact: true }).click();
   const history = page.getByRole('dialog', { name: 'Histórico de versões' });
   await expect(history.getByRole('button', { name: /^Versão 3/ })).toBeVisible();
   await expect(history.getByRole('button', { name: /^Versão 2/ })).toContainText('Agente');
@@ -820,7 +827,7 @@ test('A5, A7 e A30: no desktop o cartão abre o doc num painel ao lado com a con
   const problems = watchPage(page);
   const headers = await start(page);
   const { bot, doc, url } = await buildConversation(page, headers, 'Art Bot Painel do doc');
-  await page.setViewportSize(DESKTOP);
+  await page.setViewportSize(DESKTOP_WIDE);
   await page.goto(url);
   await expect(docCard(page, 'Plano')).toBeVisible();
 
@@ -839,7 +846,7 @@ test('A5, A7 e A30: no desktop o cartão abre o doc num painel ao lado com a con
   await composer(page).fill('Mensagem de teste com o painel aberto');
   await expect(composer(page)).toHaveValue('Mensagem de teste com o painel aberto');
   // A30: o painel com o doc em leitura.
-  await proveBothWidths(page, info, 'painel-doc-leitura');
+  await proveBothWidths(page, info, 'painel-doc-leitura', DESKTOP_WIDE);
 
   // "Fechar painel" fecha e devolve o foco ao cartão; a conversa e o texto digitado ficam como estavam.
   await page.getByRole('button', { name: 'Fechar painel', exact: true }).click();
@@ -866,7 +873,7 @@ test('A5, A7 e A30: no desktop o cartão abre o doc num painel ao lado com a con
   await visualEditor(docPanel(page)).click();
   await page.keyboard.press('Control+End');
   await page.keyboard.type('Linha escrita pelo dono no painel.');
-  await proveBothWidths(page, info, 'painel-doc-edicao');
+  await proveBothWidths(page, info, 'painel-doc-edicao', DESKTOP_WIDE);
 
   // Texto não salvo: fechar o painel pergunta; "Continuar editando" mantém o painel e o texto.
   await page.getByRole('button', { name: 'Fechar painel', exact: true }).click();
@@ -882,7 +889,7 @@ test('A5, A7 e A30: no desktop o cartão abre o doc num painel ao lado com a con
   await expect(conflict).toBeVisible();
   await expect(visualEditor(docPanel(page))).toContainText('Linha escrita pelo dono no painel.');
   expect((await readDoc(page, headers, doc.id)).content).toBe(`${PLAN_CONTENT}- Item que o bot acrescentou`);
-  await proveBothWidths(page, info, 'painel-doc-conflito');
+  await proveBothWidths(page, info, 'painel-doc-conflito', DESKTOP_WIDE);
   await conflict.getByRole('button', { name: 'Descartar e carregar a versão atual' }).click();
   await expect(docPanel(page).getByRole('region', { name: 'Texto do doc' })).toContainText('Item que o bot acrescentou');
   expect(problems.filter((problem) => problem !== `409 PATCH /api/docs/${doc.id}`)).toEqual([]);
@@ -896,7 +903,7 @@ test('A6: em 375 px o cartão abre o artefato em tela cheia e o Voltar retorna �
   await page.setViewportSize(MOBILE);
   await page.goto(url);
   await expect(docCard(page, 'Plano')).toBeVisible();
-  await expect(page.getByText('Encontrei:').first()).toBeVisible();
+  await expect(conversationLog(page).getByText('Encontrei:').first()).toBeVisible();
 
   await docCard(page, 'Plano').click();
   await expect(docPanel(page)).toBeVisible();
@@ -913,7 +920,7 @@ test('A6: em 375 px o cartão abre o artefato em tela cheia e o Voltar retorna �
   await expect(page).toHaveURL(`${ORIGIN}/bots/${bot.id}`);
   await expect(conversationLog(page)).toBeVisible();
   await expect(docCard(page, 'Plano')).toBeVisible();
-  await expect(page.getByText('Encontrei:').first()).toBeVisible();
+  await expect(conversationLog(page).getByText('Encontrei:').first()).toBeVisible();
   // O endereço com `?artefato=` também abre em tela cheia direto, e o do doc que não existe mostra a mensagem do painel sem derrubar a conversa.
   await page.goto(`${url}?artefato=doc:${doc.id}`);
   await expect(docPanel(page)).toBeVisible();
@@ -927,7 +934,8 @@ test('A7 e A30: a tabela abre embutida no painel com "Abrir em tela inteira", qu
   const problems = watchPage(page);
   const headers = await start(page);
   const { table, url } = await buildConversation(page, headers, 'Art Bot Painel da tabela');
-  await page.setViewportSize(DESKTOP);
+  // O painel ao lado (520 px) só existe com a conversa de 65,5 rem ou mais: 1440 px, como no A5.
+  await page.setViewportSize(DESKTOP_WIDE);
   await page.goto(url);
   await expect(tableCard(page, 'Tarefas')).toBeVisible();
   await tableCard(page, 'Tarefas').click();
@@ -940,7 +948,7 @@ test('A7 e A30: a tabela abre embutida no painel com "Abrir em tela inteira", qu
   const log = (await conversationLog(page).boundingBox())!;
   const panel = (await tablePanel(page).boundingBox())!;
   expect(log.x + log.width, 'o painel está ao lado da conversa').toBeLessThanOrEqual(panel.x + 1);
-  await proveBothWidths(page, info, 'painel-tabela');
+  await proveBothWidths(page, info, 'painel-tabela', DESKTOP_WIDE);
 
   // "Abrir em tela inteira": a página própria da tabela, com a grade completa.
   await tablePanel(page).getByRole('link', { name: 'Abrir em tela inteira' }).click();
@@ -990,11 +998,11 @@ async function controlsOutside(scope: Locator): Promise<string[]> {
   });
 }
 
-test('A30: todos os controles do painel cabem na largura dele, no doc em leitura e em edição e na tabela, em 1280 e 375 px', async ({ page }) => {
+test('A30: todos os controles do painel cabem na largura dele, no doc em leitura e em edição e na tabela, em 1440 (ao lado), 1280 (por cima) e 375 px', async ({ page }) => {
   test.setTimeout(240_000);
   const headers = await start(page);
   const { doc, table, url } = await buildConversation(page, headers, 'Art Bot Geometria');
-  for (const [label, size] of [['1280', DESKTOP], ['375', MOBILE]] as const) {
+  for (const [label, size] of [['1440', DESKTOP_WIDE], ['1280', DESKTOP], ['375', MOBILE]] as const) {
     await page.setViewportSize(size);
     await page.goto(`${url}?artefato=doc:${doc.id}`);
     await expect(docPanel(page).getByRole('region', { name: 'Texto do doc' })).toBeVisible();
@@ -1003,7 +1011,9 @@ test('A30: todos os controles do painel cabem na largura dele, no doc em leitura
     await expect(visualEditor(docPanel(page))).toBeVisible();
     expect.soft(await controlsOutside(docPanel(page)), `doc em edição em ${label} px`).toEqual([]);
     await page.goto(`${url}?artefato=table:${table.id}`);
-    await expect(tablePanel(page).getByRole('button', { name: /Tarefa de partida/ })).toBeVisible();
+    // Estreito (ao lado da conversa ou no celular), o painel mostra a lista de registros; largo (por cima da conversa), a grade.
+    const firstRecord = tablePanel(page).getByRole('button', { name: /Tarefa de partida/ }).or(tablePanel(page).getByRole('gridcell', { name: /Tarefa de partida/ }));
+    await expect(firstRecord.first()).toBeVisible();
     expect.soft(await controlsOutside(tablePanel(page)), `tabela em ${label} px`).toEqual([]);
   }
 });
@@ -1102,19 +1112,22 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     // A30: a conversa com o cartão pendente do doc.
     await proveBothWidths(page, info, 'aprovacao-doc-pendente');
 
-    // "Aguardando você", no Início (a tela Aprovações saiu; o Início reúne as pendências de todos os agentes): a linha do bot do doc traz "Doc: Plano" na linha abaixo da ação, como a conta da phase 13; a do bot da tabela traz só a ação, sem título de doc.
-    const waiting = await openHomePending(page);
-    const docRow = waiting.getByRole('link').filter({ hasText: docBot.name });
-    const tableRow = waiting.getByRole('link').filter({ hasText: tableBot.name });
+    // "Aguardando você" na tela Aprovações (WEB-06, as pendências de todos os agentes): a linha do bot do doc traz "Doc: Plano" abaixo da ação, como a conta da
+    // phase 13; a do bot da tabela traz só a ação, sem título de doc.
+    const waiting = await openPendingList(page);
+    const docRow = waiting.getByRole('button').filter({ hasText: docBot.name });
+    const tableRow = waiting.getByRole('button').filter({ hasText: tableBot.name });
     await expect(docRow).toContainText('Excluir doc');
     await expect(docRow).toContainText('Doc: Plano');
     await expect(tableRow).toContainText('Excluir registros');
     await expect(tableRow).not.toContainText('Doc:');
-    // A30: o Início com as duas pendências.
-    await proveBothWidths(page, info, 'inicio-aguardando-doc');
+    // A30: a tela Aprovações com as duas pendências (lista e detalhe; abaixo de 1024 px, os cartões).
+    await proveBothWidths(page, info, 'aprovacoes-aguardando-doc');
 
-    // A linha leva ao cartão do bot do doc, que continua pendente e com o título.
+    // O detalhe do pedido do doc mostra o título e leva ao cartão do bot do doc, que continua pendente e com o título.
     await docRow.click();
+    await expect(pendingDetail(page)).toContainText('Doc: Plano');
+    await pendingDetail(page).getByRole('link', { name: 'Abrir na conversa' }).click();
     await expect(page).toHaveURL(new RegExp(`/bots/${docBot.id}\\?mensagem=`));
     await expect(pendingCard.getByText('Doc: Plano', { exact: true })).toBeVisible();
 
@@ -1144,7 +1157,8 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     await expect.poll(async () => (await page.request.get(`${ORIGIN}/api/docs/${doc.id}`, { headers })).status()).toBe(404);
     // A30: a conversa com o cartão respondido do doc.
     await proveBothWidths(page, info, 'aprovacao-doc-respondida');
-    await expect((await openHomePending(page)).getByRole('link').filter({ hasText: docBot.name })).toHaveCount(0);
+    await openPendingList(page);
+    await expect(page.getByRole('main').getByText(docBot.name)).toHaveCount(0);
     expect(problems).toEqual([]);
   } finally {
     await setRules('neutral');

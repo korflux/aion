@@ -15,6 +15,7 @@ import { Label } from '@/components/ui/input';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { apiErrorMessage, apiFetch } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
+import { StatusBadge } from '@/components/settings/status-badge';
 
 /** Segredo em grupos de 4 caracteres, para ler e digitar no app; o valor copiado continua sem espaços. */
 const groupSecret = (secret: string) => secret.match(/.{1,4}/g)?.join(' ') ?? secret;
@@ -62,7 +63,7 @@ export function TotpSection() {
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
             Aplicativo autenticador
-            {enabled ? <span className="rounded-sm bg-success-soft px-1.5 py-0.5 text-xs font-medium text-success">Ativo</span> : null}
+            {enabled ? <StatusBadge tone="success">Ativo</StatusBadge> : null}
           </p>
           <p className="text-xs text-muted">
             {enabled

@@ -23,6 +23,8 @@ export const FILE_PICKER_ACCEPT = [
   'application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'text/plain,text/markdown,text/csv,application/json',
 ].join(',');
+/** `accept` da linha "Foto ou imagem" da folha do "+" no celular: só as imagens, com os tipos MIME para o Android oferecer câmera e galeria. */
+export const IMAGE_PICKER_ACCEPT = '.jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp';
 /**
  * Um chip do composer. `uploaded` é o arquivo já pendente no servidor (só o id interessa). `sizeBytes` existe no arquivo devolvido por um rascunho
  * (phase 4, F5), que não tem o `File` local: o chip mostra o tamanho original do servidor.

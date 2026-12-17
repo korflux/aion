@@ -37,7 +37,7 @@ import {
   type RoutineRefusedCard,
   type RoutineRunCard,
 } from '@aion/shared';
-import { CalendarCheck, CalendarClock, CalendarCog, CalendarPlus, CalendarX } from 'lucide-react';
+import { CalendarCheck, CalendarClock, CalendarCog, CalendarPlus, CalendarX, Undo2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useId, useRef, useState } from 'react';
@@ -271,11 +271,12 @@ function AppliedCardActions({ cardId, botId, status, routineId, activeLabel, can
           <>
             <StatusBadge tone="success">{activeLabel}</StatusBadge>
             {canEdit && routineId !== null ? (
-              <Button variant="secondary" size="sm" disabled={busy} onClick={() => router.push(`${taskHref(botId, routineId)}?cartao=${cardId}`)}>
+              <Button variant="primary" size="sm" disabled={busy} onClick={() => router.push(`${taskHref(botId, routineId)}?cartao=${cardId}`)}>
                 Editar
               </Button>
             ) : null}
             <Button ref={refuseButton} variant="danger" size="sm" disabled={busy} onClick={() => setOpen(true)}>
+              <Undo2 className="size-4" strokeWidth={1.5} aria-hidden />
               Recusar
             </Button>
           </>

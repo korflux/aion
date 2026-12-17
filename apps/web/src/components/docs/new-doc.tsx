@@ -127,7 +127,7 @@ export function NewDocDialog({ onClose, defaultBotIds = [] }: { onClose: () => v
               <ul className="max-h-56 space-y-2 overflow-y-auto">
                 {bots.map((bot) => (
                   <li key={bot.id}>
-                    <label className="flex cursor-pointer items-center gap-3 rounded border border-line p-2.5">
+                    <label className="flex cursor-pointer items-center gap-3 rounded-md border border-line p-2.5">
                       <input
                         type="checkbox"
                         className="size-4 shrink-0 accent-faisca"

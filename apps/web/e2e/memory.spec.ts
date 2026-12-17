@@ -11,7 +11,7 @@
 // Faísca parada dele. A memória global é
 // estado de todos os bots, então o arquivo é serial e roda no projeto `chromium-memory`, depois das aprovações.
 import type { Locator, Page } from '@playwright/test';
-import { ORIGIN, apiHeaders, attachShot, uniqueBotName, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, faiscaLook, openWorkLine, test, watchPage } from './support/fixtures';
+import { ORIGIN, apiHeaders, openBotAction, attachShot, uniqueBotName, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, faiscaLook, openWorkLine, test, watchPage } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -97,6 +97,9 @@ function expectNoBackground(row: DiffRow): void {
 
 const editor = (page: Page, name: string) => page.getByRole('textbox', { name });
 const save = (page: Page) => page.getByRole('button', { name: 'Salvar' });
+/** A memória do agente abre em leitura (catálogos do celular e do web); "Editar" mostra o editor, e salvar sem nada digitado depois volta à leitura. */
+const editButton = (page: Page) => page.getByRole('main').getByRole('button', { name: 'Editar', exact: true });
+const startEditing = (page: Page) => editButton(page).click();
 const history = (page: Page) => page.getByRole('dialog', { name: 'Histórico de versões' });
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Mensagem' });
 const memoryCards = (page: Page) => page.getByRole('region', { name: 'Memória atualizada' });
@@ -115,8 +118,10 @@ test('o dono edita a memória do bot: contador, limite, salvar e última altera�
   const headerFaisca = page.getByRole('heading', { name: `Memória de ${uniqueBotName('Memorioso')}`, level: 1 }).locator('..').locator('svg.faisca');
   expect(await faiscaLook(headerFaisca)).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#60A5FA' });
   const box = editor(page, `Memória de ${uniqueBotName('Memorioso')}`);
+  await expect(page.getByText('A memória ainda está vazia.')).toBeVisible();
+  await startEditing(page);
   await expect(box).toHaveAttribute('placeholder', 'Anotações que o agente deve lembrar');
-  await expect(page.getByText('0 / 8.000')).toBeVisible();
+  await expect(page.getByText('0 / 8.000', { exact: true })).toBeVisible();
   await expect(page.getByText('Ainda sem alterações.')).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await expectNoA11yViolations(page);
@@ -126,15 +131,18 @@ test('o dono edita a memória do bot: contador, limite, salvar e última altera�
   await expect(save(page)).toBeEnabled();
   await save(page).click();
   await expect(page.getByText('Memória salva', { exact: true })).toBeVisible();
+  await expect(editButton(page), 'salvo, volta à leitura').toBeVisible();
+  await expect(page.getByText(/^\d+ \/ 8\.000 · v\d+$/)).toBeVisible(); // a linha da leitura: contador e versão
+  // A autoria da última alteração fica no rodapé do editor.
+  await startEditing(page);
   await expect(page.getByText(/Última alteração por Você/)).toBeVisible();
-  await expect(save(page)).toBeDisabled();
 
   // Limite: 7.500 caracteres ainda salvam (contador em aviso); 8.001 bloqueiam o Salvar com a mensagem junto do contador.
   await box.fill('a'.repeat(7500));
-  await expect(page.getByText('7.500 / 8.000')).toBeVisible();
+  await expect(page.getByText('7.500 / 8.000', { exact: true })).toBeVisible();
   await expect(save(page)).toBeEnabled();
   await box.fill('a'.repeat(8001));
-  await expect(page.getByText('8.001 / 8.000')).toBeVisible();
+  await expect(page.getByText('8.001 / 8.000', { exact: true })).toBeVisible();
   await expect(page.getByRole('alert').filter({ hasText: 'A memória passou de 8.000 caracteres' })).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await expectNoA11yViolations(page);
@@ -142,15 +150,16 @@ test('o dono edita a memória do bot: contador, limite, salvar e última altera�
   await box.fill('a'.repeat(8000));
   await expect(save(page)).toBeEnabled();
   await save(page).click();
-  await expect(page.getByText('8.000 / 8.000')).toBeVisible();
-  await expect(save(page)).toBeDisabled();
+  await expect(page.getByText(/^8\.000 \/ 8\.000 · v\d+$/)).toBeVisible(); // a linha da leitura
+  await startEditing(page);
   await box.fill('Dono mora em São Paulo.\nPrefere respostas curtas.\nFuso: Brasília.');
   await save(page).click();
-  await expect(save(page)).toBeDisabled();
+  await expect(editButton(page)).toBeVisible();
 
   // 375 px: coluna única, sem rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(page.getByText(/\d{1,3}(\.\d{3})? \/ 8\.000/)).toBeVisible();
+  // No celular a memória abre em leitura: o contador visível é o da linha de leitura ("65 / 8.000 · v3"); o do editor fica escondido até "Editar".
+  await expect(page.getByText(/\d{1,3}(\.\d{3})? \/ 8\.000/).filter({ visible: true })).toBeVisible();
   expect(await faiscaLook(headerFaisca), 'a Faísca do cabeçalho segue com 32 px').toMatchObject({ size: [32, 32] });
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
@@ -165,6 +174,7 @@ test('texto digitado enquanto o salvamento está em andamento não é descartado
   const botId = await createBot(page, 'Digitador');
   await page.goto(`/bots/${botId}/memoria`);
   const box = editor(page, `Memória de ${uniqueBotName('Digitador')}`);
+  await startEditing(page);
 
   // Segura a resposta do PUT: a janela em que o dono segue digitando fica aberta pelo tempo que o teste precisar (em rede móvel ela dura segundos).
   let release!: () => void;
@@ -186,7 +196,7 @@ test('texto digitado enquanto o salvamento está em andamento não é descartado
 
   // A resposta chegou: o salvo virou a versão atual, mas o que o dono digitou depois NÃO foi sobrescrito, e ainda conta como não salvo.
   await expect(page.getByText('Memória salva', { exact: true })).toBeVisible();
-  await expect(box).toHaveValue(typedLater);
+  await expect(box, 'com texto digitado durante o salvamento, o editor segue aberto').toHaveValue(typedLater);
   await expect(save(page)).toBeEnabled();
 
   // Salvar de novo grava o texto completo, e ele sobrevive a recarregar a página.
@@ -194,7 +204,9 @@ test('texto digitado enquanto o salvamento está em andamento não é descartado
   await save(page).click();
   expect((await second).status(), 'o segundo salvamento grava o texto completo').toBe(200);
   await page.unroute(`**/api/bots/${botId}/memory`);
+  await expect(editButton(page), 'o texto inteiro salvo, volta à leitura').toBeVisible();
   await page.reload();
+  await startEditing(page);
   await expect(editor(page, `Memória de ${uniqueBotName('Digitador')}`)).toHaveValue(typedLater);
   expect(problems).toEqual([]);
 });
@@ -212,9 +224,9 @@ test('o histórico lista as versões com o diff rico (fundo por estado e prefixo
   await putMemory(page, path, 'Terceira versão inteira.');
   await page.goto(`/bots/${botId}/memoria`);
   const box = editor(page, `Memória de ${uniqueBotName('Historiador')}`);
-  await expect(box).toHaveValue('Terceira versão inteira.');
+  await expect(page.getByRole('main').getByText('Terceira versão inteira.', { exact: true }).filter({ visible: true })).toBeVisible(); // em leitura
 
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   const drawer = history(page);
   await expect(drawer).toBeVisible();
   // Lista: mais recente primeiro, a atual marcada, autor "Você" e o resumo de linhas.
@@ -262,8 +274,9 @@ test('o histórico lista as versões com o diff rico (fundo por estado e prefixo
 
   // Com texto não salvo no editor, restaurar fica bloqueado e explica o motivo.
   await drawer.getByRole('button', { name: 'Fechar histórico' }).click();
+  await startEditing(page);
   await box.fill('Terceira versão inteira. E mais um pouco.');
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   await drawer.getByRole('button', { name: /Versão 1/ }).click();
   await expect(drawer.getByRole('button', { name: 'Restaurar esta versão' })).toBeDisabled();
   await expect(drawer.getByText(/Salve ou descarte o texto digitado/)).toBeVisible();
@@ -271,13 +284,13 @@ test('o histórico lista as versões com o diff rico (fundo por estado e prefixo
   await box.fill('Terceira versão inteira.');
 
   // Restaurar a versão 1: vira a versão 4 (o histórico não é reescrito) e o editor mostra o texto.
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   await drawer.getByRole('button', { name: /Versão 1/ }).click();
   await drawer.getByRole('button', { name: 'Restaurar esta versão' }).click();
   await expect(page.getByText('Versão restaurada', { exact: true })).toBeVisible();
   await expect(drawer).toHaveCount(0);
   await expect(box).toHaveValue('Primeira versão.');
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   await expect(drawer.getByRole('button', { name: /Versão 4/ })).toContainText('restaurada da versão 1');
   await expect(drawer.getByRole('button', { name: /Versão 1/ })).toBeVisible();
 
@@ -313,12 +326,12 @@ test('em 375 px o toast entra abaixo do cabeçalho do drawer reaberto logo depoi
   await page.goto(`/bots/${botId}/memoria`);
 
   // Restaurar fecha o drawer e mostra o toast no topo; o dono reabre o histórico com o toast (4 s) ainda na tela.
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   await history(page).getByRole('button', { name: /Versão 1/ }).click();
   await history(page).getByRole('button', { name: 'Restaurar esta versão' }).click();
   const toast = page.locator('[data-sonner-toast]').filter({ hasText: 'Versão restaurada' });
   await expect(toast).toBeVisible();
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   const close = history(page).getByRole('button', { name: 'Fechar histórico' });
   await expect(close).toBeVisible();
 
@@ -343,6 +356,7 @@ test('conflito por versão: o texto digitado é preservado, o dono copia e recar
   const headers = await apiHeaders(page);
   await page.goto(`/bots/${botId}/memoria`);
   const box = editor(page, `Memória de ${uniqueBotName('Concorrente')}`);
+  await startEditing(page);
   await expect(box).toHaveValue('Texto inicial.');
 
   // Outra aba (ou o bot) grava enquanto o dono edita: ao salvar, o servidor recusa por versão.
@@ -375,6 +389,7 @@ test('conflito por versão: o texto digitado é preservado, o dono copia e recar
   // 375 px: o modal cabe na tela.
   await page.setViewportSize({ width: 375, height: 812 });
   await putMemory(page, path, 'Mudou de novo por fora.', headers);
+  // Recarregar não sai da edição: o editor segue aberto também em 375 px.
   await box.fill('Outro texto digitado.');
   await save(page).click();
   await expect(modal).toBeVisible();
@@ -415,10 +430,10 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
   await card.getByRole('button', { name: 'Desfazer' }).click();
   await expect(card.getByText('Desfeita', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Desfazer' })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Memória do agente' }).click();
+  await openBotAction(page, 'memoria');
   await expect(page.getByRole('heading', { name: `Memória de ${uniqueBotName('Anotador')}`, level: 1 })).toBeVisible();
-  await expect(editor(page, `Memória de ${uniqueBotName('Anotador')}`)).toHaveValue('');
-  await page.getByRole('button', { name: 'Histórico' }).click();
+  await expect(page.getByText('A memória ainda está vazia.')).toBeVisible(); // em leitura
+  await page.getByRole('button', { name: 'Versões', exact: true }).click();
   // Desfazer a primeira edição volta à memória vazia (versão 0): é uma versão do dono que remove a linha, sem versão de origem.
   await expect(history(page).getByRole('button', { name: /Versão 2/ })).toContainText('Você');
   await expect(history(page).getByRole('button', { name: /Versão 2/ })).toContainText('+0 −1 linha');
@@ -463,7 +478,7 @@ test('as regras globais (a antiga memória global) são editadas só pelo dono: 
   // Parte do Início: no desktop `/bots` leva sozinho à conversa do último agente, e um clique durante esse redirecionamento se perderia.
   await page.goto('/');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+  await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Regras globais', exact: true }).click();
   await expect(page).toHaveURL('/?config=regras');

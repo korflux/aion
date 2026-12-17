@@ -1,7 +1,9 @@
-// Selo de estado do kit (design.md): pílula `caption` com fundo `-soft` e o texto na cor do estado. O tom `neutral` (fundo `--bg-surface-hover`, texto
-// `--text-muted`) é o de um estado sem juízo, como "Uso anônimo" da Pesquisa na web.
+// Selo de estado do kit (Tag do padrão do celular e do web, `docs/identidade/telas/12-celular-e-app.html` e `13-web.html`): pílula de 20 px, texto 12/500, ponto de
+// 6 px na cor do texto e fundo `-soft` do estado. É o selo único do app: estado de tarefa, conta, agente, execução e aprovação. O tom `neutral` (fundo `--bg-selected`,
+// texto `--text-muted`, nunca `--text-subtle` sobre esse fundo) é o de um estado sem juízo, como "Uso anônimo" da Pesquisa na web. Sem tom azul: o azul da marca não
+// marca estado (UI-06). `pulse` faz o ponto pulsar (estado em andamento, como "Trabalhando"); o movimento reduzido o para pela regra global.
 import type { ConnectorAccountStatus } from '@aion/shared';
-import type { ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { cn } from '@/lib/cn';
 
 export type BadgeTone = 'success' | 'warning' | 'danger' | 'neutral';
@@ -10,11 +12,22 @@ const TONES: Record<BadgeTone, string> = {
   success: 'bg-success-soft text-success',
   warning: 'bg-warning-soft text-warning',
   danger: 'bg-danger-soft text-danger',
-  neutral: 'bg-surface-hover text-muted',
+  neutral: 'bg-selected text-muted',
 };
 
-export function StatusBadge({ tone, children }: { tone: BadgeTone; children: ReactNode }) {
-  return <span className={cn('rounded-sm px-1.5 py-0.5 text-xs font-medium', TONES[tone])}>{children}</span>;
+export interface StatusBadgeProps extends ComponentProps<'span'> {
+  tone: BadgeTone;
+  /** Ponto pulsante, para estado em andamento. */
+  pulse?: boolean;
+}
+
+export function StatusBadge({ tone, pulse = false, className, children, ...props }: StatusBadgeProps) {
+  return (
+    <span className={cn('inline-flex h-5 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-2 text-xs/4 font-medium', TONES[tone], className)} {...props}>
+      <span aria-hidden className={cn('size-1.5 shrink-0 rounded-full bg-current', pulse && 'animate-[pulse-dot_1.2s_linear_infinite]')} />
+      {children}
+    </span>
+  );
 }
 
 /**

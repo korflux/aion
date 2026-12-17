@@ -4,8 +4,7 @@ import { inject } from 'vitest';
 import { tableCreateSchema, tableWriteSchema, type TableColumnInput, type TableCell, type DataTable, type FormulaNode, type FormulaType } from '@aion/shared';
 import { BotService } from '../bots/service';
 import { createPool } from '../db/pool';
-import { migrateTestDatabase } from '../testing/migrate';
-import { createTestDatabase } from '../testing/postgres';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { TableService } from './service';
 
 export const owner = { kind: 'owner' } as const;
@@ -16,9 +15,8 @@ export const call = (op: Extract<FormulaNode, { kind: 'call' }>['op'], ...args: 
 
 /** Isola banco e relógio por arquivo de prova; nenhuma credencial externa participa. */
 export async function createTablesWorld(now?: () => Date) {
-  const database = await createTestDatabase(inject('adminDatabaseUrl'));
+  const database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   const pool = createPool(database.url, { applicationName: 'tables-t3-test' });
-  await migrateTestDatabase(pool);
   const tables = new TableService({ pool, now });
   const bots = new BotService({ pool, models: { validateSelection: async () => undefined } });
   const bot = await bots.create({ name: 'Tabelas T3', color: '#60A5FA', model: null, effort: null, stepLimit: 50 }, { ip: '203.0.113.20', userAgent: 'tables-t3-test' });

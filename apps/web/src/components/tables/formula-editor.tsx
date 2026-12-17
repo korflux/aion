@@ -13,12 +13,12 @@ const operationLabels: Record<typeof FORMULA_OPERATORS[number], string> = { ADD:
 
 /** Expressão legível única usada no editor e nas superfícies de somente leitura. */
 export function FormulaExpression({ value, columns }: { value: FormulaNode; columns: TableColumn[] }) {
-  return <p className="whitespace-pre-wrap break-words rounded border border-line p-3 font-mono text-sm">{formulaLabel(value, columns)}</p>;
+  return <p className="whitespace-pre-wrap break-words rounded-md border border-line p-3 font-mono text-sm">{formulaLabel(value, columns)}</p>;
 }
 /** Cada subexpressão é recolhível e tem controles próprios identificados para teclado/leitores de tela. */
 export function FormulaEditor({ value, columns, onChange, depth = 1 }: { value: FormulaNode; columns: TableColumn[]; onChange: (value: FormulaNode) => void; depth?: number }) {
   const id = useId();
-  return <details open className={depth === 1 ? 'min-w-0 rounded border border-line p-3' : 'min-w-0 rounded border-y border-line py-2'}>
+  return <details open className={depth === 1 ? 'min-w-0 rounded-md border border-line p-3' : 'min-w-0 rounded-md border-y border-line py-2'}>
     <summary className="cursor-pointer break-words text-sm">Expressão: {formulaLabel(value, columns)}</summary>
     <div className="mt-3 space-y-3">
       <label className="block text-sm" htmlFor={`${id}-kind`}>Expressão</label>

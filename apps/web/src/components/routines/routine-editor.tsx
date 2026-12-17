@@ -16,7 +16,7 @@
 // sempre, só que a gravação leva o `cardId` (o servidor liga a edição ao cartão, que vira "Editada pelo dono", e avisa o agente) e, ao salvar, volta à conversa
 // com o toast "Tarefa editada". Se a rotina mudou depois do cartão, o servidor responde ROUTINE_CHANGED e a mensagem dele aparece num toast.
 import { useRouter } from 'next/navigation';
-import { LoaderCircle } from 'lucide-react';
+import { LoaderCircle, Play } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
@@ -35,7 +35,7 @@ import { RoutineRecentRuns } from './routine-history';
 import { RoutineMenu } from './routine-menu';
 import { RoutineNotFound } from './routine-states';
 import { RoutinePreview, usePreview } from './routine-preview';
-import { createRoutine, fetchRoutine, replaceRoutine } from './routines-api';
+import { createRoutine, fetchRoutine, replaceRoutine, runRoutineNow } from './routines-api';
 import { ScheduleBuilder } from './schedule-builder';
 import {
   emptyRoutineForm,
@@ -81,7 +81,7 @@ interface RoutineFormProps {
 }
 
 function RoutineForm({ routine, onRoutineChange, proposal, cardId, agentId }: RoutineFormProps) {
-  const exitHref = `/bots/${agentId}/perfil`;
+  const exitHref = `/bots/${agentId}/perfil?aba=tarefas`;
   const router = useRouter();
   const { csrfToken } = useSession();
   const formRef = useRef<HTMLFormElement>(null);
@@ -171,7 +171,7 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId, agentId }: Ro
 
   return (
     <form ref={formRef} onSubmit={(event) => void onSubmit(event)} noValidate className="mx-auto flex min-h-full w-full max-w-[920px] flex-col">
-      <header className="flex h-[52px] shrink-0 items-center justify-between gap-3 px-4 md:px-6">
+      <header className="flex h-12 md:h-[52px] shrink-0 items-center justify-between gap-3 px-4 md:px-6">
         <div className="flex min-w-0 items-center gap-2">
           <BackLink />
           <h1 className="min-w-0 truncate text-[18px]/[26px] font-semibold text-fg">{routine ? routine.name : 'Nova tarefa'}</h1>
@@ -308,10 +308,28 @@ function RoutineForm({ routine, onRoutineChange, proposal, cardId, agentId }: Ro
       </div>
 
       <footer className="sticky bottom-0 z-10 mt-auto flex items-center justify-end gap-2 border-t border-line bg-app px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 md:px-6">
-        <Button asChild variant="ghost">
+        {/* No celular não há Cancelar (catálogo, "Tarefa"): o Voltar do cabeçalho sai sem salvar. */}
+        <Button asChild variant="ghost" className="max-md:hidden">
           <Link href={exitHref}>Cancelar</Link>
         </Button>
-        <Button type="submit" variant="primary" disabled={saving}>
+        {/* No celular "Executar agora" fica ao lado de salvar (passo 6 do plano do celular), com o ícone de play; no desktop segue no menu da tarefa. Executa a versão salva. */}
+        {routine ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="md:hidden"
+            onClick={() =>
+              void runRoutineNow(routine.id, csrfToken).then(
+                () => toast('Execução enfileirada'),
+                (error: unknown) => toast.error(apiErrorMessage(error), { duration: Infinity }),
+              )
+            }
+          >
+            <Play className="size-4" strokeWidth={1.5} aria-hidden />
+            Executar agora
+          </Button>
+        ) : null}
+        <Button type="submit" variant="primary" disabled={saving} className="max-md:flex-1">
           {saving ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" strokeWidth={1.5} aria-hidden /> : null}
           Salvar tarefa
         </Button>

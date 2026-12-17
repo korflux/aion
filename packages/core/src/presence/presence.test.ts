@@ -6,12 +6,12 @@ import { PRESENCE_TTL_MS, PRESENCE_WRITES_PER_MINUTE, type PresenceUpdate } from
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { AuthService } from '../auth/service';
 import { createCredentialVerifier } from '../auth/credentials';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { MIGRATIONS } from '../db/migrations';
 import { createPool, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { createLogger } from '../logging';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { PresenceService, hasLivePresence, isReadThrough, readThroughOf } from './service';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -73,9 +73,8 @@ async function addMessages(conversationId: string, count: number): Promise<strin
 const bot = (botId: string, extra: Partial<PresenceUpdate> = {}): PresenceUpdate => ({ botId, present: true, ...extra });
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'aion-test-presence' });
-  await migrateTestDatabase(pool);
 });
 
 afterAll(async () => {

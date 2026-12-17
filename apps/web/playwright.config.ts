@@ -1,46 +1,99 @@
 // Playwright (E2E da web). Sobe a pilha real de produção (tests/support/e2e-stack.ts) e roda contra ela.
 // Chromium apenas: o aceite de T1 pede layout, teclado e axe, não compatibilidade entre navegadores.
-import { defineConfig, devices } from '@playwright/test';
-import { E2E_ORIGIN } from '../../tests/support/e2e-env';
+//
+// Pilhas paralelas: o app tem dono único, então quase todo spec mexe em estado global (bots, chaves, regras, TOTP) e os specs de uma mesma pilha
+// rodam numa cadeia serial de grupos. Para não pagar a cadeia inteira em série (~30 min), os grupos são repartidos em cinco pilhas
+// independentes (`STACKS`), cada uma com banco, portas, worker e web próprios; o runner `tests/support/e2e-run.ts` (`pnpm test:e2e`) builda uma vez
+// e sobe as cinco ao mesmo tempo, cada uma com `AION_E2E_SHARD=<n>` e uma faixa de portas. Sem `AION_E2E_SHARD`, a config monta uma cadeia só
+// com todos os grupos, na ordem das pilhas (é o que roda com `playwright test` direto, por exemplo para um spec com `--no-deps`).
+import { defineConfig, devices, type PlaywrightTestConfig } from '@playwright/test';
+import { E2E_ORIGIN, E2E_PORT_BASE } from '../../tests/support/e2e-env';
 
-// Todos os specs compartilham UM banco (a pilha sobe uma vez). O shell assume a seção Bots vazia, então os
-// specs que criam bots rodam num projeto à parte, que só começa depois que o projeto principal terminou. O do seletor
-// de modelo (chave do provedor, favoritos e testes são estado global) roda depois do de bots, que assume o provedor
-// desconfigurado. O da conversa (chave do provedor e favoritos) roda depois dos dois. O das aprovações (chave do Composio e
-// regras de aprovação, também globais) roda depois da conversa. O da memória (cria bots e grava a memória global, estado de todos os
-// bots) roda depois das aprovações. O das rotinas (o painel lista todas as rotinas, e o worker dispara as agendadas) roda depois da
-// memória. O das notificações (dispositivos de push são estado global; o worker real envia ao FCM falso e usa o provedor falso) roda
-// depois das rotinas. O de Atividades (lista as execuções e aprovações de todos os bots, e usa o Composio e o provedor falsos) roda
-// depois das notificações. O dos anexos roda depois de Atividades. O do Início (phase 5, T5) lista
-// TODOS os bots e pendências, zera os bots pelo controle da pilha no primeiro teste (precisa do banco sem bots) e troca o provedor, então roda
-// depois de todos os demais que criam esse estado. Conexões (phase 13, CONN-02) cria bots para escolher as contas do Composio, nomeia e libera contas (estado global do conector, também lido
-// pelos specs de aprovações, conversa, Atividades e Início) e troca as chaves do provedor e do conector: roda na MESMA cadeia serial dos que tocam o conector, depois do Início (que zera os
-// bots) e antes do TOTP; não pode ficar no projeto paralelo, onde os specs do shell supõem a seção Bots vazia. O spec do TOTP muda o estado de login do dono e roda por último.
-const BOT_STATE_SPECS = /bots\.spec\.ts$/;
-const MODEL_STATE_SPECS = /model-selector\.spec\.ts$/;
-const CONVERSATION_STATE_SPECS = /conversation\.spec\.ts$/;
-const APPROVAL_STATE_SPECS = /(approvals|agent-profile|agent-pages)\.spec\.ts$/;
-const MEMORY_STATE_SPECS = /memory\.spec\.ts$/;
-const ROUTINE_STATE_SPECS = /routines\.spec\.ts$/;
-const NOTIFICATION_STATE_SPECS = /notifications\.spec\.ts$/;
-const ACTIVITY_STATE_SPECS = /activities\.spec\.ts$/;
-const ATTACHMENT_STATE_SPECS = /attachments\.spec\.ts$/;
-const FILE_STATE_SPECS = /files\.spec\.ts$/;
-const PYTHON_STATE_SPECS = /python\.spec\.ts$/;
-const CONTEXT_STATE_SPECS = /context-preferences\.spec\.ts$/;
-// A rolagem única da conversa (phase 9, T13) cria bot e grava a chave do provedor falso: no projeto paralelo isso trocava a chave
-// no meio de Configurações e do shell. Roda no mesmo worker serial da manutenção de contexto, antes do Início (que zera os bots).
-const CONTEXT_MAINTENANCE_SPECS = /(context-maintenance|conversation-scroll)\.spec\.ts$/;
-// Tabelas (phase 6) e Artefatos (phase 14, passo 8) dividem o projeto serial: os dois criam bots, tabelas e docs, e a lista de Artefatos mostra TODAS as tabelas e docs do banco único.
-const TABLE_STATE_SPECS = /(tables|artifacts)\.spec\.ts$/;
-const HOME_STATE_SPECS = /home\.spec\.ts$/;
-const SETTINGS_KEYS_STATE_SPECS = /settings-keys\.spec\.ts$/;
-const TOTP_STATE_SPECS = /totp\.spec\.ts$/;
-const SERIAL_STATE_SPECS = /(bots|model-selector|conversation|approvals|agent-profile|agent-pages|memory|routines|notifications|activities|attachments|files|python|tables|artifacts|context-preferences|context-maintenance|conversation-scroll|home|settings-keys|totp)\.spec\.ts$/;
+type Project = NonNullable<PlaywrightTestConfig['projects']>[number];
+
+/**
+ * Grupos de specs que mexem em estado global, cada um num projeto serial. O que cada um muda e por que fica onde está na cadeia da pilha:
+ * - bots: cria bots e supõe o provedor desconfigurado; o shell (projeto paralelo) supõe a seção Bots vazia, por isso vem depois dele.
+ * - models: chave do provedor, favoritos e testes de modelo são estado global; depois de bots.
+ * - conversation: chave do provedor e favoritos, que o seletor também lê; depois dos dois.
+ * - approvals (com as páginas do perfil): chave do Composio e regras de aprovação globais.
+ * - memory: cria bots e grava a memória global, lida por todos os bots.
+ * - routines: o painel lista todas as rotinas e o worker dispara as agendadas.
+ * - notifications: dispositivos de push são estado global; usa o Chromium completo no modo sem tela, o único que respeita a permissão de
+ *   notificações que o service worker exige.
+ * - activities: lista as execuções e aprovações de todos os bots.
+ * - attachments e files: uploads e a gestão global dos anexos.
+ * - python: cria arquivos gerados (que Arquivos lista) e troca a saúde do sandbox falso da pilha.
+ * - tables (com Artefatos): criam bots, tabelas e docs, e Artefatos lista todos do banco.
+ * - context e context-maintenance (com a rolagem única da conversa, que cria bot e grava a chave do provedor falso): globais e bots.
+ * - home: lista todos os bots e pendências, zera os bots pelo controle da pilha no primeiro teste e troca o provedor; depois de quem cria esse estado.
+ * - settings-keys: cria bots, nomeia e libera contas do Composio e troca as chaves do provedor e do conector; depois do Início, que zera os bots.
+ * - totp: muda o login do dono (com ele ativo, o login de outro teste pediria código); sempre o último da sua pilha.
+ */
+const GROUPS = {
+  bots: /bots\.spec\.ts$/,
+  models: /model-selector\.spec\.ts$/,
+  conversation: /conversation\.spec\.ts$/,
+  approvals: /(approvals|agent-profile|agent-pages)\.spec\.ts$/,
+  memory: /memory\.spec\.ts$/,
+  routines: /routines\.spec\.ts$/,
+  notifications: /notifications\.spec\.ts$/,
+  activities: /activities\.spec\.ts$/,
+  attachments: /attachments\.spec\.ts$/,
+  files: /files\.spec\.ts$/,
+  python: /python\.spec\.ts$/,
+  tables: /(tables|artifacts)\.spec\.ts$/,
+  context: /context-preferences\.spec\.ts$/,
+  'context-maintenance': /(context-maintenance|conversation-scroll)\.spec\.ts$/,
+  home: /home\.spec\.ts$/,
+  'settings-keys': /settings-keys\.spec\.ts$/,
+  totp: /totp\.spec\.ts$/,
+} as const;
+type Group = keyof typeof GROUPS;
+
+/** Os specs sem estado global (shell, login, idioma): projeto paralelo, sempre o primeiro da pilha 1. */
+const PARALLEL = 'chromium';
+
+/**
+ * As pilhas e a cadeia de cada uma, equilibradas pelo tempo medido em 2026-12-13 (com quatro pilhas a da conversa levava 479 s e definia o total,
+ * por isso a conversa ficou sozinha na 2). Os ids seguem a ordem da cadeia única (sem `AION_E2E_SHARD`), em que o TOTP é o último. Cada
+ * pilha começa com o banco vazio, então a ordem só importa dentro dela. Grupo novo entra na pilha mais leve, respeitando as regras de `GROUPS`.
+ */
+const STACKS: Record<string, readonly (Group | typeof PARALLEL)[]> = {
+  '1': [PARALLEL, 'bots', 'models'],
+  '2': ['conversation'],
+  '3': ['approvals', 'memory', 'routines', 'notifications'],
+  '4': ['activities', 'attachments', 'files', 'python', 'context', 'context-maintenance'],
+  '5': ['tables', 'home', 'settings-keys', 'totp'],
+};
+
+/** Ids das pilhas, lidos pelo runner (`tests/support/e2e-run.ts`), que sobe uma por id. */
+export const STACK_IDS = Object.keys(STACKS);
+
+const shard = process.env.AION_E2E_SHARD;
+if (shard !== undefined && !(shard in STACKS)) throw new Error(`AION_E2E_SHARD inválido: ${shard} (use ${Object.keys(STACKS).join(', ')})`);
+const chain = shard === undefined ? Object.values(STACKS).flat() : STACKS[shard]!;
+
 // Um worker por projeto de estado global: com `--repeat-each` cada repetição de um arquivo é um grupo de testes à parte (a repetição entra
 // no hash do worker), e com 2 workers duas repetições rodariam ao mesmo tempo no MESMO banco (E29), brigando pelo estado que o arquivo
 // supõe só dele (pendências, rotinas, bots). Sem repetição cada projeto tem um arquivo serial, ou seja, um worker: nada muda.
 const ONE_AT_A_TIME = 1;
+const ALL_SERIAL = new RegExp(Object.values(GROUPS).map((pattern) => pattern.source).join('|'));
+
+const projectName = (name: Group | typeof PARALLEL): string => (name === PARALLEL ? PARALLEL : `chromium-${name}`);
+
+/** Cada projeto depende do anterior da cadeia (a dependência é transitiva no Playwright): se um falha, os seguintes da pilha não rodam. */
+const projects: Project[] = chain.map((name, index): Project => {
+  const dependencies = index === 0 ? [] : [projectName(chain[index - 1]!)];
+  if (name === PARALLEL) return { name: PARALLEL, testIgnore: ALL_SERIAL, dependencies, use: { ...devices['Desktop Chrome'] } };
+  return {
+    name: projectName(name),
+    testMatch: GROUPS[name],
+    workers: ONE_AT_A_TIME,
+    dependencies,
+    use: { ...devices['Desktop Chrome'], ...(name === 'notifications' ? { channel: 'chromium' } : {}) },
+  };
+});
 
 export default defineConfig({
   testDir: './e2e',
@@ -54,8 +107,10 @@ export default defineConfig({
   // No CI uma segunda tentativa transforma um flake isolado em "flaky" no relatório (com o trace da primeira), em vez de derrubar o job e esconder
   // os projetos seguintes da cadeia (E27). Local não repete: a falha tem de aparecer.
   retries: process.env.CI ? 1 : 0,
-  reporter: [['list'], ['html', { open: 'never' }]],
-  outputDir: 'test-results',
+  // Saídas por faixa de portas: o Playwright limpa o `outputDir` ao começar, e execuções simultâneas (as pilhas do runner, ou dois agentes no mesmo
+  // checkout) apagariam os artefatos umas das outras.
+  reporter: [['list'], ['html', { open: 'never', outputFolder: `playwright-report/${E2E_PORT_BASE}` }]],
+  outputDir: `test-results/${E2E_PORT_BASE}`,
   use: {
     baseURL: E2E_ORIGIN,
     trace: 'retain-on-failure',
@@ -63,129 +118,7 @@ export default defineConfig({
     locale: 'pt-BR',
     timezoneId: 'America/Sao_Paulo',
   },
-  projects: [
-    { name: 'chromium', testIgnore: SERIAL_STATE_SPECS, use: { ...devices['Desktop Chrome'] } },
-    { name: 'chromium-bots', testMatch: BOT_STATE_SPECS, workers: ONE_AT_A_TIME, dependencies: ['chromium'], use: { ...devices['Desktop Chrome'] } },
-    {
-      name: 'chromium-models',
-      testMatch: MODEL_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // A conversa muda o estado global do provedor (chave, sem chave) e dos favoritos, que o seletor de modelo também lê, então
-      // roda depois dele e de bots. O worker da pilha executa os bots contra o provedor falso.
-      name: 'chromium-conversation',
-      testMatch: CONVERSATION_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // As aprovações mudam a chave do Composio e as regras globais por ação, que não podem aparecer nos outros specs, e usam o
-      // provedor falso e o worker como a conversa: por isso rodam depois dela.
-      name: 'chromium-approvals',
-      testMatch: APPROVAL_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // A memória cria bots e grava a memória global (lida por todos os bots), e usa o provedor falso e o worker como a conversa:
-      // por isso roda depois dela e das aprovações.
-      name: 'chromium-memory',
-      testMatch: MEMORY_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // As rotinas são estado global (o painel lista todas) e o worker da pilha as dispara contra o provedor falso, como a conversa: por
-      // isso rodam depois dela, das aprovações e da memória.
-      name: 'chromium-routines',
-      testMatch: ROUTINE_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Os dispositivos de push são estado global (a tela os lista) e o worker da pilha envia ao FCM falso e executa os bots contra o
-      // provedor falso, como a conversa: por isso rodam depois das rotinas e de todos os que mexem no provedor.
-      // `channel: 'chromium'` (o Chromium completo no modo sem tela novo, e não o "headless shell" dos demais): só ele respeita a concessão da
-      // permissão de notificações, que o service worker exige para mostrar o aviso; o shell sem tela a nega sempre.
-      name: 'chromium-notifications',
-      testMatch: NOTIFICATION_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines'],
-      use: { ...devices['Desktop Chrome'], channel: 'chromium' },
-    },
-    {
-      // Atividades lista TODAS as execuções e aprovações pendentes (estado global) e cria bots, execuções e a rotina contra o provedor e o
-      // Composio falsos, como a conversa e as aprovações: por isso roda depois de todos os que mexem nesse estado.
-      name: 'chromium-activities',
-      testMatch: ACTIVITY_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Uploads e visão alteram estado global; depois de Atividades (que lista as execuções) e antes do TOTP.
-      name: 'chromium-attachments', testMatch: ATTACHMENT_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Gestão global dos anexos usa os arquivos e o provedor já configurados, antes da alteração de autenticação.
-      name: 'chromium-files', testMatch: FILE_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-attachments'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Python (phase 4, T8): cria arquivos gerados que Arquivos lista e troca a saúde do sandbox falso da pilha (estado global de Configurações → Python),
-      // então roda depois da gestão de arquivos e antes do TOTP.
-      name: 'chromium-python', testMatch: PYTHON_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-files'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Tabelas e Artefatos (phase 14, passo 8) criam bots e dados persistentes (tabelas e docs) e rodam em série neste projeto, um arquivo depois do outro; sempre antes dos resets do Início e da mudança de login/TOTP.
-      name: 'chromium-tables', testMatch: TABLE_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-python'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Contexto altera globais e bots, isolado antes do reset do Início.
-      name: 'chromium-context', testMatch: CONTEXT_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-tables'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Manutenção compartilha provedor e configurações com contexto; execução serial antes do reset do Início.
-      name: 'chromium-context-maintenance', testMatch: CONTEXT_MAINTENANCE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-context'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // O Início (phase 5, T5) lista todos os bots, pendências e sessões (estado global), zera os bots no primeiro teste e remove e devolve a chave do provedor:
-      // por isso roda depois de todos os que criam esse estado e antes do TOTP, que muda o login.
-      name: 'chromium-home', testMatch: HOME_STATE_SPECS, workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-context-maintenance'], use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // Conexões (phase 13, CONN-02): cria bots, nomeia e libera contas do Composio e troca as chaves do provedor e do conector (estado global). Roda depois do Início, que zera os bots, e antes do
-      // TOTP, que muda o login; as chaves que o spec deixa para trás não afetam o TOTP, que só faz login.
-      name: 'chromium-settings-keys',
-      testMatch: SETTINGS_KEYS_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium-home'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-    {
-      // O TOTP é estado global (dono único): com ele ativo, o login de outro teste pediria código. Por isso o spec
-      // dele roda sozinho, depois de todos os demais (inclusive os de bots e de modelos, que também fazem login), e
-      // cada teste o devolve ao estado desativado.
-      name: 'chromium-totp',
-      testMatch: TOTP_STATE_SPECS,
-      workers: ONE_AT_A_TIME,
-      dependencies: ['chromium', 'chromium-bots', 'chromium-models', 'chromium-conversation', 'chromium-approvals', 'chromium-memory', 'chromium-routines', 'chromium-notifications', 'chromium-activities', 'chromium-attachments', 'chromium-files', 'chromium-python', 'chromium-home', 'chromium-settings-keys'],
-      use: { ...devices['Desktop Chrome'] },
-    },
-  ],
+  projects,
   webServer: {
     command: 'pnpm exec tsx ../../tests/support/e2e-stack.ts',
     url: `${E2E_ORIGIN}/login`,

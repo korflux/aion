@@ -40,3 +40,6 @@ overrides:
   # ws fixado em >= 8.23.1 (2026-12-05): o `pyodide` do sandbox resolve uma 8.x abaixo de 8.23.0 (DoS por respostas de pong sem limite,
   # advisory alto). Remover quando o `pyodide` exigir >= 8.23.0.
   "ws@>=8.0.0 <8.23.0": "^8.23.1"
+  # vite fixado em >= 8.3.7 na linha 8.3 (2026-12-16): o `vitest` resolvia 8.3.3, com execução de código no servidor de desenvolvimento
+  # exposto à rede (GHSA-p4f5-76q4-ffq7, crítico). Só ferramenta de teste. Remover quando o `vitest` exigir >= 8.3.7.
+  "vite@>=8.3.0 <8.3.7": "~8.3.7"

@@ -91,13 +91,15 @@ export async function waitUntil(
 }
 
 /**
- * Roda o pnpm que iniciou o processo atual (`npm_execpath`), sem depender do PATH nem de shell. Em falha,
+ * Roda o pnpm que iniciou o processo atual (`npm_execpath`), sem depender do PATH nem de shell. O pnpm pode ser um script do Node
+ * (`pnpm.cjs`, rodado pelo Node atual) ou o executável nativo (`@pnpm/exe`, `pnpm.exe` no Windows), chamado direto. Em falha,
  * o erro carrega a saída do comando (o build quebrado precisa aparecer no relatório do teste).
  */
 export function runPnpm(args: string[], cwd: string): void {
   const pnpm = process.env.npm_execpath;
   try {
-    if (pnpm) execFileSync(process.execPath, [pnpm, ...args], { cwd, stdio: 'pipe' });
+    if (pnpm && /\.(?:c?js|mjs)$/i.test(pnpm)) execFileSync(process.execPath, [pnpm, ...args], { cwd, stdio: 'pipe' });
+    else if (pnpm) execFileSync(pnpm, args, { cwd, stdio: 'pipe' });
     else execFileSync('pnpm', args, { cwd, stdio: 'pipe', shell: true });
   } catch (error) {
     const failure = error as { stdout?: Buffer; stderr?: Buffer };

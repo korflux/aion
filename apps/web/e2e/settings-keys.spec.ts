@@ -138,6 +138,15 @@ const providerCard = (page: Page) => page.getByRole('region', { name: 'Provedor 
 const anthropicCard = (page: Page) => page.getByRole('region', { name: 'Provedor de IA · Anthropic' });
 const connectorCard = (page: Page) => page.getByRole('region', { name: 'Ferramentas · Composio' });
 const searchKeyCard = (page: Page) => page.getByRole('region', { name: 'Chave da Parallel (opcional)' });
+
+/**
+ * Celular: abre direto o detalhe de uma conexão (`?config=conexoes&conexao=<id>`), o cartão que a linha da lista-resumo abre. A lista em si e o caminho por ela
+ * são provados no teste do Provedor em 375 px.
+ */
+async function openConnection(page: Page, id: 'opencode' | 'composio' | 'web'): Promise<void> {
+  await page.goto(`/?config=conexoes&conexao=${id}`);
+  await expect(page.getByRole('dialog').getByRole('heading', { level: 2, name: 'Conexões', exact: true })).toBeVisible();
+}
 /** O esqueleto de carregamento da pesquisa na web (os outros cartões também têm um, com outro nome). */
 const searchSkeleton = (page: Page) => page.locator('[aria-busy="true"][aria-label="Carregando pesquisa na web"]');
 
@@ -845,13 +854,31 @@ test.describe('mobile (375 × 812)', () => {
     const watch = await monitor(page);
     const card = providerCard(page);
     await openSettings(page, 'conexoes');
+
+    // No celular a seção ocupa o modal sem a navegação lateral: o cabeçalho tem "Voltar às seções" (a lista do modal), e Conexões é a lista-resumo do catálogo
+    // (`cfgConexoes`): uma linha por provedor, conta e serviço, com o estado sempre no selo; os cartões só aparecem no detalhe.
+    await expect(page.getByRole('navigation', { name: 'Seções de Configurações' })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'Voltar às seções' })).toHaveAttribute('href', '/?config=');
+    await expect(card).toHaveCount(0);
+    const providerRow = page.getByRole('link', { name: /^OpenCode Go/ });
+    await expect(providerRow).toContainText('Sem chave');
+    await expect(page.getByRole('link', { name: /^Anthropic/ })).toContainText('Sem chave');
+    await expect(page.getByRole('link', { name: /^Chave do Composio/ })).toContainText('Sem chave');
+    await expect(page.getByRole('link', { name: /^Pesquisa na web/ })).toContainText(/Ligada|Desligada/);
+    await expect(page.getByRole('link', { name: /^Python/ })).toContainText(/Disponível|Não instalado|Indisponível agora/);
+    await expectNoHorizontalScroll(page);
+    await expectNoA11yViolations(page);
+    await attachCleanShot(page, testInfo, 'conexoes-375-lista');
+
+    // A linha abre o detalhe (o cartão do provedor), com o nome no cabeçalho e "Voltar às conexões".
+    await providerRow.click();
+    await expect(page).toHaveURL(/\/\?config=conexoes&conexao=opencode$/);
+    await expect(page.getByRole('dialog', { name: 'OpenCode Go' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Voltar às conexões' })).toHaveAttribute('href', '/?config=conexoes');
+    await expect(card).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'provedores-375-nao-configurado');
-
-    // No celular a seção ocupa o modal sem a navegação lateral: o cabeçalho tem "Voltar às seções" (a lista do modal).
-    await expect(page.getByRole('navigation', { name: 'Seções de Configurações' })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: 'Voltar às seções' })).toHaveAttribute('href', '/?config=');
 
     // Salvar com a resposta simulada no navegador, para chegar ao estado configurado sem gastar validação real: o fluxo real de salvar é o do desktop, e o orçamento de 10 validações
     // por minuto do arquivo (ver o cabeçalho) não tem uma para o mobile do Provedor. A tela trata a resposta do POST como o estado da chave, então o resto do teste segue como se tivesse salvado.
@@ -909,7 +936,7 @@ test.describe('mobile (375 × 812)', () => {
     const bot = await createBot(page, headers, 'Conta no celular');
     const watch = await monitor(page);
     const card = connectorCard(page);
-    await openSettings(page, 'conexoes');
+    await openConnection(page, 'composio');
     await expectNoHorizontalScroll(page);
     await attachCleanShot(page, testInfo, 'conectores-375-nao-configurado');
 
@@ -1020,7 +1047,7 @@ test.describe('mobile (375 × 812)', () => {
       if (route.request().method() === 'GET') await new Promise((resolve) => setTimeout(resolve, 1_500));
       await route.continue();
     });
-    await openSettings(page, 'conexoes');
+    await openConnection(page, 'web');
     await expect(searchSkeleton(page)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await attachCleanShot(page, testInfo, 'pesquisa-375-carregando');
@@ -1038,8 +1065,8 @@ test.describe('mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachCleanShot(page, testInfo, 'pesquisa-375-anonima');
 
-    // No celular a seção tem "Voltar às seções" (a lista do modal).
-    await expect(page.getByRole('link', { name: 'Voltar às seções' })).toHaveAttribute('href', '/?config=');
+    // No celular o detalhe da conexão tem "Voltar às conexões" (a lista-resumo da seção).
+    await expect(page.getByRole('link', { name: 'Voltar às conexões' })).toHaveAttribute('href', '/?config=conexoes');
 
     // Validando e chave recusada, com a resposta simulada (não consome o limite de validações da API).
     await page.route('**/api/credentials/web_search', async (route) => {

@@ -10,7 +10,7 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/settings/confirm-dialog';
 import { Button } from '@/components/ui/button';
-import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { deleteRoutine, pauseRoutine, resumeRoutine, runRoutineNow } from './routines-api';
@@ -88,8 +88,9 @@ export function RoutineMenu({ routine, onChanged, onDeleted }: RoutineMenuProps)
           <MenuItem asChild>
             <Link href={taskHref(routine.bot.id, routine.id, 'historico')}>Histórico</Link>
           </MenuItem>
-          <MenuItem className="text-danger data-[highlighted]:bg-danger-soft" onSelect={() => setConfirmOpen(true)}>
-            Excluir
+          <MenuSeparator />
+          <MenuItem danger onSelect={() => setConfirmOpen(true)}>
+            Excluir…
           </MenuItem>
         </MenuContent>
       </Menu>

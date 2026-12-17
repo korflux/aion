@@ -4,11 +4,11 @@
 // observáveis (respostas, banco, auditoria e logs), em vez de um teste por campo.
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
 import { openSecret, sealSecret } from '../crypto/secret-box';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { createLogger } from '../logging';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { createCredentialVerifier } from './credentials';
 import { AuthService, LOGIN_IP_LOCK_MS, type LoginInput, type RequestOrigin } from './service';
 import { totpCodeForStep, totpStepAt } from './totp';
@@ -88,9 +88,8 @@ async function activate(auth: AuthService): Promise<string> {
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'totp-test', max: 5 });
-  await migrateTestDatabase(pool);
 });
 
 afterAll(async () => {

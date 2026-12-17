@@ -2,7 +2,7 @@
 
 // Hook da conversa do agente: carrega o snapshot, acompanha o SSE, informa presença e leitura (`usePresence`)
 // e expõe as ações (enviar, parar, repetir, trocar modelo, carregar mensagens antigas e, na phase 4, cancelar complemento e receber o rascunho
-// devolvido). Quem o usa deve receber `key={id}`: o estado reinicia sozinho ao trocar de conversa.
+// devolvido) e as mensagens que não saíram por falha de rede, com "Tentar de novo" (`failedSends`, `retrySend`). Quem o usa deve receber `key={id}`: o estado reinicia sozinho ao trocar de conversa.
 //
 // Como o tempo real funciona: depois do snapshot abre-se um EventSource em `?after=<último evento do snapshot>`. Cada evento
 // traz o estado atual de uma mensagem ou execução, e `conversation-state` o aplica como upsert, então duplicatas e reconexões
@@ -64,8 +64,32 @@ export type ConversationLoad =
   | { status: 'error'; message: string }
   | { status: 'ready'; state: ConversationState; cursor: string };
 
-/** Resultado de uma ação do composer: o texto digitado só é limpo quando deu certo. */
-export type ActionResult = { ok: true } | { ok: false; message: string };
+/**
+ * Resultado de uma ação do composer: o texto digitado só é limpo quando deu certo, ou quando a mensagem que não saiu ficou guardada na conversa (`kept`, falha
+ * de rede: ver `FailedSend`).
+ */
+export type ActionResult = { ok: true } | { ok: false; message: string; kept?: boolean };
+
+/**
+ * Mensagem do dono que não chegou ao servidor por falha de rede (catálogo, "Conversa: falha ao enviar"; CONV-03, nada se perde): fica na conversa, esmaecida, com o
+ * motivo e "Tentar de novo", que repete o mesmo envio (texto e os ids dos anexos já pendentes no servidor). Vive só nesta tela: some ao recarregar ou ao sair da
+ * conversa, como o texto que ficava no campo antes; os anexos pendentes vencem pela retenção de 24 horas.
+ * ponytail: o envio não leva chave de idempotência; se a resposta se perdeu depois de o servidor gravar, "Tentar de novo" duplica a mensagem. Exige
+ * `Idempotency-Key` em POST /messages quando a duplicata aparecer na prática.
+ */
+export interface FailedSend {
+  /** Chave local (não é id do servidor). */
+  id: string;
+  content: string;
+  attachmentIds: string[];
+  fileNames: string[];
+  /** O motivo, depois de "Não enviada:". */
+  reason: string;
+  retrying: boolean;
+}
+
+/** Só a falha de rede (sem resposta do servidor) guarda a mensagem; uma recusa do servidor devolve o motivo e o texto fica no campo para o dono corrigir. */
+const NETWORK_REASON = 'sem conexão';
 
 /** Resultado de carregar a página anterior: se ainda há mais para trás, ou a mensagem segura do erro (a lista a mostra no topo, sem toast). */
 export type OlderResult = { ok: true; hasMore: boolean } | { ok: false; message: string };
@@ -178,18 +202,49 @@ export function useConversation(botId: string) {
    * Envia a mensagem; a execução criada (ou o complemento, com execução ativa) entra na tela já, e o evento do SSE a confirma depois, sem
    * duplicar.
    */
+  const [failedSends, setFailedSends] = useState<FailedSend[]>([]);
+
+  /** Envia e põe na tela a execução criada (ou o complemento); devolve o erro para quem chamou tratar. */
+  const deliver = useCallback(
+    async (content: string, attachmentIds: string[]): Promise<void> => {
+      const { kind, ...created } = await sendMessage(source, content, csrfToken, attachmentIds);
+      if (kind === 'run') update((state) => applyRun(state, created as RunView));
+      else update((state) => applyComplement(state, created as ComplementView));
+    },
+    [source, csrfToken, update],
+  );
+
   const send = useCallback(
-    async (content: string, attachmentIds: string[] = []): Promise<ActionResult> => {
+    async (content: string, attachmentIds: string[] = [], fileNames: string[] = []): Promise<ActionResult> => {
       try {
-        const { kind, ...created } = await sendMessage(source, content, csrfToken, attachmentIds);
-        if (kind === 'run') update((state) => applyRun(state, created as RunView));
-        else update((state) => applyComplement(state, created as ComplementView));
+        await deliver(content, attachmentIds);
         return { ok: true };
       } catch (error) {
+        if (error instanceof ApiError && error.code === 'NETWORK_ERROR') {
+          setFailedSends((current) => [...current, { id: crypto.randomUUID(), content, attachmentIds, fileNames, reason: NETWORK_REASON, retrying: false }]);
+          return { ok: false, message: apiErrorMessage(error), kept: true };
+        }
         return { ok: false, message: apiErrorMessage(error) };
       }
     },
-    [source, csrfToken, update],
+    [deliver],
+  );
+
+  /** "Tentar de novo" da mensagem guardada: o mesmo envio; deu certo, ela sai da lista (a bolha real chega com a execução); falhou de novo, fica com o motivo novo. */
+  const retrySend = useCallback(
+    async (id: string): Promise<void> => {
+      const failed = failedSends.find((item) => item.id === id);
+      if (!failed || failed.retrying) return;
+      setFailedSends((current) => current.map((item) => (item.id === id ? { ...item, retrying: true } : item)));
+      try {
+        await deliver(failed.content, failed.attachmentIds);
+        setFailedSends((current) => current.filter((item) => item.id !== id));
+      } catch (error) {
+        const reason = error instanceof ApiError && error.code === 'NETWORK_ERROR' ? NETWORK_REASON : apiErrorMessage(error);
+        setFailedSends((current) => current.map((item) => (item.id === id ? { ...item, reason, retrying: false } : item)));
+      }
+    },
+    [failedSends, deliver],
   );
 
   const stop = useCallback(async (): Promise<void> => {
@@ -308,5 +363,5 @@ export function useConversation(botId: string) {
 
   /** Aplica leitura/resposta de manutenção no mesmo estado consumido pelo snapshot e SSE. */
   const setContext = useCallback((context: ContextState) => update((state) => ({ ...state, context })), [update]);
-  return { load, retry, send, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft };
+  return { load, retry, send, failedSends, retrySend, stop, stopRequested, retryFailed, setModel, setContext, loadOlder, cancelComplement, takeDraft };
 }

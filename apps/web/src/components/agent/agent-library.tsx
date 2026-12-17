@@ -2,9 +2,9 @@
 
 // Página da Biblioteca do agente (`/bots/[id]/biblioteca`, A12 do plano "agentes com perfil"): docs, tabelas e arquivos do agente numa lista só, do mais recente
 // para o mais antigo, paginada no servidor (`GET /api/bots/:id/library`, 30 por página, "Carregar mais"). Filtro por tipo e busca pelo título vão ao servidor,
-// com a busca esperando o dono parar de digitar. Ações: "Novo doc" e "Nova tabela" (os diálogos de criação, com o agente já marcado) e "Enviar arquivo", que
-// guarda o arquivo na conversa do agente fora de qualquer mensagem. Doc e tabela abrem na página própria; arquivo abre a lista de arquivos do agente, que mostra
-// o conteúdo e permite excluir.
+// com a busca esperando o dono parar de digitar. Ações: doc e tabela (os diálogos de criação, com o agente já marcado) e "Enviar arquivo", que guarda o arquivo
+// na conversa do agente fora de qualquer mensagem; as três ficam atrás de "Novo", num menu no desktop (W7 do plano do web) e numa folha sob o botão flutuante no
+// celular (passo 5 do plano do celular). Doc e tabela abrem na página própria; arquivo abre a lista de arquivos do agente, que mostra o conteúdo e permite excluir.
 import { ATTACHMENT_UPLOAD_MAX, LIBRARY_QUERY_MAX, type Bot, type LibraryItem, type LibraryItemType, type LibraryPage } from '@aion/shared';
 import { FileText, Image as ImageIcon, LoaderCircle, Paperclip, Plus, SearchX, Shapes, Table2, Upload } from 'lucide-react';
 import Link from 'next/link';
@@ -19,7 +19,9 @@ import { uploadLibraryFile } from '@/components/conversation/attachments-api';
 import { FILE_PICKER_ACCEPT } from '@/components/conversation/use-attachments';
 import { NewDocDialog } from '@/components/docs/new-doc';
 import { EmptyState, PageHeader } from '@/components/page';
-import { Button } from '@/components/ui/button';
+import { BottomSheet, BottomSheetContent, SheetHeader, SheetOption, SheetOptions } from '@/components/ui/bottom-sheet';
+import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
+import { Button, FLOATING_BUTTON } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { apiErrorMessage, apiFetch } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
@@ -64,6 +66,7 @@ function Library({ bot }: { bot: Bot }) {
   const { csrfToken } = useSession();
   const { bots } = useBots();
   const [type, setType] = useState<'all' | LibraryItemType>('all');
+  const [newSheetOpen, setNewSheetOpen] = useState(false);
   const [typed, setTyped] = useState('');
   const [query, setQuery] = useState('');
   const [load, setLoad] = useState<ListLoad>({ status: 'loading' });
@@ -136,21 +139,54 @@ function Library({ bot }: { bot: Bot }) {
   return (
     <div className="mx-auto flex min-h-full w-full max-w-[760px] flex-col">
       <PageHeader title={`Biblioteca de ${bot.name}`} />
-      <div className="flex flex-col gap-4 px-4 pb-8 md:px-6">
+      <div className="flex flex-col gap-4 px-4 pb-8 max-md:pb-24 md:px-6">
         {archived ? null : (
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" onClick={() => setCreating('doc')}>
+          // "Novo" num menu junto do botão (W7; catálogo do web, "Biblioteca: novo"): doc, tabela ou enviar arquivo, as mesmas três da folha do celular.
+          <Menu>
+            <MenuTrigger asChild>
+              <Button size="sm" variant="secondary" className="self-start max-md:hidden" disabled={uploading} aria-busy={uploading || undefined}>
+                {uploading ? <LoaderCircle aria-hidden className="size-4 animate-spin" strokeWidth={1.5} /> : <Plus aria-hidden className="size-4" strokeWidth={1.5} />}
+                Novo
+              </Button>
+            </MenuTrigger>
+            <MenuContent align="start">
+              <MenuItem onSelect={() => setCreating('doc')}>
+                <FileText aria-hidden className="size-4 text-muted" strokeWidth={1.5} />
+                Doc
+              </MenuItem>
+              <MenuItem onSelect={() => setCreating('table')}>
+                <Table2 aria-hidden className="size-4 text-muted" strokeWidth={1.5} />
+                Tabela
+              </MenuItem>
+              <MenuItem onSelect={() => fileRef.current?.click()}>
+                <Upload aria-hidden className="size-4 text-muted" strokeWidth={1.5} />
+                Enviar arquivo
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        )}
+        {/* No celular as três criações ficam atrás do botão flutuante "Novo", numa folha (passo 5 do plano do celular); o seletor de arquivo é o mesmo. */}
+        {archived ? null : (
+          <>
+            <Button
+              variant="primary"
+              className={cn(FLOATING_BUTTON, 'md:hidden')}
+              aria-haspopup="dialog"
+              onClick={() => setNewSheetOpen(true)}
+            >
               <Plus aria-hidden className="size-4" strokeWidth={1.5} />
-              Novo doc
+              Novo
             </Button>
-            <Button size="sm" variant="secondary" onClick={() => setCreating('table')}>
-              <Plus aria-hidden className="size-4" strokeWidth={1.5} />
-              Nova tabela
-            </Button>
-            <Button size="sm" variant="secondary" disabled={uploading} aria-busy={uploading || undefined} onClick={() => fileRef.current?.click()}>
-              {uploading ? <LoaderCircle aria-hidden className="size-4 animate-spin" strokeWidth={1.5} /> : <Upload aria-hidden className="size-4" strokeWidth={1.5} />}
-              Enviar arquivo
-            </Button>
+            <BottomSheet open={newSheetOpen} onOpenChange={setNewSheetOpen}>
+              <BottomSheetContent title="Novo na Biblioteca">
+                <SheetHeader title={`Novo na Biblioteca de ${bot.name}`} />
+                <SheetOptions>
+                  <SheetOption icon={<FileText strokeWidth={1.5} />} label="Doc" detail="Texto em Markdown, com versões" onClick={() => { setNewSheetOpen(false); setCreating('doc'); }} />
+                  <SheetOption icon={<Table2 strokeWidth={1.5} />} label="Tabela" detail="Colunas, registros e vistas" onClick={() => { setNewSheetOpen(false); setCreating('table'); }} />
+                  <SheetOption icon={<Upload strokeWidth={1.5} />} label="Enviar arquivo" detail="Fica guardado na Biblioteca" disabled={uploading} onClick={() => { setNewSheetOpen(false); fileRef.current?.click(); }} />
+                </SheetOptions>
+              </BottomSheetContent>
+            </BottomSheet>
             <input
               ref={fileRef}
               type="file"
@@ -163,13 +199,21 @@ function Library({ bot }: { bot: Bot }) {
                 event.target.value = '';
               }}
             />
-          </div>
+          </>
         )}
 
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div role="group" aria-label="Tipo" className="flex gap-1">
+          {/* No celular os tipos são chips de 32 (catálogo, "Biblioteca"), com o ativo em `action`; no desktop seguem como botões pequenos. */}
+          <div role="group" aria-label="Tipo" className="flex gap-1 max-md:-mx-4 max-md:gap-2 max-md:overflow-x-auto max-md:px-4">
             {TYPE_FILTERS.map((filter) => (
-              <Button key={filter.value} size="sm" variant={type === filter.value ? 'secondary' : 'ghost'} aria-pressed={type === filter.value} onClick={() => setType(filter.value)}>
+              <Button
+                key={filter.value}
+                size="sm"
+                variant={type === filter.value ? 'secondary' : 'ghost'}
+                aria-pressed={type === filter.value}
+                onClick={() => setType(filter.value)}
+                className={cn('shrink-0 max-md:h-8 max-md:rounded-full max-md:border max-md:border-line max-md:px-3 max-md:text-[13px]', type === filter.value && 'max-md:border-transparent max-md:bg-action max-md:text-action-fg max-md:hover:bg-action')}
+              >
                 {filter.label}
               </Button>
             ))}

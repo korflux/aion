@@ -35,8 +35,8 @@ export const actionSlugSchema = z
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Regra global: `neutral` deixa a decisão com cada bot (e, sem regra do bot, a ação pergunta). A ORDEM é a das opções do controle
- * segmentado do design (Permitir, Perguntar, Negar, Neutro): as telas montam as opções percorrendo esta lista.
+ * Regra global: `neutral` ("Regra do agente" na tela) deixa a decisão com cada bot (e, sem regra do bot, a ação pergunta). A ORDEM é a das opções do
+ * controle segmentado do design (Permitir, Perguntar, Negar, Regra do agente): as telas montam as opções percorrendo esta lista.
  */
 export const GLOBAL_RULE_VALUES = ['allow', 'ask', 'deny', 'neutral'] as const;
 export const globalRuleSchema = z.enum(GLOBAL_RULE_VALUES);
@@ -50,8 +50,14 @@ export type BotRule = z.infer<typeof botRuleSchema>;
 /** O que a resolução decide para uma chamada concreta: executar, recusar ou pausar e perguntar ao dono. */
 export type ResolvedRule = BotRule;
 
-/** Rótulos do controle segmentado (design: Permitir, Perguntar, Negar, Neutro). */
-export const RULE_LABELS: Record<GlobalRule, string> = { allow: 'Permitir', ask: 'Perguntar', deny: 'Negar', neutral: 'Neutro' };
+/**
+ * Rótulos das regras na tela (catálogo `cfgPermissoes`). O valor neutro da regra GLOBAL se chama "Regra do agente": delega a cada agente, e o agente sem regra
+ * pede aprovação. O valor gravado continua `neutral`; só o texto mudou.
+ */
+export const RULE_LABELS: Record<GlobalRule, string> = { allow: 'Permitir', ask: 'Perguntar', deny: 'Negar', neutral: 'Regra do agente' };
+
+/** O "neutro" da regra do AGENTE na tela: remover a regra própria, que devolve a decisão à regra global (não é um valor gravado, é o `DELETE`). */
+export const USE_GLOBAL_LABEL = 'Usar a global';
 
 /** Uma ação conhecida (do catálogo que o bot pode chamar, ou já usada) com a regra global e os bots que têm regra própria (tela Aprovações). */
 export const actionRuleViewSchema = z.object({

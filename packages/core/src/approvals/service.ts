@@ -541,7 +541,7 @@ export class ApprovalService {
   }
 
   /**
-   * Regra global para TODAS as ações conhecidas de uma vez (botões "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Neutro tudo" da tela Aprovações).
+   * Regra global para TODAS as ações conhecidas de uma vez (botões "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Regra do agente em tudo" da tela Aprovações).
    * Uma única instrução na transação da auditoria: ou todas mudam ou nenhuma. Devolve quantas ações foram alteradas.
    * ponytail: vale para o conjunto conhecido AGORA; uma ação que passar a existir depois (app novo, primeiro uso) nasce neutra. Trocar por uma regra
    *   "padrão" gravada à parte (lida pela resolução) se o dono precisar que o lote cubra também o que ainda não existe.
@@ -631,7 +631,7 @@ export class ApprovalService {
     });
   }
 
-  /** Remove TODAS as regras próprias do bot ("Neutro tudo"): volta a valer a global em cada ação. Idempotente (sem regra, não erra nem audita). Devolve quantas removeu. */
+  /** Remove TODAS as regras próprias do bot ("Usar a global em tudo"): volta a valer a global em cada ação. Idempotente (sem regra, não erra nem audita). Devolve quantas removeu. */
   async removeAllBotRules(botId: string, origin: RequestOrigin): Promise<number> {
     const at = this.now();
     return withTransaction(this.pool, async (tx: PoolClient) => {

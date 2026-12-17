@@ -89,7 +89,7 @@ export function OrphanItems() {
                 <li key={`${item.type}:${item.id}`}>
                   <Link
                     href={artifactPageHref({ type, id: item.id })}
-                    className="flex min-h-11 items-center gap-3 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-focus"
+                    className="flex min-h-11 items-center gap-3 rounded-md py-2 focus-visible:outline-2 focus-visible:outline-focus"
                   >
                     <Icon className="size-4 shrink-0 text-muted" strokeWidth={1.5} aria-hidden />
                     <span className="min-w-0 flex-1 truncate text-sm text-fg">{item.title}</span>

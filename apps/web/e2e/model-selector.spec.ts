@@ -302,6 +302,9 @@ test.describe('seletor de modelo no mobile (375 × 812)', () => {
       expect(target?.height ?? 0, name).toBeGreaterThanOrEqual(40);
     }
 
+    // A linha do modelo tem 48 px no celular (opção de folha do catálogo, "Conversa: modelo").
+    for (const row of await favoriteModels(page).getByRole('listitem').all()) expect((await row.getByRole('button').first().boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(48);
+
     // Primeira seleção no mobile (teste atrasado para ver o carregamento) e o effort fixo na base do drawer.
     await page.route('**/api/models/test', async (route) => {
       await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -544,7 +547,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
       await page.goto(`/bots/${id}`);
       await field(page).fill('Oi, Claude');
       await field(page).press('Enter');
-      await expect(page.getByText('Resposta: Oi, Claude')).toBeVisible();
+      await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resposta: Oi, Claude')).toBeVisible();
       await hide(HAIKU, false);
       await hide('anthropic/claude-opus-5-5', false);
 
@@ -598,7 +601,7 @@ test.describe('seletor com dois provedores (1440 × 900)', () => {
       await page.goto(`/bots/${id}`);
       await field(page).fill('Agora com saldo');
       await field(page).press('Enter');
-      await expect(page.getByText('Resposta: Agora com saldo')).toBeVisible();
+      await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resposta: Agora com saldo')).toBeVisible();
       await openBlankEditor(page);
       await modelButton(page).click();
       await expect(rowOf(groupOf(page, 'Anthropic'), 'Claude Sonnet 5.5')).not.toContainText('Indisponível');

@@ -59,7 +59,7 @@ function Code({ title, children, danger = false }: { title: string; children: st
   return (
     <div>
       <p className={cn('mb-1 text-xs font-medium', danger ? 'text-danger' : 'text-subtle')}>{title}</p>
-      <pre tabIndex={0} className="max-h-[17rem] overflow-auto whitespace-pre-wrap rounded-sm bg-surface p-2 font-mono text-[13px]/5 text-muted [overflow-wrap:anywhere]">
+      <pre tabIndex={0} className="max-h-[17rem] overflow-auto whitespace-pre-wrap rounded-md bg-surface p-2 font-mono text-[13px]/5 text-muted [overflow-wrap:anywhere]">
         {children}
       </pre>
     </div>
@@ -115,7 +115,7 @@ function WebSearchDetail({ detail }: { detail: Extract<NonNullable<ActivityView[
           {detail.results.map((result, index) => {
             const href = webLinkHref(result.url);
             return (
-              <li key={`${index}-${result.url}`} className="min-w-0 rounded-sm bg-surface p-2">
+              <li key={`${index}-${result.url}`} className="min-w-0 rounded-md bg-surface p-2">
                 {href ? (
                   <ExternalLink href={href} className="text-sm text-info underline underline-offset-4 [overflow-wrap:anywhere]">
                     {result.title}
@@ -144,7 +144,7 @@ function WebFetchDetail({ detail }: { detail: Extract<NonNullable<ActivityView['
         {detail.pages.map((page, index) => {
           const href = webLinkHref(page.url);
           return (
-            <li key={`${index}-${page.url}`} className="flex items-start gap-2 rounded-sm bg-surface p-2">
+            <li key={`${index}-${page.url}`} className="flex items-start gap-2 rounded-md bg-surface p-2">
               {href ? (
                 <ExternalLink href={href} className="min-w-0 flex-1 font-mono text-xs text-info underline underline-offset-4 [overflow-wrap:anywhere]">
                   {page.url}
@@ -274,10 +274,10 @@ export function ActivityDetails({ activity, onJump }: { activity: ActivityView; 
         detail.hits.length > 0 ? (
           <ul className="flex flex-col gap-2">
             {detail.hits.map((hit) => (
-              <li key={hit.messageId} className="rounded-sm bg-surface p-2 text-sm text-muted">
+              <li key={hit.messageId} className="rounded-md bg-surface p-2 text-sm text-muted">
                 <p className="text-xs text-subtle">{formatWhen(hit.createdAt)}</p>
                 <p className="[overflow-wrap:anywhere]">{hit.snippet}</p>
-                <button type="button" onClick={() => onJump(hit.messageId)} className="mt-1 rounded-sm text-xs font-medium text-fg underline underline-offset-4">
+                <button type="button" onClick={() => onJump(hit.messageId)} className="mt-1 rounded-md text-xs font-medium text-fg underline underline-offset-4">
                   ver na conversa
                 </button>
               </li>
@@ -312,7 +312,7 @@ function ActivityRow({ activity, onJump }: { activity: ActivityView; onJump: (me
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-7 w-full items-center gap-2 rounded-sm text-left text-sm text-muted hover:text-fg"
+        className="flex min-h-7 w-full items-center gap-2 rounded-md text-left text-sm text-muted hover:text-fg"
       >
         <StateIcon activity={activity} />
         <span className="min-w-0 flex-1 truncate" title={activityLabel(activity)}>
@@ -344,7 +344,7 @@ export function ActivityGroup({ line, bot, live, onJump }: { line: WorkLine; bot
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-7 w-full items-center gap-2 rounded-sm text-left text-sm text-muted hover:text-fg"
+        className="flex min-h-7 w-full items-center gap-2 rounded-md text-left text-sm text-muted hover:text-fg"
       >
         <BotAvatar owner={bot} size={24} state={waiting ? 'waiting' : live ? 'working' : 'done'} still />
         <span className="min-w-0 flex-1 truncate">{describeWork(line, live)}</span>

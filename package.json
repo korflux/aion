@@ -14,6 +14,7 @@
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint",
     "test": "vitest run",
+    "test:changed": "vitest run --changed",
     "validate:provider": "tsx tests/support/validate-provider.ts",
     "validate:cache": "tsx tests/support/validate-prompt-cache.ts",
     "validate:anthropic": "node --env-file-if-exists=.env.anthropic --import tsx tests/support/validate-anthropic.ts",

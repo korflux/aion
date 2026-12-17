@@ -12,9 +12,18 @@ export const E2E_MASTER_KEY = Buffer.alloc(32, 11).toString('base64');
  * `AION_E2E_PORT_BASE` desloca o grupo: execuções paralelas (worktrees) usam bases diferentes e não colidem.
  * Playwright e a pilha leem a mesma variável porque o processo filho herda o ambiente.
  */
-const portBase = Number(process.env.AION_E2E_PORT_BASE ?? 3100);
-export const E2E_PORTS = { proxy: portBase, api: portBase + 1, web: portBase + 2, fakes: portBase + 3, control: portBase + 4 } as const;
+export const E2E_PORT_BASE = Number(process.env.AION_E2E_PORT_BASE ?? 3100);
+export const E2E_PORTS = { proxy: E2E_PORT_BASE, api: E2E_PORT_BASE + 1, web: E2E_PORT_BASE + 2, fakes: E2E_PORT_BASE + 3, control: E2E_PORT_BASE + 4 } as const;
 export const E2E_ORIGIN = `http://127.0.0.1:${E2E_PORTS.proxy}`;
+
+/**
+ * Diretório do build do Next da pilha, relativo a `apps/web` (o `distDir` de `next.config.ts` lê `AION_E2E_BUILD_DIR`). Derivado da faixa de portas
+ * para que duas execuções independentes no mesmo checkout não disputem o mesmo build (`.next-e2e-<base>`); o runner das pilhas paralelas
+ * (`e2e-run.ts`) faz o build uma vez e passa o mesmo diretório a todas as pilhas.
+ */
+export const E2E_BUILD_DIR = process.env.AION_E2E_BUILD_DIR ?? `.next-e2e-${E2E_PORT_BASE}`;
+// O nome vira `distDir` e caminho de cópia: só o formato `.next-e2e<sufixo>`, nunca um caminho externo.
+if (!/^\.next-e2e[\w-]*$/.test(E2E_BUILD_DIR)) throw new Error(`AION_E2E_BUILD_DIR inválido: ${E2E_BUILD_DIR}`);
 
 /** Cabeçalho que os testes usam para escolher o "IP do cliente" que o proxy repassa à API em X-Forwarded-For. */
 export const E2E_CLIENT_IP_HEADER = 'x-e2e-client-ip';

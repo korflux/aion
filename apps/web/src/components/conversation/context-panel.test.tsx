@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { SessionProvider } from '@/lib/session-context';
-import { ContextPanel, describeContextState } from './context-panel';
+import { ContextPanel, contextSummary, describeContextState } from './context-panel';
 
 const SESSION = { owner: { email: 'dono@example.com' }, sessionId: '0b6d4b8e-7d63-4a54-9f55-3a2a0c1e0002', csrfToken: 'csrf' };
 const USAGE = { calls: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, coverage: 'complete' as const };
@@ -128,5 +128,21 @@ describe('ocupação mostrada pelo indicador depois de trocar a janela (phase 9,
     const html = render(onWideWindow(true));
     expect(html).toContain('aria-label="Contexto: Desatualizado"');
     expect(html).not.toContain('35%');
+  });
+});
+
+describe('contextSummary: a mesma conta para a bola e para a linha "Contexto" da folha do "+" no celular (CTX-08)', () => {
+  it('o rótulo é o mesmo que segue "Contexto:" no nome da bola, com o aviso da compactação automática', () => {
+    for (const compaction of [{ elision: false, summary: true, index: false }, undefined]) {
+      const value = state(compaction);
+      expect(render(value)).toContain(`aria-label="Contexto: ${contextSummary(value).label}"`);
+    }
+    expect(contextSummary(state({ elision: false, summary: true, index: false }))).toEqual({ ratio: 33900 / 47104, percent: '≈ 72%', label: '≈ 72% · compactado' });
+  });
+
+  it('sem medição não inventa número, e a medição desatualizada é anunciada', () => {
+    expect(contextSummary(null)).toEqual({ ratio: null, percent: 'Ainda não calculado', label: 'Ainda não calculado' });
+    const stale = state(undefined);
+    expect(contextSummary({ ...stale, measurement: { ...stale.measurement!, stale: true } }).percent).toBe('Desatualizado');
   });
 });

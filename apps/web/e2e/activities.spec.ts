@@ -20,6 +20,8 @@ import {
   uniqueBotName,
   ensureCredential,
   openHomePending,
+  openPendingList,
+  pendingDetail,
   expect,
   expectNoA11yViolations,
   expectNoHorizontalScroll,
@@ -163,7 +165,7 @@ async function targetMessage(page: Page, bot: Bot): Promise<string> {
   return new URL(page.url()).searchParams.get('mensagem') ?? '';
 }
 
-test('Atividade e armazenamento lista as execuções de todos os bots com origem, estado e horário, e o Início lista "Aguardando você", sem responder aprovação, em 1440 e 375 px', async ({ page }, testInfo) => {
+test('Atividade e armazenamento lista as execuções de todos os bots com origem, estado e horário, a tela Aprovações lista "Aguardando você" e o Início mostra a primeira pendência respondível, em 1440 e 375 px', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -223,26 +225,44 @@ test('Atividade e armazenamento lista as execuções de todos os bots com origem
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'atividades-1440');
 
-  // Início: "Aguardando você" com as duas aprovações (a segunda por "Ver todas"), o bot, a ação legível e o tempo restante; nada para responder aqui (a linha leva à
-  // conversa, onde a aprovação é respondida).
-  await openHomePending(page);
-  const pending = pendingSection(page);
-  await expect(pending.getByRole('list').getByRole('link')).toHaveCount(2);
-  for (const bot of [bots.financeiro, bots.contador]) {
-    const link = pending.getByRole('link').filter({ hasText: bot.name });
-    await expect(link).toContainText('Send Email');
-    await expect(link).toContainText('Gmail');
-    await expect(link).toContainText(/Expira em (23|24) h/);
+  // Tela Aprovações (WEB-06): "Aguardando você" com as duas aprovações, cada uma com o agente, a ação legível, o tempo restante e a Faísca aguardando, parada, na
+  // cor do agente. A linha só escolhe o pedido mostrado no detalhe: nenhum botão de resposta dentro dela.
+  const PENDING_FAISCA = { detail: 'small', still: true, decorative: true, size: [32, 32], state: 'waiting' };
+  const pendingRows = (await openPendingList(page)).getByRole('button');
+  await expect(pendingRows).toHaveCount(2);
+  for (const [bot, body] of [[bots.financeiro, '#60A5FA'], [bots.contador, '#FB923C']] as const) {
+    const row = pendingRows.filter({ hasText: bot.name });
+    await expect(row).toContainText('Send Email');
+    await expect(row).toContainText('Gmail');
+    await expect(row).toContainText(/Expira em (23|24) h/);
+    expect(await faiscaOf(row)).toMatchObject({ ...PENDING_FAISCA, body });
   }
-  await expect(page.getByRole('button', { name: /^(Permitir uma vez|Negar)$/ })).toHaveCount(0);
-  const pendingLink = (bot: Bot) => pendingSection(page).getByRole('link').filter({ hasText: bot.name });
-  expect(await faiscaOf(pendingLink(bots.financeiro))).toMatchObject({ ...LIST_FAISCA, state: 'waiting', body: '#60A5FA' });
-  expect(await faiscaOf(pendingLink(bots.contador))).toMatchObject({ ...LIST_FAISCA, state: 'waiting', body: '#FB923C' });
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'aprovacoes-aguardando-1440');
+
+  // Início: só a que vence primeiro, no cartão com "Permitir uma vez", "Negar" e "Ver na conversa", e "Ver todas (2)" levando à tela Aprovações.
+  const [first] = (await firstPage(page)).pending;
+  const pending = await openHomePending(page);
+  const homeCard = pending.getByRole('listitem');
+  await expect(homeCard).toHaveCount(1);
+  await expect(homeCard).toContainText(first!.bot.name);
+  await expect(homeCard).toContainText('Send Email');
+  await expect(homeCard).toContainText(/Expira em (23|24) h/);
+  await expect(homeCard.getByRole('button', { name: 'Permitir uma vez', exact: true })).toBeVisible();
+  await expect(homeCard.getByRole('button', { name: 'Negar', exact: true })).toBeVisible();
+  await expect(pending.getByRole('link', { name: 'Ver todas (2)' })).toHaveAttribute('href', '/pendencias');
+  expect(await faiscaOf(homeCard)).toMatchObject(PENDING_FAISCA);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'inicio-aguardando-1440');
+  // 375 px: o mesmo cartão, só a primeira pendência, com o agente (Faísca parada de 32 px), "Permitir uma vez" e "Negar" (M6 do plano do celular), e
+  // "Ver todas (2)" leva à aba Aprovações.
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(pendingLink(bots.financeiro)).toBeVisible();
-  expect(await faiscaOf(pendingLink(bots.financeiro))).toMatchObject({ ...LIST_FAISCA, state: 'waiting' });
+  const mobileCard = pending.getByRole('listitem').filter({ has: page.getByRole('button', { name: 'Permitir uma vez', exact: true }) });
+  await expect(mobileCard).toHaveCount(1);
+  await expect(mobileCard).toContainText('Send Email');
+  await expect(mobileCard.getByRole('button', { name: 'Negar', exact: true })).toBeVisible();
+  expect(await faiscaOf(mobileCard)).toMatchObject(PENDING_FAISCA);
+  await expect(pending.getByRole('link', { name: 'Ver todas (2)' })).toHaveAttribute('href', '/pendencias');
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'inicio-aguardando-375');
@@ -266,12 +286,20 @@ test('o clique em cada tipo de item abre a conversa já no cartão certo; a apro
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openHomePending(page);
+  const [first] = (await firstPage(page)).pending;
+  const firstBot = [bots.financeiro, bots.contador].find((bot) => bot.id === first!.bot.id)!;
 
-  // Pendência (no Início) -> o cartão de aprovação pendente (a resposta é dada lá, com o contexto).
-  await pendingSection(page).getByRole('link').filter({ hasText: bots.financeiro.name }).click();
-  const approvalId = await targetMessage(page, bots.financeiro);
+  // Pendência ("Ver na conversa" no cartão do Início) -> o cartão de aprovação pendente na conversa, com o contexto.
+  await (await openHomePending(page)).getByRole('link', { name: 'Ver na conversa' }).click();
+  const approvalId = await targetMessage(page, firstBot);
   await expect(page.locator(`#message-${approvalId}`).getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
+  // A outra, pelo detalhe da tela Aprovações: escolher a linha e "Abrir na conversa".
+  const otherBot = firstBot === bots.financeiro ? bots.contador : bots.financeiro;
+  await (await openPendingList(page)).getByRole('button').filter({ hasText: otherBot.name }).click();
+  await expect(pendingDetail(page)).toContainText(otherBot.name);
+  await pendingDetail(page).getByRole('link', { name: 'Abrir na conversa' }).click();
+  const otherApprovalId = await targetMessage(page, otherBot);
+  await expect(page.locator(`#message-${otherApprovalId}`).getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
 
   // Execução que falhou -> o cartão de falha. A que concluiu -> a resposta final do bot.
   await page.goto(ACTIVITY_URL);
@@ -294,12 +322,11 @@ test('o clique em cada tipo de item abre a conversa já no cartão certo; a apro
   expect(problems).toEqual([]);
 });
 
-test('Parar numa execução ativa a interrompe; parar a que espera aprovação a tira de "Aguardando você" (no Início)', async ({ page }, testInfo) => {
+test('Parar numa execução ativa a interrompe; parar a que espera aprovação a tira de "Aguardando você" (tela Aprovações)', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const bots = await seed(page);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openHomePending(page);
-  await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.contador.name })).toBeVisible();
+  await expect((await openPendingList(page)).getByRole('button').filter({ hasText: bots.contador.name })).toBeVisible();
   await page.goto(ACTIVITY_URL);
 
   await stopButton(page, bots.escritor).click();
@@ -308,10 +335,10 @@ test('Parar numa execução ativa a interrompe; parar a que espera aprovação a
 
   await stopButton(page, bots.contador).click();
   await expect(rowOf(page, bots.contador)).toContainText('Interrompida');
-  await openHomePending(page);
-  await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.contador.name })).toHaveCount(0);
+  const remaining = (await openPendingList(page)).getByRole('button');
+  await expect(remaining.filter({ hasText: bots.contador.name })).toHaveCount(0);
   // A outra aprovação continua à espera do dono.
-  await expect(pendingSection(page).getByRole('link').filter({ hasText: bots.financeiro.name })).toBeVisible();
+  await expect(remaining.filter({ hasText: bots.financeiro.name })).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'atividades-apos-parar-1440');
   expect(problems).toEqual([]);

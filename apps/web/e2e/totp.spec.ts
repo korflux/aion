@@ -219,7 +219,7 @@ for (const viewport of VIEWPORTS) {
         await passwordLogin(page);
         await expect(page).toHaveURL(/\/login\/totp\?next=%2F$/);
         const input = page.getByLabel('Código de verificação');
-        const verify = page.getByRole('button', { name: 'Verificar' });
+        const verify = page.getByRole('button', { name: 'Entrar' });
 
         // Inicial: campo focado com anel visível, botão desabilitado, sem rolagem horizontal e sem violações.
         await expect(page.getByRole('heading', { level: 1, name: 'Aion' })).toBeVisible();

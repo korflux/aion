@@ -72,7 +72,7 @@ export function TotpForm({ next }: { next: string }) {
         <h1 className="mb-6 flex justify-center">
           <Logo height={36} />
         </h1>
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4 rounded-lg border border-line bg-surface grad-sheen p-6">
+        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4 rounded-lg border border-line bg-surface grad-sheen p-6 max-md:border-0 max-md:bg-transparent max-md:p-0">
           <div>
             <Label htmlFor="totp-login-code">Código de verificação</Label>
             <p id="totp-login-hint" className="mb-3 text-sm text-muted">
@@ -94,9 +94,9 @@ export function TotpForm({ next }: { next: string }) {
           </div>
           <Button type="submit" variant="primary" className="w-full" disabled={pending || locked || code.length !== TOTP_DIGITS}>
             {pending ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" aria-hidden /> : null}
-            Verificar
+            Entrar
           </Button>
-          <Link href={loginHref} className="self-center rounded-sm px-1 text-sm text-muted underline-offset-4 hover:text-fg hover:underline">
+          <Link href={loginHref} className="self-center rounded-md px-1 text-sm text-muted underline-offset-4 hover:text-fg hover:underline">
             Voltar
           </Link>
         </form>

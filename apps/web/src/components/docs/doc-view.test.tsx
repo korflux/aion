@@ -16,6 +16,7 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InternalCategoryNote } from '@/components/approvals/rules-view';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { SessionProvider } from '@/lib/session-context';
 import { DocView } from './doc-view';
 import { NewDocDialog } from './new-doc';
@@ -277,7 +278,8 @@ async function mount(ui: ReactElement, { strict = false } = {}) {
   document.body.append(container);
   const root = createRoot(container);
   mounted.push({ root, container });
-  const tree = <SessionProvider session={SESSION}>{ui}</SessionProvider>;
+  // O app monta um `TooltipProvider` na raiz (as ações do doc têm dica); a prova monta o mesmo.
+  const tree = <SessionProvider session={SESSION}><TooltipProvider>{ui}</TooltipProvider></SessionProvider>;
   await act(async () => root.render(strict ? <StrictMode>{tree}</StrictMode> : tree));
   return container;
 }
@@ -289,6 +291,14 @@ const eventually = (check: () => void) =>
   });
 
 const doNow = (action: () => void) => act(async () => action());
+
+/** Abre um menu do Radix pelo teclado (o gatilho abre com Enter; o jsdom não tem o `pointerdown` que o mouse usa) e devolve o item pelo texto. */
+async function menuItem(trigger: string, name: string): Promise<HTMLElement> {
+  await doNow(() => button(trigger).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  const found = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === name);
+  if (!found) throw new Error(`Item "${name}" não encontrado no menu "${trigger}".`);
+  return found;
+}
 
 /** O botão pelo nome visível (ou o texto só para leitor de tela, nos botões de ícone). Procura no documento inteiro, inclusive em portais. */
 function button(name: string, within: ParentNode = document.body): HTMLButtonElement {
@@ -674,7 +684,7 @@ describe('A20: Baixar .md', () => {
 describe('A15: histórico e restauração', () => {
   it('lista as versões com autor, tamanho e data; restaurar a 2 cria uma versão nova com o texto dela e mantém as posteriores', async () => {
     const container = await openDoc();
-    await click(button('Histórico'));
+    await click(button('Histórico de versões'));
     await eventually(() => expect(document.body.textContent).toContain('Versão 3'));
     const list = document.body.textContent ?? '';
     expect(list).toContain('Versão 1');
@@ -700,7 +710,7 @@ describe('A15: histórico e restauração', () => {
 
   it('a versão atual não oferece restaurar', async () => {
     await openDoc();
-    await click(button('Histórico'));
+    await click(button('Histórico de versões'));
     await eventually(() => expect(document.body.textContent).toContain('Versão 3'));
     await click([...document.body.querySelectorAll<HTMLButtonElement>('li button')].find((item) => item.textContent?.includes('Versão 3'))!);
     await eventually(() => expect(document.body.textContent).toContain('Esta é a versão atual.'));
@@ -709,7 +719,7 @@ describe('A15: histórico e restauração', () => {
 
   it('restaurar com o doc já alterado pelo bot mostra o conflito e não grava', async () => {
     const container = await openDoc();
-    await click(button('Histórico'));
+    await click(button('Histórico de versões'));
     await eventually(() => expect(document.body.textContent).toContain('Versão 3'));
     await click([...document.body.querySelectorAll<HTMLButtonElement>('li button')].find((item) => item.textContent?.includes('Versão 1'))!);
     await eventually(() => expect(button('Restaurar esta versão')).toBeTruthy());
@@ -723,7 +733,7 @@ describe('A15: histórico e restauração', () => {
   it('o conteúdo de uma versão antiga também passa pela leitura segura (HTML e imagem não são interpretados)', async () => {
     server.doc.versions[0]!.content = UNSAFE_TEXT;
     await openDoc();
-    await click(button('Histórico'));
+    await click(button('Histórico de versões'));
     await eventually(() => expect(document.body.textContent).toContain('Versão 1'));
     await click([...document.body.querySelectorAll<HTMLButtonElement>('li button')].find((item) => item.textContent?.includes('Versão 1'))!);
     await eventually(() => expect(document.body.textContent).toContain('link seguro'));
@@ -736,7 +746,7 @@ describe('A15: histórico e restauração', () => {
 describe('Compartilhar', () => {
   it('lista os bots com os atuais marcados e grava a lista completa sobre a revisão de acesso lida', async () => {
     await openDoc();
-    await click(button('Compartilhar'));
+    await click(button('Compartilhar com agentes'));
     await eventually(() => expect(document.body.textContent).toContain('Beto'));
     const boxes = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
     expect(boxes.map((box) => box.checked)).toEqual([true, false, false]);
@@ -752,7 +762,7 @@ describe('Compartilhar', () => {
 
   it('com a revisão de acesso antiga mostra o conflito, preserva a seleção e oferece recarregar a revisão', async () => {
     await openDoc();
-    await click(button('Compartilhar'));
+    await click(button('Compartilhar com agentes'));
     await eventually(() => expect(document.body.textContent).toContain('Beto'));
     server.doc.accessVersion = 5;
     const boxes = [...document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
@@ -770,10 +780,10 @@ describe('Compartilhar', () => {
   });
 });
 
-describe('Excluir', () => {
+describe('Excluir (no menu "Mais")', () => {
   it('pede confirmação com o título e só exclui depois dela, com a operationId no corpo e o CSRF', async () => {
     await openDoc();
-    await click(button('Excluir'));
+    await click(await menuItem('Mais ações do doc', 'Excluir doc…'));
     const dialog = document.body.querySelector('[role="dialog"]')!;
     expect(dialog.textContent).toContain('Plano');
     expect(dialog.textContent).toContain('sem volta');
@@ -781,8 +791,11 @@ describe('Excluir', () => {
 
     await click(button('Cancelar', dialog));
     expect(server.writes()).toHaveLength(0);
+    // Aberto por um item do menu, o diálogo devolve o foco ao "Mais" (o item já saiu da tela; `focusOrigin`). O Radix devolve o foco depois de fechar, então a
+    // reabertura espera por ele: aberto antes, o menu perderia o foco para o "Mais" e fecharia.
+    await eventually(() => expect(document.activeElement).toBe(button('Mais ações do doc')));
 
-    await click(button('Excluir'));
+    await click(await menuItem('Mais ações do doc', 'Excluir doc…'));
     await click(button('Excluir doc', document.body.querySelector('[role="dialog"]')!));
     await eventually(() => expect(router.replace).toHaveBeenCalledWith('/'));
     expect(server.doc.deleted).toBe(true);
@@ -793,7 +806,7 @@ describe('Excluir', () => {
 
   it('a recusa do servidor aparece no diálogo e o doc continua', async () => {
     await openDoc();
-    await click(button('Excluir'));
+    await click(await menuItem('Mais ações do doc', 'Excluir doc…'));
     server.refuse.next = { status: 429, code: 'RATE_LIMITED', message: 'Muitas solicitações. Aguarde um instante e tente novamente.' };
     await click(button('Excluir doc', document.body.querySelector('[role="dialog"]')!));
     await eventually(() => expect(alerts()).toContain('Muitas solicitações. Aguarde um instante e tente novamente.'));

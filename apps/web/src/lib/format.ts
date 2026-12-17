@@ -1,4 +1,4 @@
-// Formatação de datas para a interface, em PT-BR. Funções puras (o relógio entra por parâmetro) para
+// Formatação de datas para a interface, em PT-BR, e a dobra de texto das buscas (`foldText`). Funções puras (o relógio entra por parâmetro) para
 // serem testáveis e para o SSR e o cliente concordarem quando o mesmo `now` é usado.
 
 const relative = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto', style: 'short' });
@@ -98,3 +98,6 @@ export function startOfDayInZone(now: Date, timeZone: string): string {
   const guess = midnightUtc - offsetMinutesInZone(new Date(midnightUtc), zone) * 60_000;
   return new Date(midnightUtc - offsetMinutesInZone(new Date(guess), zone) * 60_000).toISOString();
 }
+
+/** Texto sem acentos e em minúsculas, para as buscas ignorarem maiúsculas e acentuação ("e-mail" acha "E-MAIL", "iris" acha "Íris"). */
+export const foldText = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();

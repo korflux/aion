@@ -1,7 +1,7 @@
 // E2E de A1 no navegador real, contra a pilha de produção: redirecionamento com destino, erro inline, bloqueio,
 // sair, encerrar outra sessão e proteção do destino pós-login, e a assinatura do login (phase 5, T1 e T3: Faísca com halo, entrada, olhar que segue o cursor, tamanho por
 // viewport e movimento reduzido, e o logotipo "Aion" como único título).
-import { openSettings, apiHeaders, apiLogin, attachShot, expect, expectFaiscaEnvelope, expectNoA11yViolations, expectNoHorizontalScroll, AION_BODY, faiscaLook, OWNER, test, waitForHydration } from './support/fixtures';
+import { openSettings, apiHeaders, homeField, apiLogin, attachShot, expect, expectFaiscaEnvelope, expectNoA11yViolations, expectNoHorizontalScroll, AION_BODY, faiscaLook, OWNER, test, waitForHydration } from './support/fixtures';
 
 /** Preenche e envia o login. Espera a hidratação antes de digitar: texto digitado antes dela se perde (E6). */
 const submitLogin = async (page: import('@playwright/test').Page, password: string) => {
@@ -79,12 +79,12 @@ test.describe('login e sessão', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
 
     // Conta mostra o dono e a sessão atual; Sair leva ao login e a sessão deixa de existir. Configurações abre o modal sobre a tela, mantendo a query dela.
-    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes', exact: true }).click();
     await expect(page).toHaveURL('/bots?filtro=ativas&config=');
     await page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Conta e segurança' }).click();
     await expect(page).toHaveURL('/bots?filtro=ativas&config=seguranca');
     await expect(page.getByText(OWNER.email)).toBeVisible();
-    await expect(page.getByText('Esta sessão')).toBeVisible();
+    await expect(page.getByText('Atual', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Sair' }).click();
     await expect(page).toHaveURL(/\/login$/);
 
@@ -148,8 +148,8 @@ test.describe('login e sessão', () => {
     const listed = (await response.json()) as { bots: { archivedAt: string | null }[] };
     const active = listed.bots.some((bot) => bot.archivedAt === null);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(listed.bots.length > 0 ? /^(Bom dia|Boa tarde|Boa noite)/ : 'Seus agentes começam aqui'); // o estado vazio é sem agente nenhum, nem arquivado
-    if (active) await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion' })).toBeVisible();
-    else await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion' })).toHaveCount(0);
+    if (active) await expect(homeField(page)).toBeVisible();
+    else await expect(homeField(page)).toHaveCount(0);
     await expect(page.getByRole('main')).toHaveCount(1);
 
     // Pedir uma tela sem sessão leva ao login com o destino, e ele é respeitado depois de entrar (aqui /bots, que segue abrindo a seção de bots).
@@ -276,6 +276,10 @@ test.describe('assinatura do login: Faísca e logotipo (phase 5, T1 e T3)', () =
     expect(await sizeAt(768, 900)).toEqual([112, 112]);
     expect(await sizeAt(767, 900)).toEqual([96, 96]);
     expect(await sizeAt(375, 812)).toEqual([96, 96]);
+    // No celular o formulário fica na metade de baixo, perto do polegar (passo 7 do plano do celular).
+    const form = (await page.locator('form').boundingBox())!;
+    expect(form.y, 'o formulário começa na metade de baixo').toBeGreaterThan(812 / 2 - 80);
+    expect(form.y + form.height, 'e termina perto da borda de baixo').toBeGreaterThan(812 - 80);
     expect(await sizeAt(1440, 640)).toEqual([112, 112]);
     expect(await sizeAt(1440, 639)).toEqual([72, 72]);
     expect(await sizeAt(375, 600)).toEqual([72, 72]);

@@ -87,7 +87,7 @@ export const approvalRoutes: FastifyPluginAsyncZod<ApprovalRoutesOptions> = asyn
     },
   );
 
-  // "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Neutro tudo" da tela Aprovações (F12): a regra global de TODAS as ações conhecidas, numa
+  // "Permitir tudo", "Perguntar tudo", "Negar tudo" e "Regra do agente em tudo" da tela Aprovações (F12): a regra global de TODAS as ações conhecidas, numa
   // transação. O catálogo é registrado antes (como ao abrir a tela) para o lote cobrir também as ações que nenhuma tela chegou a listar.
   app.put('/approval-rules', { schema: { body: setGlobalRuleRequestSchema, response: { 200: approvalRulesSchema } } }, async (request) => {
     await registerCatalog(request.log);
@@ -103,7 +103,7 @@ export const approvalRoutes: FastifyPluginAsyncZod<ApprovalRoutesOptions> = asyn
   );
 
   // Lote do bot (F12): a regra própria em TODAS as ações conhecidas ("Permitir/Perguntar/Negar tudo", mesmo com a lista do bot vazia) e a remoção de todas
-  // as regras próprias ("Neutro tudo"). Mesmas garantias do lote global.
+  // as regras próprias ("Usar a global em tudo"). Mesmas garantias do lote global.
   app.put(
     '/bots/:id/approval-rules',
     { schema: { params: botIdParamsSchema, body: setBotRuleRequestSchema, response: { 200: botRulesSchema } } },

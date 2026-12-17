@@ -17,16 +17,17 @@
 // POR QUE O TEXTO NÃO MORA NO ESTADO DO REACT NO MODO VISUAL: o editor é um ProseMirror com estado próprio, e o texto só é serializado ao salvar (e só se o dono alterou algo,
 // senão devolve o gravado byte a byte). A sessão guarda o texto de partida do campo; o texto atual é pedido ao editor por `ref` na hora de salvar, copiar ou alternar.
 //
-// DESENHO: tipografia de documento (coluna de 44 rem, o texto é o protagonista), cabeçalho fixo com as ações (ícone sozinho no celular, com nome acessível) e a mesma superfície
-// da Faísca (tokens de `globals.css`). A área de rolagem é só o texto: o cabeçalho e o Salvar nunca saem da tela.
+// DESENHO: tipografia de documento (coluna de 44 rem, o texto é o protagonista), cabeçalho fixo com as ações e a mesma superfície da Faísca (tokens de `globals.css`). Na página do
+// celular a leitura leva só "Ações do doc" no cabeçalho (folha com Histórico, Compartilhar, Baixar .md e Excluir) e o Editar flutua no canto de baixo (passo 6 do plano do celular);
+// no desktop e no painel, Editar é a principal, Histórico, Compartilhar e Baixar são ícones com dica e "Mais" leva Copiar texto e Excluir (W8 do plano do web). A área de rolagem é só o texto: o cabeçalho e o Salvar nunca saem da tela.
 //
 // VARIANTE EMBUTIDA (phase 14, passo 7; `embedded`): a mesma tela dentro do painel ao lado da conversa (`artifacts/artifact-panel.tsx`), sem lógica duplicada. O painel é dono do controle de
 // sair (Voltar ou Fechar painel e "Abrir em tela inteira"), então aqui some o "Voltar" de página e o título vira `h2` (a conversa já tem o `h1`); a alteração não salva é avisada ao
-// painel (`onDirtyChange`) para ele perguntar antes de fechar; excluir o doc fecha o painel (`onDeleted`) em vez de navegar; o erro de carga não leva o "Voltar" de página; e as ações do
-// cabeçalho decidem rótulo e quebra de linha pela largura do painel e não pela da janela (`PANEL_ACTIONS`). O resto, inclusive o conflito que mantém o texto digitado, é igual.
+// painel (`onDirtyChange`) para ele perguntar antes de fechar; excluir o doc fecha o painel (`onDeleted`) em vez de navegar; o erro de carga não leva o "Voltar" de página; e as ações
+// do cabeçalho ficam como no desktop em qualquer largura (o Editar não flutua). O resto, inclusive o conflito que mantém o texto digitado, é igual.
 import type { Doc } from '@aion/shared';
 import { countChars, DOC_LIMITS } from '@aion/shared';
-import { ArrowLeft, Code, Download, History, LoaderCircle, Pencil, SearchX, Share2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Code, Copy, Download, History, LoaderCircle, MoreHorizontal, Pencil, SearchX, Share2, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -35,11 +36,15 @@ import type { EmbeddedArtifact } from '@/components/artifacts/artifact-panel';
 import { BotLoadError, BotLoading } from '@/components/bots/bot-states';
 import { Markdown } from '@/components/conversation/markdown';
 import { EmptyState } from '@/components/page';
-import { Button } from '@/components/ui/button';
+import { BottomSheet, BottomSheetContent, SheetHeader, SheetOption, SheetOptions, SheetSeparator } from '@/components/ui/bottom-sheet';
+import { Button, FLOATING_BUTTON_MOBILE } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { Textarea } from '@/components/ui/textarea';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
+import { useHideTabBar } from '@/components/shell/tab-bar-visibility';
 import { cn } from '@/lib/cn';
 import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
@@ -82,22 +87,17 @@ interface Problem {
   message: string;
 }
 
-/**
- * Réguas do cabeçalho de ações. A PÁGINA decide pela janela (`max-md:`, abaixo de 768 px). Embutido no painel, a janela não diz nada: um painel de 26 a 44 rem numa janela larga é estreito
- * demais para cinco ações com rótulo (passam da borda do painel, que corta o que sobra), então vale a largura DO PAINEL (container query `panel`, do corpo do painel) e o grupo quebra a
- * linha em vez de passar da borda (`flex-wrap`). Nos dois só o ícone aparece abaixo do limite e o rótulo continua como nome acessível (`sr-only`), com alvo de toque de 40 px. São
- * literais (e não montadas por prefixo) para o Tailwind enxergar cada classe.
- */
-const PAGE_ACTIONS = { group: '', button: 'max-md:size-10 max-md:px-0', label: 'max-md:sr-only' } as const;
-const PANEL_ACTIONS = { group: 'flex-wrap', button: '@max-2xl/panel:size-10 @max-2xl/panel:px-0', label: '@max-2xl/panel:sr-only' } as const;
-
-/** Ação do cabeçalho: ícone e rótulo; onde só o ícone cabe (`rules`) o rótulo continua como nome acessível. */
-function HeaderAction({ icon: Icon, label, rules, onClick }: { icon: typeof History; label: string; rules: typeof PAGE_ACTIONS | typeof PANEL_ACTIONS; onClick: () => void }) {
+/** Ação do cabeçalho na leitura do desktop (W8 do plano do web): só o ícone, com o nome na dica e como nome acessível. */
+function IconAction({ icon: Icon, label, onClick }: { icon: typeof History; label: string; onClick: () => void }) {
   return (
-    <Button variant="ghost" size="sm" className={rules.button} onClick={onClick}>
-      <Icon className="size-4" strokeWidth={1.5} aria-hidden />
-      <span className={rules.label}>{label}</span>
-    </Button>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button variant="ghost" size="icon" aria-label={label} onClick={onClick}>
+          <Icon className="size-4" strokeWidth={1.5} aria-hidden />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
   );
 }
 
@@ -156,11 +156,14 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
   const [reloadKey, setReloadKey] = useState(0);
   /** A edição em andamento; `null` é a leitura. */
   const [session, setSession] = useState<EditSession | null>(null);
+  // Em edição o doc é formulário com Salvar: sem a barra inferior do celular (UI-01). Embutido no painel da conversa, não há barra.
+  useHideTabBar(session !== null);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [discard, setDiscard] = useState<Discard | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [actionsOpen, setActionsOpen] = useState(false);
   const [sharingOpen, setSharingOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
@@ -308,6 +311,17 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  /** "Copiar texto" do "Mais": o Markdown GRAVADO, o mesmo que "Baixar .md" entrega. */
+  async function copyText() {
+    if (!doc) return;
+    try {
+      await navigator.clipboard.writeText(doc.content);
+      toast('Texto copiado');
+    } catch {
+      toast.error('Não foi possível copiar o texto.');
+    }
+  }
+
   async function remove() {
     if (!doc || deleteBusy) return;
     setDeleteBusy(true);
@@ -383,7 +397,6 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
   const editing = session !== null;
   /** O título da tela é o `h1` da página; embutido no painel, a conversa já tem o `h1` e ele é um `h2`. */
   const Title = embedded ? 'h2' : 'h1';
-  const actions = embedded ? PANEL_ACTIONS : PAGE_ACTIONS;
   const shownProblem = problem ?? (rawProblem ? ({ field: 'content', message: rawProblem } satisfies Problem) : null);
   const blocked = notice !== null || rawProblem !== null;
 
@@ -433,7 +446,7 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
             <Title className="break-words text-[18px]/[26px] font-semibold text-fg">{doc.title}</Title>
           )}
         </div>
-        <div className={cn('flex items-center gap-1 max-md:ml-auto', actions.group)}>
+        <div className="flex items-center gap-1 max-md:ml-auto">
           {editing ? (
             <>
               <Button variant="secondary" size="sm" aria-pressed={session.mode === 'markdown'} disabled={saving} onClick={toggleMarkdown}>
@@ -450,13 +463,12 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
             </>
           ) : (
             <>
-              <HeaderAction icon={History} label="Histórico" rules={actions} onClick={() => setHistoryOpen(true)} />
-              <HeaderAction icon={Share2} label="Compartilhar" rules={actions} onClick={() => setSharingOpen(true)} />
-              <HeaderAction icon={Download} label="Baixar .md" rules={actions} onClick={download} />
-              <HeaderAction icon={Trash2} label="Excluir" rules={actions} onClick={() => setDeleteOpen(true)} />
+              {/* Leitura (W8 do plano do web): Editar é a principal; Histórico, Compartilhar e Baixar são ícones com dica, e Excluir fica no "Mais", em vermelho e com
+                  confirmação. Na página do celular (passo 6 do plano do celular) as ações vão para a folha "Ações do doc" e o Editar flutua no canto de baixo. */}
               <Button
                 variant="primary"
                 size="sm"
+                className={cn(!embedded && FLOATING_BUTTON_MOBILE)}
                 onClick={startEdit}
                 ref={(node) => {
                   if (node && refocusEdit.current) {
@@ -468,6 +480,75 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
                 <Pencil className="size-4" strokeWidth={1.5} aria-hidden />
                 Editar
               </Button>
+              <div className={cn('contents', !embedded && 'max-md:hidden')}>
+                <IconAction icon={History} label="Histórico de versões" onClick={() => setHistoryOpen(true)} />
+                <IconAction icon={Share2} label="Compartilhar com agentes" onClick={() => setSharingOpen(true)} />
+                <IconAction icon={Download} label="Baixar .md" onClick={download} />
+                <Menu>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <MenuTrigger asChild>
+                        <Button variant="ghost" size="icon" aria-label="Mais ações do doc">
+                          <MoreHorizontal className="size-4" strokeWidth={1.5} aria-hidden />
+                        </Button>
+                      </MenuTrigger>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">Mais</TooltipContent>
+                  </Tooltip>
+                  <MenuContent>
+                    <MenuItem onSelect={() => void copyText()}>
+                      <Copy className="size-4 text-muted" strokeWidth={1.5} aria-hidden />
+                      Copiar texto
+                    </MenuItem>
+                    <MenuSeparator />
+                    <MenuItem danger onSelect={() => setDeleteOpen(true)}>
+                      <Trash2 className="size-4" strokeWidth={1.5} aria-hidden />
+                      Excluir doc…
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              </div>
+              {embedded ? null : (
+                <>
+                  <Button variant="ghost" size="icon" className="size-10 md:hidden" aria-label="Ações do doc" aria-haspopup="dialog" onClick={() => setActionsOpen(true)}>
+                    <MoreHorizontal className="size-4" strokeWidth={1.5} aria-hidden />
+                  </Button>
+                  <BottomSheet open={actionsOpen} onOpenChange={setActionsOpen}>
+                    <BottomSheetContent title="Ações do doc">
+                      <SheetHeader title={doc.title} />
+                      <SheetOptions>
+                        {(
+                          [
+                            [History, 'Histórico', () => setHistoryOpen(true)],
+                            [Share2, 'Compartilhar', () => setSharingOpen(true)],
+                            [Download, 'Baixar .md', download],
+                          ] as const
+                        ).map(([Icon, label, run]) => (
+                          <SheetOption
+                            key={label}
+                            icon={<Icon strokeWidth={1.5} />}
+                            label={label}
+                            onClick={() => {
+                              setActionsOpen(false);
+                              run();
+                            }}
+                          />
+                        ))}
+                        <SheetSeparator />
+                        <SheetOption
+                          icon={<Trash2 strokeWidth={1.5} />}
+                          label="Excluir"
+                          danger
+                          onClick={() => {
+                            setActionsOpen(false);
+                            setDeleteOpen(true);
+                          }}
+                        />
+                      </SheetOptions>
+                    </BottomSheetContent>
+                  </BottomSheet>
+                </>
+              )}
             </>
           )}
         </div>

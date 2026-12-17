@@ -6,10 +6,13 @@
 //
 // - Desktop (768 px ou mais): diálogo largo, navegação das seções à esquerda e o conteúdo rolando à direita; `?config=` vazio mostra Geral. Trocar de seção usa
 //   `replace`, para o Voltar fechar o modal em vez de percorrer as seções.
-// - Celular: tela cheia; `?config=` vazio é a lista das seções (nome e descrição), e cada seção é uma tela com "Voltar" à lista.
+// - Celular: tela cheia; `?config=` vazio é a lista das seções (nome e descrição), e cada seção é uma tela com "Voltar" à lista. O detalhe de uma conexão
+//   (`&conexao=`) tem o nome dela no cabeçalho e "Voltar" à lista de Conexões; o editor de um agente (`&agente=`) tem cabeçalho próprio (`bot-editor.tsx`, catálogo
+//   `agenteAjustes`), então o do modal some no celular e fica só como nome acessível do diálogo.
 // - Fechar (X, Esc ou toque fora) troca a URL pela mesma sem `config`, com `replace`, mantendo os outros parâmetros (como `?artefato=`).
 //
 // O conteúdo de cada seção são os componentes que antes formavam as páginas de Configurações, cada um com a própria leitura e o próprio erro.
+import { botIdParamsSchema } from '@aion/shared';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import Link from 'next/link';
@@ -21,20 +24,30 @@ import { SoulAutolearnSwitch } from '@/components/agent/soul-learnings';
 import { ApprovalRulesView } from '@/components/approvals/rules-view';
 import { StorageCard } from '@/components/files/storage-card';
 import { GlobalMemory } from '@/components/memory/memory-editor';
+import { TAB_BAR_RESERVE, TabBar } from '@/components/shell/tab-bar';
+import { useTabBar } from '@/components/shell/tab-bar-visibility';
 import { NotificationsPanel } from '@/components/push/notifications-panel';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
+import { focusOrigin } from '@/lib/focus-origin';
 import { useMediaQuery } from '@/lib/use-media-query';
 import { AgentsSettings } from './agents-settings';
-import { ConnectorSettings } from './connector-settings';
+import { ConnectionsSettings } from './connections-settings';
 import { MonthlySpend } from './monthly-spend';
 import { OrphanItems } from './orphan-items';
 import { OwnerNameSettings } from './owner-name-settings';
 import { PreferencesSettings } from './preferences-settings';
-import { AnthropicSettings, ProviderSettings } from './provider-settings';
-import { PythonSettings } from './python-settings';
-import { SETTINGS_PARAM, SETTINGS_SECTIONS, settingsHref, settingsSectionOf, withoutSettings, type SettingsSectionId } from './settings-sections';
-import { WebSearchSettings } from './web-search-settings';
+import {
+  AGENT_PARAM,
+  CONNECTION_PARAM,
+  SETTINGS_PARAM,
+  SETTINGS_SECTIONS,
+  connectionOf,
+  settingsHref,
+  settingsSectionOf,
+  withoutSettings,
+  type SettingsSectionId,
+} from './settings-sections';
 
 /** O corpo de cada seção. As seções que juntam várias peças as empilham com o mesmo espaçamento. */
 function SectionBody({ id }: { id: SettingsSectionId }) {
@@ -53,15 +66,7 @@ function SectionBody({ id }: { id: SettingsSectionId }) {
     case 'agentes':
       return <AgentsSettings />;
     case 'conexoes':
-      return (
-        <>
-          <ProviderSettings />
-          <AnthropicSettings />
-          <ConnectorSettings />
-          <WebSearchSettings />
-          <PythonSettings />
-        </>
-      );
+      return <ConnectionsSettings />;
     case 'permissoes':
       return <ApprovalRulesView />;
     case 'regras':
@@ -86,7 +91,7 @@ const sectionInfo = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((section) 
 function CloseButton() {
   return (
     <DialogPrimitive.Close asChild>
-      <Button variant="ghost" size="icon" aria-label="Fechar Configurações">
+      <Button variant="ghost" size="icon" aria-label="Fechar Configurações" className="max-md:hidden">
         <X className="size-4" strokeWidth={1.5} aria-hidden />
       </Button>
     </DialogPrimitive.Close>
@@ -117,23 +122,27 @@ function SectionNav({ current, hrefFor }: { current: SettingsSectionId; hrefFor:
   );
 }
 
-/** Lista das seções no celular (`?config=` vazio): uma linha por seção, com o nome e a descrição. */
+/** Lista das seções no celular (`?config=` vazio): uma linha por seção, com o nome e a descrição, agrupadas nos três blocos de `block` (passo 7 do plano do celular). */
 function SectionList({ hrefFor }: { hrefFor: (id: SettingsSectionId) => string }) {
   return (
-    <ul className="divide-y divide-line px-4">
-      {SETTINGS_SECTIONS.map(({ id, label, description, icon: Icon }) => (
-        <li key={id}>
-          <Link href={hrefFor(id)} scroll={false} className="flex min-h-14 items-center gap-3 py-3 focus-visible:outline-2 focus-visible:outline-focus">
-            <Icon className="size-[18px] shrink-0 text-muted" strokeWidth={1.5} aria-hidden />
-            <span className="flex min-w-0 flex-1 flex-col">
-              <span className="text-sm font-medium text-fg">{label}</span>
-              <span className="text-xs text-muted">{description}</span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-subtle" strokeWidth={1.5} aria-hidden />
-          </Link>
-        </li>
+    <div className="flex flex-col gap-2 px-4 pt-2 pb-6">
+      {([1, 2, 3] as const).map((block) => (
+        <ul key={block} className="divide-y divide-line overflow-hidden rounded-md border border-line bg-surface">
+          {SETTINGS_SECTIONS.filter((section) => section.block === block).map(({ id, label, description, icon: Icon }) => (
+            <li key={id}>
+              <Link href={hrefFor(id)} scroll={false} className="flex min-h-14 items-center gap-3 px-3 py-3 hover:bg-surface-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus">
+                <Icon className="size-[18px] shrink-0 text-muted" strokeWidth={1.5} aria-hidden />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="text-sm font-medium text-fg">{label}</span>
+                  <span className="truncate text-[13px]/[18px] text-muted">{description}</span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-subtle" strokeWidth={1.5} aria-hidden />
+              </Link>
+            </li>
+          ))}
+        </ul>
       ))}
-    </ul>
+    </div>
   );
 }
 
@@ -151,15 +160,19 @@ export function SettingsModal() {
   const pathname = usePathname();
   const router = useRouter();
   const desktop = useMediaQuery('(min-width: 768px)');
+  const tabBar = useTabBar();
   const requested = settingsSectionOf(params.get(SETTINGS_PARAM));
   const open = requested !== null;
   const search = params.toString();
   const hrefFor = (id?: SettingsSectionId) => settingsHref(pathname, search, id);
+  // Item aberto no celular: a conexão em Conexões e o agente em Agentes (um id que não é UUID cai na lista, como em `agents-settings.tsx`).
+  const connection = !desktop && requested === 'conexoes' ? connectionOf(params.get(CONNECTION_PARAM)) : null;
+  const editingAgent = !desktop && requested === 'agentes' && botIdParamsSchema.safeParse({ id: params.get(AGENT_PARAM) }).success;
 
   // Quem abriu o modal (o link da engrenagem, de um aviso...) recebe o foco de volta ao fechar: o modal é controlado pela URL, sem `Dialog.Trigger`.
   const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (open) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (open) opener.current = focusOrigin();
   }, [open]);
 
   if (!open) return null;
@@ -171,7 +184,9 @@ export function SettingsModal() {
     <DialogPrimitive.Root open onOpenChange={(next) => (next ? undefined : close())}>
       <DialogPrimitive.Portal>
         <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
+        {/* O título muda com a tela (Configurações no desktop; Ajustes ou a seção no celular), então o E2E acha o modal pelo `data-testid`. */}
         <DialogPrimitive.Content
+          data-testid="settings-dialog"
           aria-describedby={undefined}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
@@ -183,26 +198,27 @@ export function SettingsModal() {
             'md:inset-auto md:left-1/2 md:top-1/2 md:h-[min(85dvh,760px)] md:w-[calc(100%-4rem)] md:max-w-[1000px] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-lg md:border md:border-line md:pt-0',
           )}
         >
-          <header className="flex h-[52px] shrink-0 items-center gap-2 border-b border-line px-4 md:px-5">
+          <header className={cn('flex h-12 md:h-[52px] shrink-0 items-center gap-2 border-b border-line px-4 md:px-5', editingAgent && 'max-md:hidden')}>
             {!desktop && section !== null ? (
               <Button asChild variant="ghost" size="icon">
-                <Link href={hrefFor()} replace scroll={false} aria-label="Voltar às seções">
+                <Link href={connection ? hrefFor('conexoes') : hrefFor()} replace scroll={false} aria-label={connection ? 'Voltar às conexões' : 'Voltar às seções'}>
                   <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
                 </Link>
               </Button>
             ) : null}
             <DialogPrimitive.Title className="min-w-0 flex-1 truncate text-[18px]/[26px] font-semibold text-fg">
-              {!desktop && section !== null ? sectionInfo(section).label : 'Configurações'}
+              {desktop ? 'Configurações' : connection ? connection.label : section !== null ? sectionInfo(section).label : 'Ajustes'}
             </DialogPrimitive.Title>
             <CloseButton />
           </header>
           <div className="flex min-h-0 flex-1">
             {desktop && section !== null ? <SectionNav current={section} hrefFor={hrefFor} /> : null}
-            {/* `key` pela seção: trocar de seção volta a rolagem ao topo e remonta as leituras daquela seção. */}
-            <div key={section ?? 'lista'} className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain">
+            {/* `key` pela seção e pela conexão aberta: trocar de tela volta a rolagem ao topo e remonta as leituras dela. */}
+            <div key={`${section ?? 'lista'}:${connection?.id ?? ''}`} className={cn('min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain', tabBar.visible && TAB_BAR_RESERVE)}>
               {section === null ? <SectionList hrefFor={hrefFor} /> : <SectionContent id={section} />}
             </div>
           </div>
+          <TabBar inSettings />
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

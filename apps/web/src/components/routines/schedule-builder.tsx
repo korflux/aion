@@ -2,7 +2,8 @@
 
 // Construtor de agenda do editor de rotina (design: Editor de rotina → Agenda): o controle segmentado do tipo (Única, Intervalo, Diária,
 // Semanal, Mensal, Anual, Cron) e os campos de cada tipo, mais o fuso. Só desenha os campos e entrega as mudanças; a montagem da
-// definição e a validação estão em `schedule-form.ts`, e a prévia é do `RoutinePreview`.
+// definição e a validação estão em `schedule-form.ts`, e a prévia é do `RoutinePreview`. O controle mostra Única, Diária, Semanal, Mensal e "Avançado", que abre
+// um segundo controle com Intervalo, Anual e Cron (passo 6 do plano do celular; W8 do plano do web, também no desktop); os dois controles trocam o mesmo `kind`.
 //
 // Campos nativos de propósito (`datetime-local`, `time`, `select`, `datalist`): o teclado, o leitor de tela e o seletor do celular
 // vêm prontos, e o valor já sai no formato que a API espera (`AAAA-MM-DDTHH:mm`, `HH:mm`).
@@ -15,7 +16,7 @@ import { Input, Label } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
 import { timeZoneOptions } from '@/lib/time-zones';
 import { cn } from '@/lib/cn';
-import { MONTH_NAMES, POSITION_LABELS, SCHEDULE_KINDS, WEEKDAY_LABELS, type RoutineFormValues } from './schedule-form';
+import { ADVANCED_SCHEDULE_KINDS, MONTH_NAMES, POSITION_LABELS, SCHEDULE_KINDS, WEEKDAY_LABELS, type RoutineFormValues, type ScheduleKind } from './schedule-form';
 
 interface BuilderProps {
   values: RoutineFormValues;
@@ -101,18 +102,30 @@ export function ScheduleBuilder({ values, onChange, scheduleError, timezoneError
   const zones = timeZoneOptions();
   const errorId = `${base}-erro`;
   const invalid = scheduleError ? true : undefined;
+  const advanced = ADVANCED_SCHEDULE_KINDS.includes(values.kind);
 
   return (
     <div className="flex flex-col gap-5">
       <div>
         <p className="mb-1.5 text-sm font-medium text-fg">Tipo de agenda</p>
-        <SegmentedControl
-          label="Tipo de agenda"
-          options={SCHEDULE_KINDS.map((kind) => ({ value: kind.value, label: kind.label }))}
-          value={values.kind}
-          onChange={(kind) => onChange({ kind })}
-          className="flex w-full flex-wrap"
-        />
+        <div className="flex flex-col gap-2">
+          <SegmentedControl<ScheduleKind | 'advanced'>
+            label="Tipo de agenda"
+            options={[...SCHEDULE_KINDS.filter((kind) => !ADVANCED_SCHEDULE_KINDS.includes(kind.value)), { value: 'advanced', label: 'Avançado' }]}
+            value={advanced ? 'advanced' : values.kind}
+            onChange={(kind) => onChange({ kind: kind === 'advanced' ? 'cron' : kind })}
+            className="flex w-full flex-wrap"
+          />
+          {advanced ? (
+            <SegmentedControl
+              label="Agenda avançada"
+              options={SCHEDULE_KINDS.filter((kind) => ADVANCED_SCHEDULE_KINDS.includes(kind.value))}
+              value={values.kind}
+              onChange={(kind) => onChange({ kind })}
+              className="flex w-full"
+            />
+          ) : null}
+        </div>
       </div>
 
       {values.kind === 'once' ? (

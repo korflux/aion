@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import type { Locator, Page, TestInfo } from '@playwright/test';
 import { FAKE_BLOCK_CODE, FAKE_BLOCK_TEXT, FAKE_BLOCKS_REPLY } from '../../../packages/core/src/testing/fake-upstreams';
 import type { SpeechRecognitionLike } from '../src/components/conversation/use-dictation';
-import { CLIENT_IP_HEADER, ORIGIN, apiHeaders, editorUrl, apiLogin, backLink, clientIpFor, contentOf, uniqueBotName, expect, expectNoA11yViolations, expectNoHorizontalScroll, expectWorkingLineAtTop, LONG_HISTORY_MESSAGE, ensureCredential, faiscaLook, releaseConnectorAccounts, runningAnimations, setProvider, test, watchPage, openWorkLine } from './support/fixtures';
+import { CLIENT_IP_HEADER, ORIGIN, openBotAction, apiHeaders, apiLogin, backLink, clientIpFor, contentOf, uniqueBotName, expect, expectNoA11yViolations, expectNoHorizontalScroll, expectWorkingLineAtTop, LONG_HISTORY_MESSAGE, ensureCredential, faiscaLook, releaseConnectorAccounts, runningAnimations, setProvider, test, watchPage, openWorkLine } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -114,16 +114,16 @@ test.describe('ditado no composer (T4)', () => {
       // Navegação cliente desmonta a conversa, mas mantém as preferências do shell. A gravação muda o idioma da próxima escuta. A Biblioteca é outra página (o editor
       // do bot abre no modal sobre a conversa, que continua montada).
       await mic.click();
-      await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
+      await openBotAction(page, 'biblioteca');
       await expect(page).toHaveURL(`/bots/${botId}/biblioteca`);
       await expect.poll(() => page.evaluate(() => (window as unknown as DictationWindow).__dictation.instances.at(-1)!.aborts)).toBe(1);
-      await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações', exact: true }).click();
+      await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes', exact: true }).click();
       await page.getByRole('dialog').getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Geral', exact: true }).click();
       await page.getByLabel('Idioma das respostas', { exact: true }).selectOption('es'); // grava ao escolher, sem botão Salvar
       await expect(page.getByText('Salvo', { exact: true })).toBeVisible();
       await page.getByRole('button', { name: 'Fechar Configurações' }).click();
-      // O nome do ícone leva os indicadores ("Agentes, 2 pendentes", "..., há novidades não lidas") quando a cadeia deixou aprovações ou respostas de outros agentes.
-      await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: /^Agentes(?:,|$)/ }).click();
+      // O nome do ícone leva a bolinha de não lido ("Agentes, há novidades não lidas") quando a cadeia deixou respostas de outros agentes; as pendências ficam em Aprovações.
+      await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: /^Agentes(?:,|$)/ }).click();
       await page.getByRole('link', { name: /Ditado por cursor/ }).click();
       await mic.click();
       expect(await page.evaluate(() => (window as unknown as DictationWindow).__dictation.instances.at(-1)!.lang)).toBe('es-ES');
@@ -177,7 +177,30 @@ test.describe('ditado no composer (T4)', () => {
         await expectNoA11yViolations(page);
         await attachShot(page, testInfo, `ditado-${width}-${code}`);
       }
-      if (width === 375) expect((await mic.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+      if (width === 375) {
+        // Celular (catálogo, "Composer"): um botão só à direita do campo. Vazio, ditar; com texto, enviar; durante a escuta, "Parar ditado", mesmo com o texto que o
+        // ditado já escreveu (o botão não vira enviar no meio da escuta); terminada a escuta, enviar.
+        const sendButton = page.getByRole('button', { name: 'Enviar mensagem' });
+        await expect(sendButton).toHaveCount(0);
+        await composer(page).fill('Texto digitado');
+        await expect(mic).toHaveCount(0);
+        await expect(sendButton).toBeEnabled();
+        await composer(page).fill('');
+        await expect(mic).toBeVisible();
+        await expect(sendButton).toHaveCount(0);
+        await mic.click();
+        await page.evaluate(() => (window as unknown as DictationWindow).__dictation.result('ditado', true));
+        await expect(composer(page)).toHaveValue('ditado');
+        await expect(page.getByRole('button', { name: 'Parar ditado' })).toHaveAttribute('aria-pressed', 'true');
+        await expect(sendButton).toHaveCount(0);
+        await page.evaluate(() => (window as unknown as DictationWindow).__dictation.end());
+        await expect(sendButton).toBeEnabled();
+        await expect(mic).toHaveCount(0);
+        await attachShot(page, testInfo, 'ditado-375-com-texto');
+        await composer(page).fill('');
+        await expect(mic).toBeVisible();
+        expect((await mic.boundingBox())!.width).toBeGreaterThanOrEqual(40);
+      }
       await expect(composer(page)).toHaveValue('');
     }
     expect(problems).toEqual([]);
@@ -258,8 +281,8 @@ async function sendViaApi(page: Page, botId: string, content: string) {
 
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Mensagem' });
 const log = (page: Page) => page.getByRole('log', { name: 'Conversa' });
-/** Selo do cabeçalho (texto exato: a linha da Faísca acima do composer diz "Trabalhando…" com reticências). */
-const workingBadge = (page: Page) => page.getByText('Trabalhando', { exact: true });
+/** Selo do cabeçalho (texto exato: a linha da Faísca acima do composer diz "Trabalhando…" com reticências), só no conteúdo: a linha do agente no painel (WEB-02) tem o mesmo selo. */
+const workingBadge = (page: Page) => contentOf(page).getByText('Trabalhando', { exact: true });
 /** As Faíscas de DESTAQUE da lista de mensagens (a conversa vazia e os cartões), sem a do cabeçalho e sem a da linha fixa de trabalho (`workingLine`, fora da lista). */
 const threadFaiscas = (page: Page) => log(page).locator('svg.faisca');
 /** A linha fixa da Faísca acima do composer (phase 18, ID-04): fora do log, só enquanto a conversa trabalha. */
@@ -1085,7 +1108,8 @@ test.describe('conversa no desktop (1440 × 900)', () => {
       await attachShot(page, testInfo, `effort-bots-${width}-padrao`);
       await button.focus();
       await page.keyboard.press('Enter');
-      const popover = page.getByRole('dialog', { name: 'Effort', exact: true });
+      // No desktop o effort abre o popover próprio; no celular abre a folha do modelo com o foco no effort da base (MOB-03).
+      const popover = page.getByRole('dialog', { name: width === 1440 ? 'Effort' : 'Selecionar modelo', exact: true });
       const slider = popover.getByRole('slider', { name: 'Effort', exact: true });
       await expect(slider).toBeFocused();
       await page.keyboard.press('End');
@@ -1158,7 +1182,7 @@ test.describe('conversa no desktop (1440 × 900)', () => {
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, `effort-bots-${width}-extra-alto-modelo-longo`);
       await page.getByRole('button', { name: 'Effort: Extra alto' }).click();
-      await expect(page.getByRole('dialog', { name: 'Effort', exact: true }).getByRole('slider')).toHaveAttribute('aria-valuetext', 'Extra alto');
+      await expect(page.getByRole('dialog', { name: width === 1440 ? 'Effort' : 'Selecionar modelo', exact: true }).getByRole('slider', { name: 'Effort', exact: true })).toHaveAttribute('aria-valuetext', 'Extra alto');
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, `effort-bots-${width}-extra-alto-popover`);
@@ -1322,36 +1346,56 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     expect(problems).toEqual([]);
   });
 
-  test('o composer em pílula tem anexar à esquerda e os demais controles à direita, na mesma linha, em 1440 e em 390 px, sem controle sumido nem sobreposto (A18)', async ({ page }, testInfo) => {
+  test('o composer em pílula: em 1440 px anexar à esquerda e os demais controles à direita na mesma linha; em 390 px "+", ditado e enviar numa linha e modelo, effort e contexto na linha de baixo (A18, M5), sem controle sumido nem sobreposto', async ({ page }, testInfo) => {
     const problems = watchPage(page);
     await ensureCredential(page, 'provider', PROVIDER_KEY);
     const botId = await createBot(page, 'Pílula');
+    type Box = { name: string; x: number; width: number; y: number; height: number };
+    const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
+    /** Os controles na mesma linha, da esquerda para a direita, sem sobreposição e dentro do campo. */
+    const expectRow = (row: Box[], formBox: { x: number; width: number }, label: string) => {
+      for (const [index, box] of row.entries()) {
+        expect(box.x, `${box.name} dentro do campo (esquerda)`).toBeGreaterThanOrEqual(formBox.x);
+        expect(box.x + box.width, `${box.name} dentro do campo (direita)`).toBeLessThanOrEqual(formBox.x + formBox.width + 0.5);
+        expect(Math.abs(middle(box) - middle(row[0]!)), `${box.name} na ${label}`).toBeLessThan(box.height);
+        const next = row[index + 1];
+        if (next) expect(box.x + box.width, `${box.name} não se sobrepõe a ${next.name}`).toBeLessThanOrEqual(next.x + 0.5);
+      }
+    };
     for (const [width, height] of [[1440, 900], [390, 844]] as const) {
       await page.setViewportSize({ width, height });
       await page.goto(`/bots/${botId}`);
       const form = page.locator('form.composer');
       await expect(form).toBeVisible();
-      // Os controles da linha, na ordem do design: anexar, modelo, effort (se o modelo tem), contexto, ditado (se o navegador tem) e enviar.
-      const names = [/^Anexar arquivo$/, /^opencode\//, /^Effort:/, /^Contexto:/, /^(Ditar|Parar ditado)$/, /^Enviar mensagem$/];
-      const boxes: { name: string; x: number; width: number; y: number; height: number }[] = [];
+      const desktop = width >= 768;
+      // Desktop: anexar, modelo, effort (se o modelo tem), contexto, ditado (se o navegador tem) e enviar, na ordem do design. Celular (MOB-03): "+" e um botão
+      // só à direita (ditar com o campo vazio, enviar com texto) na pílula, e modelo e effort na linha de baixo; o contexto fica na folha do "+".
+      const names = desktop
+        ? [/^Anexar$/, /^opencode\//, /^Effort:/, /^Contexto:/, /^(Ditar|Parar ditado)$/, /^Enviar mensagem$/]
+        : [/^Anexar, ditar e ajustes$/, /^opencode\//, /^Effort:/, /^(Ditar|Parar ditado|Enviar mensagem)$/];
+      const scope = desktop ? form : form.locator('xpath=..');
+      const boxes: Box[] = [];
       for (const name of names) {
-        const control = form.getByRole('button', { name });
+        const control = scope.getByRole('button', { name }).filter({ visible: true });
         if ((await control.count()) === 0) continue;
         const box = (await control.first().boundingBox())!;
         expect(box, `controle ${name} visível`).not.toBeNull();
         boxes.push({ name: String(name), ...box });
       }
       expect(boxes.map((box) => box.name)[0], 'anexar é o primeiro').toBe(String(names[0]));
-      expect(boxes.some((box) => box.name === String(names[1])), 'o modelo está na linha').toBe(true);
-      expect(boxes.some((box) => box.name === String(names[5])), 'enviar está na linha').toBe(true);
+      expect(boxes.some((box) => box.name === String(names[1])), 'o modelo está à vista').toBe(true);
+      expect(boxes.some((box) => box.name === String(names.at(-1))), 'o botão da direita está à vista').toBe(true);
       const formBox = (await form.boundingBox())!;
-      const middle = (box: { y: number; height: number }) => box.y + box.height / 2;
-      for (const [index, box] of boxes.entries()) {
-        expect(box.x, `${box.name} dentro do campo (esquerda)`).toBeGreaterThanOrEqual(formBox.x);
-        expect(box.x + box.width, `${box.name} dentro do campo (direita)`).toBeLessThanOrEqual(formBox.x + formBox.width + 0.5);
-        expect(Math.abs(middle(box) - middle(boxes[0]!)), `${box.name} na mesma linha do anexar`).toBeLessThan(box.height);
-        const next = boxes[index + 1];
-        if (next) expect(box.x + box.width, `${box.name} não se sobrepõe a ${next.name}`).toBeLessThanOrEqual(next.x + 0.5);
+      if (desktop) {
+        expectRow(boxes, formBox, 'mesma linha do anexar');
+      } else {
+        await expect(page.getByRole('button', { name: /^Contexto:/ }).filter({ visible: true }), 'no celular o contexto fica na folha do "+"').toHaveCount(0);
+        const isMeta = (box: Box) => [names[1], names[2]].map(String).includes(box.name);
+        const main = boxes.filter((box) => !isMeta(box));
+        const meta = boxes.filter(isMeta);
+        expectRow(main, formBox, 'linha do "+"');
+        expectRow(meta, formBox, 'linha de modelo e effort');
+        expect(Math.min(...meta.map((box) => box.y)), 'modelo e effort ficam abaixo do "+"').toBeGreaterThanOrEqual(Math.max(...main.map((box) => box.y + box.height)) - 0.5);
       }
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
@@ -1423,6 +1467,75 @@ test.describe('conversa em 375 × 812', () => {
     await expectActionsBelowBody(failure, 'O provedor falhou ao responder. Tente novamente.', 'Tentar novamente');
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-375-falha');
+    expect(problems).toEqual([]);
+  });
+
+  test('folha do "+" (anexar, ditar, modelo, effort e contexto) e a mensagem que não saiu por falha de rede, com "Tentar de novo"', async ({ page }, testInfo) => {
+    const problems = watchPage(page);
+    await ensureCredential(page, 'provider', PROVIDER_KEY);
+    const botId = await createBot(page, 'Celular folha do mais');
+    await page.goto(`/bots/${botId}`);
+    await expect(composer(page)).toBeEnabled();
+    // A bola de contexto não fica no composer do celular: o contexto mora na folha do "+" (catálogo, "Conversa: folha do +").
+    await expect(page.getByRole('button', { name: /^Contexto:/ })).toHaveCount(0);
+    const plus = page.getByRole('button', { name: 'Anexar, ditar e ajustes', exact: true });
+    await plus.click();
+    const sheet = page.getByRole('dialog', { name: 'Na mensagem', exact: true });
+    const options = [sheet.getByRole('button', { name: 'Foto ou imagem', exact: true }), sheet.getByRole('button', { name: 'Arquivo', exact: true }), sheet.getByRole('button', { name: 'Modelo', exact: true }), sheet.getByRole('button', { name: /^Contexto: / })];
+    for (const option of options) {
+      await expect(option).toBeVisible();
+      expect((await option.boundingBox())!.height, 'opção de folha de 48').toBeGreaterThanOrEqual(48);
+    }
+    await expect(sheet.getByRole('button', { name: 'Modelo', exact: true })).toHaveAccessibleDescription('opencode/glm-5.1');
+    await expectNoHorizontalScroll(page);
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, 'conversa-375-folha-mais');
+    // "Modelo" abre a folha do modelo depois que a do "+" fecha, com linhas de 48.
+    await sheet.getByRole('button', { name: 'Modelo', exact: true }).click();
+    await expect(sheet).toBeHidden();
+    const picker = page.getByRole('dialog', { name: 'Selecionar modelo' });
+    await expect(picker).toBeVisible();
+    const current = picker.locator('button[aria-current="true"]').first();
+    await expect(current).toBeVisible();
+    expect((await current.boundingBox())!.height, 'linha do modelo de 48').toBeGreaterThanOrEqual(48);
+    await page.keyboard.press('Escape');
+    await expect(picker).toBeHidden();
+    // "Contexto" abre a folha do contexto, com a mesma conta da bola e "Compactar agora"; Esc devolve o foco ao "+".
+    await plus.click();
+    await sheet.getByRole('button', { name: /^Contexto: / }).click();
+    const context = page.getByRole('dialog', { name: 'Contexto', exact: true });
+    await expect(context.getByRole('button', { name: 'Compactar agora', exact: true })).toBeVisible();
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, 'conversa-375-folha-contexto');
+    await page.keyboard.press('Escape');
+    await expect(context).toBeHidden();
+    await expect(plus).toBeFocused();
+
+    // Falha de rede ao enviar (catálogo, "Conversa: falha ao enviar"; CONV-03): a mensagem fica na conversa, esmaecida, com o motivo e "Tentar de novo", e o campo
+    // se esvazia; repetir sem conexão a mantém; com conexão ela sai uma vez e a resposta chega.
+    let posts = 0;
+    page.on('request', (request) => { if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/bots/${botId}/messages`) posts++; });
+    await page.route(`**/api/bots/${botId}/messages`, (route) => route.abort());
+    await composer(page).fill('Mensagem sem conexão');
+    await page.getByRole('button', { name: 'Enviar mensagem' }).click();
+    const failed = log(page).locator('[data-send="failed"]');
+    await expect(failed).toContainText('Mensagem sem conexão');
+    await expect(failed.getByRole('alert')).toContainText('Não enviada: sem conexão');
+    await expect(composer(page)).toHaveValue('');
+    await expect(page.locator('form.composer').getByRole('alert')).toHaveCount(0);
+    await expectNoHorizontalScroll(page);
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, 'conversa-375-falha-ao-enviar');
+    const retry = failed.getByRole('button', { name: 'Tentar de novo', exact: true });
+    await retry.click();
+    await expect.poll(() => posts).toBe(2);
+    await expect(retry).toBeEnabled();
+    await expect(failed).toHaveCount(1);
+    await page.unroute(`**/api/bots/${botId}/messages`);
+    await retry.click();
+    await expect(failed).toHaveCount(0);
+    await expect(log(page).getByText('Resposta: Mensagem sem conexão')).toBeVisible();
+    expect(posts).toBe(3);
     expect(problems).toEqual([]);
   });
 
@@ -1528,14 +1641,13 @@ test.describe('conversa em 375 × 812', () => {
 /** Chave do Composio com apps (a mesma de approvals.spec.ts): sem apps o motor não oferece a ação e o cartão de aprovação nunca aparece. */
 const CONNECTOR_KEY = 'valid-e2e-composio-2222';
 
-/** Cor de texto de cada estado na lista (tokens do kit: --text, --warning, --success, --danger e --text-muted). */
-const STATE_TEXT_COLOR = {
+/** Os estados ao vivo de um agente, como a Faísca os mostra (`data-state`). */
+type LiveState = 'idle' | 'working' | 'waiting' | 'done' | 'error' | 'sleep';
+/** Cor do estado de exceção na segunda linha da linha do agente no desktop (tokens --text, --warning e --danger). */
+const STATE_LINE_COLOR = {
   working: 'rgb(236, 236, 241)',
   waiting: 'rgb(251, 191, 36)',
-  done: 'rgb(74, 222, 128)',
   error: 'rgb(248, 113, 113)',
-  idle: 'rgb(163, 163, 176)',
-  sleep: 'rgb(163, 163, 176)',
 } as const;
 
 test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T11)', () => {
@@ -1608,37 +1720,40 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
       });
       const panel = page.getByRole('complementary');
       const linkOf = (scope: Locator, bot: Fixture) => scope.locator(`a[title=${JSON.stringify(bot.name)}]`);
-      /** As linhas da lista do painel (desktop): texto de estado, cor, e a Faísca. `skip` deixa de fora o bot cujo estado o teste já mexeu. */
+      /**
+       * As linhas do painel de agentes (desktop, WEB-02): Faísca de 32 px na cor do bot, nome com a linha inteira e, abaixo, o estado e a prévia. Trabalhando,
+       * aguardando e erro abrem a segunda linha na cor do estado (catálogo do web); livre, concluído e arquivado ficam só para o leitor de tela. Só quem trabalha
+       * ou espera se mexe.
+       * `skip` deixa de fora o bot cujo estado o teste já mexeu.
+       */
       const expectRows = async (scope: Locator, skip: Fixture[] = []): Promise<void> => {
-        const rows: [Fixture, string, keyof typeof STATE_TEXT_COLOR, boolean][] = [
-          [bots.transition, 'Livre', 'idle', true],
-          [bots.working, 'Trabalhando…', 'working', false],
-          [bots.waiting, 'Aguardando aprovação', 'waiting', false],
-          [bots.done, 'Concluiu agora', 'done', true],
-          [bots.failed, 'Última execução falhou', 'error', true],
-          [bots.archived, 'Arquivado', 'sleep', true],
+        const rows: [Fixture, string, LiveState, boolean, boolean][] = [
+          [bots.transition, 'Livre', 'idle', true, false],
+          [bots.working, 'Trabalhando…', 'working', false, true],
+          [bots.waiting, 'Aguardando aprovação', 'waiting', false, true],
+          [bots.done, 'Concluiu agora', 'done', true, false],
+          [bots.failed, 'Última execução falhou', 'error', true, true],
+          [bots.archived, 'Arquivado', 'sleep', true, false],
         ];
-        for (const [bot, text, state, still] of rows.filter(([bot]) => !skip.includes(bot))) {
+        for (const [bot, text, state, still, shown] of rows.filter(([bot]) => !skip.includes(bot))) {
           const link = linkOf(scope, bot);
           await expect(link, `linha de ${bot.name}`).toContainText(text);
-          // O texto de estado é do link (nome acessível "<nome> <estado>"); só o bot que trabalha ou espera aprovação se mexe; a Faísca é decorativa, de 24 px, na cor do bot.
-          await expect(link.getByText(text, { exact: true })).toHaveCSS('color', STATE_TEXT_COLOR[state]);
-          // A25 (phase 18): o texto de estado só fica à vista quando o bot aguarda o dono ou está com erro; nos demais estados é só do leitor de tela.
-          const attention = state === 'waiting' || state === 'error';
-          const stateBox = (await link.getByText(text, { exact: true }).boundingBox())!;
-          if (attention) {
-            expect(stateBox.width, `texto de estado de ${bot.name} à vista`).toBeGreaterThan(8);
-            // Decisão do dono (15/11/2026): o estado de atenção fica numa segunda linha, abaixo do nome, que não é truncado por ele.
+          const stateText = link.getByText(text, { exact: true });
+          const stateBox = (await stateText.boundingBox())!;
+          if (shown) {
+            expect(stateBox.width, `estado de ${bot.name} à vista`).toBeGreaterThan(8);
+            await expect(stateText).toHaveCSS('color', STATE_LINE_COLOR[state as keyof typeof STATE_LINE_COLOR]);
+            // O estado fica na segunda linha, abaixo do nome (decisão do dono, 15/11/2026), sem dividir a linha com ele.
             const nameBox = (await link.getByText(bot.name, { exact: true }).boundingBox())!;
             expect(stateBox.y, `estado de ${bot.name} abaixo do nome`).toBeGreaterThanOrEqual(nameBox.y + nameBox.height - 1);
-            expect(await link.getByText(bot.name, { exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth), `nome de ${bot.name} inteiro`).toBe(true);
           } else expect(stateBox.width, `texto de estado de ${bot.name} só para o leitor de tela`).toBeLessThanOrEqual(1);
+          expect(await link.getByText(bot.name, { exact: true }).evaluate((el) => el.scrollWidth <= el.clientWidth), `nome de ${bot.name} inteiro`).toBe(true);
           expect(await faiscaLook(link.locator('svg.faisca')), `Faísca de ${bot.name}`).toMatchObject({
             state,
             detail: 'small',
             still,
             decorative: true,
-            size: [24, 24],
+            size: [32, 32],
             body: bot.color.toUpperCase(),
           });
         }
@@ -1707,14 +1822,14 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
       await attachShot(page, testInfo, 'cabecalho-1440-concluido-transicao');
       expect(await page.evaluate(() => (window as unknown as { __semRecarga?: boolean }).__semRecarga), 'a página não recarregou').toBe(true);
 
-      // --- 375 × 812: o cabeçalho estreito (Voltar, nome com a segunda linha de estado e "Mais ações do agente") e o Início com os seis estados ---
+      // --- 375 × 812: o cabeçalho estreito (Voltar, nome com a segunda linha de estado e o botão da folha do perfil) e a aba Agentes com os seis estados ---
       await reach(bots.working, 'working', '[demorar]'); // a execução longa do primeiro passo pode ter acabado (o provedor falso fala por 60 s)
       await reach(bots.done, 'done', 'Oi de novo'); // e o concluído tem só 60 s de janela
       await page.setViewportSize({ width: 375, height: 812 });
       await page.goto(`/bots/${bots.waiting.id}`);
       await expect(headerFaisca).toHaveAttribute('data-state', 'waiting');
-      // No celular o avatar do cabeçalho é a Faísca viva de 40 px (plano "agentes com perfil", A10), que abre o perfil.
-      expect(await faiscaLook(headerFaisca)).toMatchObject({ ...headerLook(bots.waiting, 'waiting'), size: [40, 40] });
+      // No celular o avatar do cabeçalho é a Faísca viva de 36 px (catálogo do celular, "Conversa"), que abre o perfil.
+      expect(await faiscaLook(headerFaisca)).toMatchObject({ ...headerLook(bots.waiting, 'waiting'), size: [36, 36] });
       // A segunda linha do cabeçalho é o selo de estado (no desktop ele fica à direita do nome; só um está visível por largura).
       await expect(header.getByRole('status')).toHaveText('Aguardando aprovação');
       await expect(header.getByText('Aguardando aprovação', { exact: true }), 'o estado não se repete fora do selo').toHaveCount(1);
@@ -1730,31 +1845,33 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
       expect(geometry.titleWidth, JSON.stringify(geometry)).toBeGreaterThan(150);
       expect(geometry.titleBottom, JSON.stringify(geometry)).toBeLessThanOrEqual(geometry.stateTop);
       // O avatar é o link do perfil (plano "agentes com perfil", A10), entre o Voltar e o nome.
-      expect(geometry.actions.map((action) => action.name), 'no celular só o Voltar, o perfil e o menu').toEqual(['Voltar', `Abrir o perfil de ${bots.waiting.name}`, 'Mais ações do agente']);
+      const sheetButtonName = `Perfil de ${bots.waiting.name}: Alma, Tarefas, Aprovações e Biblioteca, 1 aprovação pendente`;
+      expect(geometry.actions.map((action) => action.name), 'no celular só o Voltar, o perfil e o botão da folha (M2)').toEqual(['Voltar', `Abrir o perfil de ${bots.waiting.name}`, sheetButtonName]);
       for (const action of geometry.actions) { expect(action.width).toBeGreaterThanOrEqual(40); expect(action.height).toBeGreaterThanOrEqual(40); expect(action.x).toBeGreaterThanOrEqual(0); expect(action.right).toBeLessThanOrEqual(geometry.viewport); }
       await testInfo.attach('cabecalho-375-geometria', { body: JSON.stringify(geometry), contentType: 'application/json' });
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, 'cabecalho-375-aguardando');
-      // "Mais ações do agente": Biblioteca (os docs, tabelas e arquivos deste agente, no lugar da antiga área Artefatos), Arquivos, Memória e Editar bot, com as mesmas portas do desktop.
-      await page.getByRole('button', { name: 'Mais ações do agente' }).click();
-      const actionsMenu = page.getByRole('menu');
-      await expect(actionsMenu.getByRole('menuitem')).toHaveText(['Biblioteca', 'Arquivos', 'Memória', 'Editar agente']);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Biblioteca' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/biblioteca`);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Arquivos' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/arquivos`);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Memória' })).toHaveAttribute('href', `/bots/${bots.waiting.id}/memoria`);
-      await expect(actionsMenu.getByRole('menuitem', { name: 'Editar agente' })).toHaveAttribute('href', editorUrl(bots.waiting.id));
-      // Sem axe com o menu aberto: o Radix modal aplica `aria-hidden` ao resto da página e o axe acusa `aria-hidden-focus` em qualquer menu do kit (registrado em .erros-encontrados/2026-10-09-axe-aria-hidden-focus-com-menu-aberto-em-arquivos.md).
-      await attachShot(page, testInfo, 'cabecalho-375-menu-aberto');
+      // A folha do perfil (M2): Alma e memória, Tarefas, Aprovações (com a pendência) e Biblioteca, cada uma abrindo o perfil direto na aba.
+      await page.getByRole('button', { name: sheetButtonName }).click();
+      const profileSheet = page.getByRole('dialog', { name: `Perfil de ${bots.waiting.name}` });
+      await expect(profileSheet.getByRole('link')).toHaveCount(4);
+      for (const [label, tab] of [['Alma e memória', 'alma'], ['Tarefas', 'tarefas'], ['Aprovações', 'aprovacoes'], ['Biblioteca', 'biblioteca']] as const) {
+        await expect(profileSheet.getByRole('link', { name: new RegExp(`^${label}`) })).toHaveAttribute('href', `/bots/${bots.waiting.id}/perfil?aba=${tab}`);
+      }
+      await expect(profileSheet.getByRole('link', { name: /^Aprovações/ })).toContainText('1 pendente');
+      await expectNoA11yViolations(page);
+      await attachShot(page, testInfo, 'cabecalho-375-folha-do-perfil');
       await page.keyboard.press('Escape');
-      await expect(actionsMenu).toHaveCount(0);
+      await expect(profileSheet).toHaveCount(0);
 
       // "Voltar" leva ao Início, que lista os bots nos seis estados (selo, Faísca de 32 px no estado ao vivo e o texto de estado).
       await backLink(page).click();
       await expect(page).toHaveURL(/\/$/);
+      // No celular o Início mostra só os 3 primeiros: os seis estados ficam na aba Agentes da barra (M1), com o arquivado no filtro "Arquivados".
+      await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: /^Agentes/ }).click();
+      await expect(page).toHaveURL(/\/bots$/);
       const home = contentOf(page);
-      const archivedToggle375 = home.getByRole('button', { name: /Arquivados/ });
-      if ((await archivedToggle375.getAttribute('aria-expanded')) !== 'true') await archivedToggle375.click();
       // O da transição está concluído ou já livre, conforme o tempo que passou: fica de fora. Sem selo (concluído, livre, arquivado) o texto de estado é só para o leitor de tela.
       const homeRows: [Fixture, string, string, boolean][] = [
         [bots.working, 'Trabalhando', 'working', false],
@@ -1764,13 +1881,15 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
         [bots.archived, 'Arquivado', 'sleep', true],
       ];
       for (const [bot, text, state, still] of homeRows) {
+        await home.getByRole('button', { name: bot === bots.archived ? /^Arquivados · \d+$/ : /^Todos · \d+$/ }).click();
         const row = linkOf(home, bot);
-        await expect(row, `linha de ${bot.name} no Início`).toContainText(text);
-        expect(await faiscaLook(row.locator('svg.faisca')), `Faísca de ${bot.name} no Início`).toMatchObject({ state, detail: 'small', still, decorative: true, size: [32, 32], body: bot.color.toUpperCase() });
+        await expect(row, `linha de ${bot.name} na aba Agentes`).toContainText(text);
+        expect(await faiscaLook(row.locator('svg.faisca')), `Faísca de ${bot.name} na aba Agentes`).toMatchObject({ state, detail: 'small', still, decorative: true, size: [40, 40], body: bot.color.toUpperCase() });
       }
+      await home.getByRole('button', { name: /^Todos · \d+$/ }).click();
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
-      await attachShot(page, testInfo, 'inicio-375-seis-estados');
+      await attachShot(page, testInfo, 'agentes-375-seis-estados');
 
       // --- O concluído vale 60 s e depois fica livre, sozinho (a lista relê a cada 5 s enquanto há bot em movimento) ---
       await expect(linkOf(home, bots.done)).toContainText('Livre', { timeout: 90_000 });
@@ -2080,7 +2199,7 @@ test('limite de saída preserva trecho e permite continuar no mesmo run', async 
   const limitCard = before.items.find((item: { kind: string; card?: { type: string; continuation?: { automatic: boolean } } }) => item.kind === 'card' && item.card?.type === 'run_limit' && !item.card.continuation?.automatic);
 
   await page.getByRole('button', { name: 'Continuar', exact: true }).click();
-  await expect(page.getByText('Resposta concluída após continuar.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resposta concluída após continuar.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toHaveCount(0);
 
   // Requisição atrasada da ação antiga recusa, sem virar retry/regenerate nem abrir outra execução.
@@ -2101,7 +2220,7 @@ test('continuação automática após limite de saída conclui no mesmo run', as
   await expect(page.getByText('Continuação automática 1/3', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Parar execução', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continuar', exact: true })).toHaveCount(0);
-  await expect(page.getByText('Resposta concluída após continuar.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resposta concluída após continuar.', { exact: true })).toBeVisible();
   const snapshot = await (await page.context().request.get(`${ORIGIN}/api/bots/${botId}/conversation`, { headers })).json();
   expect(snapshot.runs).toEqual([]);
   expect([...new Set(snapshot.items.map((item: { runId: string | null }) => item.runId).filter(Boolean))]).toHaveLength(1);

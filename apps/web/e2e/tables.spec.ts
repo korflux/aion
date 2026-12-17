@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { tableCopyMarker } from '../../../packages/core/src/testing/fake-upstreams';
 import type { DataTable, TableColumnInput, TableRecord } from '@aion/shared';
 import type { Page, TestInfo } from '@playwright/test';
-import { ORIGIN, apiHeaders, openSettings, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage } from './support/fixtures';
+import { ORIGIN, apiHeaders, openBotAction, openSettings, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, test, uniqueBotName, watchPage } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -57,7 +57,7 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   // A área Artefatos saiu (plano "agentes com perfil"): o compartilhamento abre na página própria da tabela, com o mesmo painel.
   const tablePage = `/tabelas/${table.id}`;
   await page.goto(tablePage);
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await tableAction(page, 'compartilhar');
   const drawer = page.getByRole('dialog', { name: 'Compartilhar · Pedidos fictícios', exact: true });
   await expect(drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true })).toBeVisible();
   await expect(drawer.getByRole('link', { name: destination.name })).toHaveAttribute('href', `/tabelas/${destination.id}`);
@@ -90,7 +90,7 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${destination.id}`, { headers })).json()).botIds).toEqual([other.id]);
   const unavailableResponse = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { name: uniqueBotName('Selecionado que foi removido'), color: '#60A5FA', model: 'opencode/glm-5.1' } });
   expect(unavailableResponse.status()).toBe(201); const unavailable = await unavailableResponse.json() as { id: string; name: string };
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await tableAction(page, 'compartilhar');
   await drawer.getByRole('checkbox', { name: unavailable.name, exact: true }).check();
   expect((await page.request.post(`${ORIGIN}/api/bots/${unavailable.id}/archive`, { headers })).status()).toBe(200);
   expect((await page.request.delete(`${ORIGIN}/api/bots/${unavailable.id}`, { headers, data: { confirmName: unavailable.name } })).status()).toBe(204);
@@ -104,7 +104,7 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   await expect(drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true })).toBeChecked();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await tableAction(page, 'compartilhar');
   await drawer.getByRole('checkbox', { name: uniqueBotName('Criador de tabela preservada'), exact: true }).uncheck();
   await drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true }).uncheck();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
@@ -116,7 +116,7 @@ test('D6: compartilhar conserva seleção no conflito, órfã neutra e excluir �
   await expect(orphanLink).toBeVisible();
   await orphanLink.click();
   await expect(page).toHaveURL(new RegExp(`${tablePage}$`));
-  await page.getByRole('button', { name: 'Compartilhar', exact: true }).click();
+  await tableAction(page, 'compartilhar');
   await drawer.getByRole('checkbox', { name: `${other.name} · Arquivado`, exact: true }).check();
   await drawer.getByRole('button', { name: 'Salvar compartilhamento' }).click();
   await expect(drawer).toHaveCount(0);
@@ -152,14 +152,14 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   expect(dependent.status()).toBe(201); const source = await dependent.json() as DataTable;
   const linked = await seed(page, source, headers, [{ values: { [source.columns[0]!.id]: rows[0]!.id } }]);
   await page.setViewportSize({ width: 1280, height: 800 }); await page.goto(href);
-  await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
+  await tableAction(page, 'excluir');
   let popup = page.getByRole('dialog', { name: 'Excluir tabela', exact: true });
   await expect(popup.getByRole('button', { name: 'Cancelar' })).toBeFocused();
   await expect(popup.getByRole('link', { name: source.name })).toHaveAttribute('href', `/tabelas/${source.id}`);
   await expect(popup.getByRole('button', { name: 'Excluir tabela', exact: true })).toBeDisabled();
   await expectNoA11yViolations(page); await captureManagement(page, info, 'T7-D7-impedimentos-1280');
   await popup.getByRole('button', { name: 'Cancelar' }).click();
-  await expect(page.getByRole('button', { name: 'Excluir tabela', exact: true })).toBeFocused();
+  await expect(tableActionEntry(page, 'excluir')).toBeFocused();
   await page.getByRole('button', { name: 'Abrir registro', exact: true }).last().click();
   await page.getByRole('button', { name: 'Excluir registro', exact: true }).click();
   popup = page.getByRole('dialog', { name: 'Excluir registro', exact: true });
@@ -189,7 +189,7 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   await expect(page.getByRole('dialog', { name: 'Editar registro', exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Novo registro', exact: true })).toBeFocused();
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/records`, { headers })).json()).records).toHaveLength(1);
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Opcional · Sim/Não', exact: true }).click();
   await page.getByRole('button', { name: 'Excluir coluna', exact: true }).click();
   popup = page.getByRole('dialog', { name: 'Excluir coluna · Opcional', exact: true });
@@ -200,7 +200,7 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   let metadata = await (await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).json() as DataTable;
   expect((await page.request.patch(`${ORIGIN}/api/tables/${table.id}`, { headers, data: { operationId: randomUUID(), expectedSchemaVersion: metadata.schemaVersion, columns: [...metadata.columns, { name: 'Nome derivado', type: 'calculated', resultType: 'text', formula: { kind: 'ref', columnId: metadata.columns[0]!.id } }] } })).status()).toBe(200);
   expect((await page.request.post(`${ORIGIN}/api/tables/${table.id}/views`, { headers, data: { operationId: randomUUID(), name: 'Vista que usa o campo', columns: [metadata.columns[0]!.id] } })).status()).toBe(201);
-  await page.reload(); await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await page.reload(); await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: `${metadata.columns[0]!.name} · Texto`, exact: true }).click();
   await page.getByRole('button', { name: 'Excluir coluna', exact: true }).click();
   popup = page.getByRole('dialog', { name: 'Excluir coluna', exact: true });
@@ -214,10 +214,10 @@ test('D7: impedimentos autorizados, impacto revisado, Cancelar inicial e exclus�
   expect(metadata.columns).toHaveLength(2);
   // A definição externa precisa ser removida explicitamente antes da tabela alvo. A própria operação continua revalidando.
   // Depois de excluir, a página da tabela volta ao pai fixo dela, o Início.
-  await page.goto(`/tabelas/${source.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
+  await page.goto(`/tabelas/${source.id}`); await tableAction(page, 'excluir');
   await page.getByRole('dialog', { name: `Excluir tabela · ${source.name}`, exact: true }).getByRole('button', { name: 'Excluir tabela', exact: true }).click();
   await expect.poll(() => new URL(page.url()).pathname).toBe('/');
-  await page.goto(`/tabelas/${table.id}`); await page.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
+  await page.goto(`/tabelas/${table.id}`); await tableAction(page, 'excluir');
   popup = page.getByRole('dialog', { name: 'Excluir tabela · Pedidos fictícios', exact: true });
   await expect(popup).toContainText('1 registro(s) afetado(s).'); await captureManagement(page, info, 'T7-D7-tabela-impacto-320');
   await popup.getByRole('button', { name: 'Excluir tabela', exact: true }).click();
@@ -254,28 +254,66 @@ async function allRecords(page: Page, tableId: string, headers: Record<string, s
   do { const body = await (await page.request.get(`${ORIGIN}/api/tables/${tableId}/records?limit=100${cursor ? `&cursor=${cursor}` : ''}`, { headers })).json() as { records: TableRecord[]; nextCursor: string | null }; records.push(...body.records); cursor = body.nextCursor; } while (cursor);
   return records;
 }
-/** Atalho de vista na barra da tabela (antes um select "Vista"). */
+/** Atalho de vista na barra da tabela (antes um select "Vista"). Só no desktop: no celular a vista é o chip "Vista: <nome>" (`mobileViewChip`). */
+/**
+ * Ações da tabela pela largura (WEB-08): a partir de 768 px Estrutura, Compartilhar e Excluir ficam no menu "Mais ações da tabela"; abaixo disso, cada uma é um ícone
+ * com nome. `tableActionEntry` é o controle que abre a ação (e recebe o foco de volta quando o diálogo dela fecha).
+ */
+type TableAction = 'estrutura' | 'compartilhar' | 'excluir';
+const TABLE_ACTIONS: Record<TableAction, { icon: string; item: string }> = {
+  estrutura: { icon: 'Estrutura', item: 'Estrutura' },
+  compartilhar: { icon: 'Compartilhar', item: 'Compartilhar com agentes' },
+  excluir: { icon: 'Excluir tabela', item: 'Excluir tabela…' },
+};
+const tableWide = (page: Page) => (page.viewportSize()?.width ?? 1280) >= 768;
+const tableActionEntry = (page: Page, action: TableAction) =>
+  page.getByRole('button', { name: tableWide(page) ? 'Mais ações da tabela' : TABLE_ACTIONS[action].icon, exact: true });
+async function tableAction(page: Page, action: TableAction) {
+  await tableActionEntry(page, action).click();
+  if (tableWide(page)) await page.getByRole('menuitem', { name: TABLE_ACTIONS[action].item, exact: true }).click();
+}
+
 const viewChip = (page: Page, name: string) => page.getByRole('group', { name: 'Vistas', exact: true }).getByRole('button', { name, exact: true });
+/** Celular: o chip da vista ativa, que abre a folha de vistas (tela `tabela` do catálogo do celular). */
+const mobileViewChip = (page: Page, name: string) => page.getByRole('group', { name: 'Vista e filtros', exact: true }).getByRole('button', { name: `Vista: ${name}`, exact: true });
+/** Celular: escolhe a vista na folha aberta pelo chip da vista. */
+async function chooseMobileView(page: Page, name: string) {
+  await page.getByRole('group', { name: 'Vista e filtros', exact: true }).getByRole('button', { name: /^Vista: / }).click();
+  const sheet = page.getByRole('dialog', { name: 'Vista', exact: true });
+  await sheet.getByRole('button', { name, exact: true }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(mobileViewChip(page, name)).toBeVisible();
+}
+/** Celular: "Filtrar e organizar" sai da barra e fica no fim da folha de vistas ("Filtrar"). */
+async function openMobileFilters(page: Page) {
+  await page.getByRole('group', { name: 'Vista e filtros', exact: true }).getByRole('button', { name: /^Vista: / }).click();
+  await page.getByRole('dialog', { name: 'Vista', exact: true }).getByRole('button', { name: 'Filtrar', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Filtrar e organizar', exact: true })).toBeVisible();
+}
 
 test('criar tabela vazia, primeira coluna e registro sem persistir formulário cancelado', async ({ page }, info) => {
   const problems = watchPage(page);
   const { bot, headers } = await fixture(page, 'Tabelas criação', []);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(`/bots/${bot.id}`);
-  // O ícone do cabeçalho leva à Biblioteca do agente (docs, tabelas e arquivos dele), no lugar da antiga área Artefatos.
-  await page.getByRole('link', { name: 'Biblioteca', exact: true }).click();
+  // O "Mais" do cabeçalho leva à Biblioteca do agente (docs, tabelas e arquivos dele), no lugar da antiga área Artefatos.
+  await openBotAction(page, 'biblioteca');
   await expect(page.getByRole('heading', { name: `Biblioteca de ${bot.name}`, exact: true })).toBeVisible();
   await attachShot(page, info, 'T5-D1-lista-1280');
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/bots/${bot.id}`);
-  await page.getByRole('button', { name: 'Mais ações do agente', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Biblioteca', exact: true }).click();
+  // No celular: folha do perfil (M2) → aba Biblioteca do perfil → "Abrir a Biblioteca".
+  await page.getByRole('button', { name: /^Perfil de .*: Alma, Tarefas, Aprovações e Biblioteca/ }).click();
+  await page.getByRole('dialog', { name: /^Perfil de / }).getByRole('link', { name: /^Biblioteca/ }).click();
+  await page.getByRole('main').getByRole('link', { name: 'Abrir a Biblioteca', exact: true }).click();
   await expect(page.getByRole('heading', { name: `Biblioteca de ${bot.name}`, exact: true })).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, info, 'T5-D1-lista-375');
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.getByRole('button', { name: 'Nova tabela', exact: true }).click();
+  // No desktop, "Nova tabela" é o item "Tabela" do menu "Novo" da Biblioteca (WEB-07).
+  await page.getByRole('button', { name: 'Novo', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Tabela', exact: true }).click();
   await page.getByLabel('Nome', { exact: true }).fill('Catálogo demonstrativo');
   await page.getByLabel('Descrição (opcional)').fill('Uma tabela criada na interface.');
   // Aberta pela Biblioteca, "Nova tabela" já traz o agente dela marcado (TAB-01: a tabela nasce associada a um bot).
@@ -390,11 +428,21 @@ test('mobile 375/320: campos completos, relações em várias páginas, foco ani
   await expect(drawer).toHaveJSProperty('clientWidth', 375);
   await expectNoA11yViolations(page);
   await attachShot(page, info, 'T5-D2-registro-375');
+  // Celular: o calculado é somente leitura com a fórmula na ajuda, sem o botão "Ver fórmula"; no desktop o botão abre a fórmula e devolve o foco.
+  await expect(drawer.getByText('Calculado: 0', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver fórmula de Dobro', exact: true })).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(drawer.getByText('Calculado: 0', { exact: true })).toBeHidden();
   await page.getByRole('button', { name: 'Ver fórmula de Dobro', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'Dobro', exact: true })).toBeVisible();
   await expect(page.getByRole('dialog', { name: 'Dobro', exact: true }).getByText('0', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Fechar', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Ver fórmula de Dobro', exact: true })).toBeFocused();
+  await page.setViewportSize({ width: 375, height: 812 });
+  // Relações no fim do registro, em lista: a linha mostra a coluna e os vínculos.
+  await expect(drawer.getByRole('heading', { name: 'Relações', exact: true })).toBeVisible();
+  await expect(page.locator(`#record-${relation!.id}`)).toContainText('Clientes');
+  await expect(page.locator(`#record-${relation!.id}`)).toContainText('Registro #');
   await page.locator(`#record-${relation!.id}`).click();
   const popup = page.getByRole('dialog', { name: 'Pedidos fictícios', exact: true });
   await expect(popup).toBeVisible();
@@ -493,18 +541,19 @@ test('R1/R3: página 2 de vista filtrada renova cursores após mutações e dist
   await page.getByRole('dialog', { name: 'Excluir registro · Pedidos fictícios', exact: true }).getByRole('button', { name: 'Excluir registro', exact: true }).click();
   await expect(drawer).toHaveCount(0); await expect(page.getByRole('button', { name: 'Anterior', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Próxima', exact: true }).click();
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Adicionar coluna', exact: true }).click();
   await page.getByLabel('Nome', { exact: true }).fill('Observação nova');
   await page.getByRole('button', { name: 'Salvar estrutura', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Anterior', exact: true })).toBeDisabled();
-  await expect(viewChip(page, 'Ativos ordenados')).toHaveAttribute('aria-pressed', 'true');
-  await viewChip(page, 'Sem correspondência').click();
+  await expect(mobileViewChip(page, 'Ativos ordenados')).toBeVisible();
+  // Celular: a página carregada e a ordem da vista ficam na linha abaixo dos chips.
+  await expect(page.getByText(/^\d+ registros nesta página · Produto, crescente$/)).toBeVisible();
+  await chooseMobileView(page, 'Sem correspondência');
   await expect(page.getByText('Nenhum registro encontrado para estes filtros.', { exact: true })).toBeVisible();
   await expect(page.getByText('Esta tabela ainda não tem registros.', { exact: true })).toHaveCount(0);
-  await expect(viewChip(page, 'Sem correspondência')).toHaveAttribute('aria-pressed', 'true');
   await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await attachShot(page, info, 'R3-vista-sem-resultados-375');
-  await viewChip(page, 'Todos').click();
+  await chooseMobileView(page, 'Todos');
   await expect(page.getByText('Nenhum registro encontrado para estes filtros.', { exact: true })).toHaveCount(0);
   const persisted = await allRecords(page, table.id, headers);
   expect(persisted).toHaveLength(130);
@@ -533,7 +582,8 @@ test('R2: registro maior que 64 KiB abre completo e preserva campos ocultos no d
     await drawer.getByRole('textbox', { name: 'Resumo', exact: true }).fill(edited);
     await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await attachShot(page, info, `R2-registro-completo-${width}`);
     await drawer.getByRole('button', { name: 'Fechar', exact: true }).click(); await expect(drawer).toHaveCount(0);
-    await expect(viewChip(page, 'Só resumo')).toHaveAttribute('aria-pressed', 'true');
+    if (width === 1280) await expect(viewChip(page, 'Só resumo')).toHaveAttribute('aria-pressed', 'true');
+    else await expect(mobileViewChip(page, 'Só resumo')).toBeVisible();
     const result = await page.request.get(`${ORIGIN}/api/tables/${table.id}/records/${record!.id}`, { headers });
     expect(result.status()).toBe(200); expect(Buffer.byteLength(await result.text(), 'utf8')).toBeGreaterThan(64 * 1024);
     const full = await result.json() as TableRecord;
@@ -614,7 +664,11 @@ test('D3: filtros aninhados, aplicar sem salvar, vistas revisadas e projeção m
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/views`, { headers })).json()).views).toEqual([]);
   await page.setViewportSize({ width: 320, height: 640 });
   await expect(page.getByRole('button', { name: /2 Produto: Caderno/ })).toBeVisible();
-  await page.getByRole('button', { name: 'Filtrar e organizar' }).click();
+  // Celular: a consulta aplicada acende os chips das colunas filtradas; "Filtrar e organizar" fica no fim da folha de vistas.
+  await expect(page.getByRole('button', { name: 'Filtrar por Quantidade', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('button', { name: 'Filtrar por Produto', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByRole('button', { name: 'Filtrar e organizar', exact: true })).toBeHidden();
+  await openMobileFilters(page);
   drawer = page.getByRole('dialog', { name: 'Filtrar e organizar', exact: true });
   await drawer.getByLabel('Nome da vista').fill('Pedidos ativos');
   await expectNoHorizontalScroll(page); await expectNoA11yViolations(page);
@@ -623,14 +677,14 @@ test('D3: filtros aninhados, aplicar sem salvar, vistas revisadas e projeção m
   await attachShot(page, info, 'T6-D3-condicoes-320');
   await drawer.getByRole('button', { name: 'Salvar como vista' }).click();
   await expect(drawer).toHaveCount(0);
-  await expect(viewChip(page, 'Pedidos ativos')).toHaveAttribute('aria-pressed', 'true');
-  await page.getByRole('button', { name: 'Filtrar e organizar' }).click();
+  await expect(mobileViewChip(page, 'Pedidos ativos')).toBeVisible();
+  await openMobileFilters(page);
   await drawer.getByRole('combobox', { name: 'Operador', exact: true }).first().selectOption('gte');
   await drawer.getByRole('button', { name: 'Atualizar vista' }).click();
   await expect(drawer).toHaveCount(0);
   const saved = (await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/views`, { headers })).json()).views;
   expect(saved).toHaveLength(1); expect(saved[0].version).toBe(2); expect(saved[0].columns).toEqual([quantity!.id, name!.id]);
-  await page.getByRole('button', { name: 'Filtrar e organizar' }).click();
+  await openMobileFilters(page);
   await drawer.getByLabel('Nome da vista').fill('Rascunho preservado');
   expect((await page.request.put(`${ORIGIN}/api/tables/${table.id}/views/${saved[0].id}`, { headers, data: { ...saved[0], id: undefined, version: undefined, name: 'Outra sessão', operationId: randomUUID(), expectedVersion: 2 } })).status()).toBe(200);
   await drawer.getByRole('button', { name: 'Atualizar vista' }).click();
@@ -639,16 +693,16 @@ test('D3: filtros aninhados, aplicar sem salvar, vistas revisadas e projeção m
   await drawer.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Descartar alterações', exact: true }).click();
   await page.reload();
-  await viewChip(page, 'Outra sessão').click();
-  await page.getByRole('button', { name: 'Filtrar e organizar' }).click();
+  await chooseMobileView(page, 'Outra sessão');
+  await openMobileFilters(page);
   await drawer.getByRole('button', { name: 'Excluir vista' }).click();
   await expect(drawer).toHaveCount(0);
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/records`, { headers })).json()).records).toHaveLength(2);
   const dated = await page.request.post(`${ORIGIN}/api/tables/${table.id}/views`, { headers, data: { name: 'Entrega civil', operationId: randomUUID(), columns: [name!.id], filter: { op: 'gte', columnId: datetime!.id, value: '2026-10-10T15:30:00.120Z' } } });
   expect(dated.status()).toBe(201);
   await page.reload();
-  await viewChip(page, 'Entrega civil').click();
-  await page.getByRole('button', { name: 'Filtrar e organizar' }).click();
+  await chooseMobileView(page, 'Entrega civil');
+  await openMobileFilters(page);
   await expect(drawer.getByLabel('Valor', { exact: true })).toHaveValue('2026-10-10T12:30:00.12');
   await drawer.getByRole('button', { name: 'Aplicar', exact: true }).click();
   await expect(page.getByRole('button', { name: /Caderno Abrir registro/ })).toBeVisible();
@@ -659,7 +713,7 @@ test('D4: construtor condicional monetário, prévia real, ciclo e conversão re
   const { table, headers, href } = await fixture(page, 'Fórmulas visuais', [{ name: 'Produto', type: 'text' }, { name: 'Ativo', type: 'boolean' }]);
   const rows = await seed(page, table, headers, [{ values: { [table.columns[0]!.id]: 'Pedido verdadeiro', [table.columns[1]!.id]: true } }]);
   await page.goto(href);
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Adicionar coluna', exact: true }).click();
   let drawer = page.getByRole('dialog', { name: 'Adicionar coluna', exact: true });
   await drawer.getByLabel('Nome', { exact: true }).fill('Total');
@@ -692,7 +746,7 @@ test('D4: construtor condicional monetário, prévia real, ciclo e conversão re
   const calculated = persisted.columns.find((column) => column.name === 'Total')!;
   const query = await (await page.request.post(`${ORIGIN}/api/tables/${table.id}/query`, { headers, data: {} })).json();
   expect(query.records[0].values[calculated.id]).toBe('12.3');
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Total · Calculado', exact: true }).click();
   drawer = page.getByRole('dialog', { name: 'Editar coluna · Total', exact: true });
   await drawer.getByLabel('Expressão', { exact: true }).first().selectOption('ref');
@@ -713,7 +767,7 @@ test('D4: construtor condicional monetário, prévia real, ciclo e conversão re
   expect((await (await page.request.get(`${ORIGIN}/api/tables/${table.id}`, { headers })).json()).columns[0].type).toBe('text');
   await drawer.getByRole('button', { name: 'Cancelar', exact: true }).click();
   await page.getByRole('button', { name: 'Descartar alterações', exact: true }).click();
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Ativo · Sim/Não', exact: true }).click();
   drawer = page.getByRole('dialog', { name: 'Editar coluna · Ativo', exact: true });
   await expect(drawer.getByText('Coluna: Total', { exact: true })).toBeVisible();
@@ -728,7 +782,7 @@ test('D4: tabela vazia valida fórmula, configura tipos e confirma conversão pe
   const { table, headers, href } = await fixture(page, 'Estrutura vazia visual', []);
   await page.setViewportSize({ width: 320, height: 640 });
   await page.goto(href);
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Adicionar coluna', exact: true }).click();
   let drawer = page.getByRole('dialog', { name: 'Adicionar coluna', exact: true });
   await drawer.getByLabel('Nome', { exact: true }).fill('Resultado vazio');
@@ -752,7 +806,7 @@ test('D4: tabela vazia valida fórmula, configura tipos e confirma conversão pe
   await attachShot(page, info, 'T6-D4-vazia-320');
   await drawer.getByRole('button', { name: 'Salvar estrutura' }).click();
   await expect(drawer).toHaveCount(0);
-  await page.getByRole('button', { name: 'Estrutura', exact: true }).click();
+  await tableAction(page, 'estrutura');
   await page.getByRole('button', { name: 'Resultado vazio · Calculado', exact: true }).click();
   drawer = page.getByRole('dialog', { name: 'Editar coluna · Resultado vazio', exact: true });
   await drawer.getByLabel('Tipo', { exact: true }).selectOption('number');

@@ -1,6 +1,6 @@
-// E2E do shell (A16) em 1440 e 375 px: estrutura, teclado com foco visível e varredura axe. Plano "agentes com perfil" (passo 5): a barra tem Agentes (com o número de
-// aprovações pendentes) e Configurações; o Início mostra a lista de agentes no painel; no celular (375 e 320 px) não há barra inferior (A15) e toda tela fora do
-// Início tem o "Voltar" para o pai fixo (também aberta direto pela URL). O perfil do agente tem prova própria em `agent-profile.spec.ts`.
+// E2E do shell (A16) em 1440 e 375 px: estrutura, teclado com foco visível e varredura axe. Desktop (plano do web, WEB-01 e WEB-02): o trilho de 64 px tem Início,
+// Agentes, Aprovações (com o número de pendentes) e Ajustes; o painel de agentes de 288 px fica só nas telas de agente, recolhe com Ctrl+B e, abaixo de 1200 px, abre
+// por cima. No celular a barra inferior fica só nas abas (UI-01) e toda tela fora delas tem o "Voltar" para o pai fixo (também aberta direto pela URL). O perfil do agente tem prova própria em `agent-profile.spec.ts`.
 // Passo 8 do plano: o Chat geral saiu; as telas antigas dele (`/chat`, `/chat/:id`, `/chats`) redirecionam (308) ao Início e a API não tem mais `/api/chat/*`.
 // Os screenshots ficam anexados ao relatório como evidência visual.
 // Passo 7 do plano: Configurações é o modal `?config=` com 8 seções (navegação à esquerda no desktop, lista e telas no celular), aberto sobre a tela atual e fechado
@@ -10,7 +10,6 @@ import {
   apiHeaders,
   apiLogin,
   backLink,
-  contentOf,
   expect,
   expectNoA11yViolations,
   expectNoHorizontalScroll,
@@ -19,9 +18,13 @@ import {
   waitForHydration,
 } from './support/fixtures';
 
-const SECTIONS = ['Agentes', 'Configurações'];
-/** Nome acessível do ícone Agentes sem novidade: o número de pendentes depende do que os outros specs deixaram. */
-const AGENTS_NAME = /^Agentes(, \d+ pendentes?)?$/;
+/** Os destinos do trilho do desktop, na ordem (WEB-01). */
+const DESTINATIONS = ['Início', 'Agentes', 'Aprovações', 'Ajustes'];
+/** Nome acessível do ícone Agentes: a bolinha de não lido depende do que os outros specs deixaram. */
+const AGENTS_NAME = /^Agentes(, há novidades não lidas)?$/;
+/** Nome acessível do ícone Aprovações: o número de pendentes depende do que os outros specs deixaram. */
+const APPROVALS_NAME = /^Aprovações(, \d+ pendentes?)?$/;
+const rail = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });
 /** As 8 seções do modal de Configurações, na ordem da navegação e da lista do celular. */
 const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
 /** Rota antiga de Configurações → seção do modal (`next.config.ts`); a chave vazia é o antigo índice `/configuracoes`. */
@@ -47,7 +50,8 @@ const OLD_ROUTES: Record<string, string> = {
 /** Escapa um caminho para virar o fim de uma expressão regular de URL. */
 const endsWith = (path: string) => new RegExp(`${path.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}$`);
 
-const settingsDialog = (page: Page) => page.getByRole('dialog', { name: 'Configurações' });
+// O título do modal é "Configurações" no desktop e "Ajustes" ou a seção no celular: o modal é achado pelo `data-testid`.
+const settingsDialog = (page: Page) => page.getByTestId('settings-dialog');
 
 async function attachShot(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
@@ -69,41 +73,45 @@ async function focusedElement(page: Page) {
 test.describe('shell no desktop (1440 × 900)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('barra de 56 px, painel de 264 px e conteúdo, sem violações de acessibilidade', async ({ page }, testInfo) => {
+  test('trilho de 64 px com os quatro destinos, painel de agentes de 288 px e conteúdo, sem violações de acessibilidade', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/bots');
 
-    const rail = page.getByRole('navigation', { name: 'Seções' });
-    for (const name of SECTIONS) await expect(rail.getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
-    await expect(rail.getByRole('link')).toHaveCount(SECTIONS.length + 1); // mais a estrela do Início
-    // Rotinas e Aprovações não são mais seções: vivem no perfil de cada agente.
-    for (const name of ['Rotinas', 'Aprovações']) await expect(rail.getByRole('link', { name })).toHaveCount(0);
-    // Atividade e arquivos é consulta ocasional: não ocupa um ícone da barra, vive no painel de Configurações.
-    await expect(rail.getByRole('link', { name: 'Atividade e arquivos' })).toHaveCount(0);
-    await expect(rail.getByRole('link', { name: /^Agentes/ })).toHaveAttribute('aria-current', 'page');
-    // Sem conversa com novidade (T5, F4): nenhuma bolinha de não lido na barra e o nome acessível é o da seção (com as pendências, se houver).
-    await expect(rail.getByRole('link', { name: /^Agentes/ })).toHaveAccessibleName(AGENTS_NAME);
-    await expect(rail.getByTestId('unread-dot')).toHaveCount(0);
+    for (const name of DESTINATIONS) await expect(rail(page).getByRole('link', { name: new RegExp(`^${name}`) })).toBeVisible();
+    await expect(rail(page).getByRole('link')).toHaveCount(DESTINATIONS.length);
+    // Rotinas e Atividade e arquivos não são destinos: vivem no perfil de cada agente e em Ajustes.
+    for (const name of ['Rotinas', 'Atividade e arquivos', 'Configurações']) await expect(rail(page).getByRole('link', { name })).toHaveCount(0);
+    await expect(rail(page).getByRole('link', { name: /^Agentes/ })).toHaveAttribute('aria-current', 'page');
+    // Sem conversa com novidade (T5, F4): nenhuma bolinha de não lido no trilho.
+    await expect(rail(page).getByRole('link', { name: /^Agentes/ })).toHaveAccessibleName(AGENTS_NAME);
+    await expect(rail(page).getByTestId('unread-dot')).toHaveCount(0);
+    await expect(rail(page).getByRole('link', { name: /^Aprovações/ })).toHaveAccessibleName(APPROVALS_NAME);
     await expect(page.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 2, name: 'Crie seu primeiro agente' })).toBeVisible();
 
-    const panel = page.getByRole('complementary');
-    await expect(panel).toHaveAccessibleName('Agentes');
-    // "Novo agente" abre o diálogo da cor (passo 6 do plano), não uma página.
+    const panel = page.getByRole('complementary', { name: 'Agentes' });
+    // "Novo agente" abre o diálogo da cor (AGENT-01), não uma página; a busca filtra pelo nome.
     await expect(panel.getByRole('button', { name: 'Novo agente' })).toBeVisible();
-    // `toBeCloseTo`: o layout em Windows devolve larguras sub-pixel (264,0000114...) que um `toBe` exato recusa (E13).
-    expect((await rail.boundingBox())?.width).toBeCloseTo(56, 0);
-    expect((await panel.boundingBox())?.width).toBeCloseTo(264, 0);
+    await expect(panel.getByRole('searchbox', { name: 'Buscar agente' })).toBeVisible();
+    // `toBeCloseTo`: o layout em Windows devolve larguras sub-pixel que um `toBe` exato recusa (E13).
+    expect((await rail(page).boundingBox())?.width).toBeCloseTo(64, 0);
+    expect((await panel.boundingBox())?.width).toBeCloseTo(288, 0);
 
-    // Ícone sem texto tem tooltip (após 400 ms) e nome acessível.
-    await rail.getByRole('link', { name: 'Configurações' }).hover();
-    await expect(page.getByRole('tooltip').first()).toContainText('Configurações');
+    // Ícone sem texto tem dica e nome acessível.
+    await rail(page).getByRole('link', { name: 'Ajustes' }).hover();
+    await expect(page.getByRole('tooltip').first()).toContainText('Ajustes');
 
+    // No Início o painel não aparece: a lista de agentes já está no corpo da página (WEB-02).
+    await rail(page).getByRole('link', { name: 'Início' }).click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByRole('complementary', { name: 'Agentes' })).toHaveCount(0);
+
+    await page.goto('/bots');
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'shell-1440-bots');
   });
 
-  test('teclado: Tab percorre skip link, barra e painel com foco visível, e Enter navega entre seções', async ({ page }) => {
+  test('teclado: Tab percorre skip link, trilho e painel com foco visível, e Enter em Ajustes abre o modal', async ({ page }) => {
     await apiLogin(page.context());
     await page.goto('/bots');
 
@@ -116,23 +124,24 @@ test.describe('shell no desktop (1440 × 900)', () => {
     }
     expect(focusOrder).toEqual([
       'Pular para o conteúdo',
-      'Início', // a estrela da marca no topo da barra (phase 5, T5)
+      'Início',
       expect.stringMatching(AGENTS_NAME),
-      'Configurações',
+      expect.stringMatching(APPROVALS_NAME),
+      'Ajustes',
       'Novo agente',
       'Recolher painel',
-      'Redimensionar painel',
     ]);
 
-    // Enter em "Configurações" abre o modal sobre a tela atual (Geral no desktop) e marca o ícone; Esc fecha e devolve o foco ao ícone.
-    const settingsLink = page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' });
+    // Enter em "Ajustes" abre o modal sobre a tela atual (Geral no desktop) e marca o ícone; Esc fecha e devolve o foco ao ícone.
+    const settingsLink = rail(page).getByRole('link', { name: 'Ajustes' });
     await settingsLink.focus();
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/bots\?config=$/);
     await expect(settingsDialog(page)).toBeVisible();
     await expect(settingsDialog(page).getByRole('link', { name: 'Geral' })).toHaveAttribute('aria-current', 'page');
-    // Com o modal aberto o Radix tira o resto da tela da árvore de acessibilidade: o ícone é conferido pelo seletor.
-    await expect(page.locator('nav[aria-label="Seções"] a[aria-label="Configurações"]')).toHaveAttribute('aria-current', 'page');
+    // Com o modal aberto o Radix tira o resto da tela da árvore de acessibilidade: o ícone é conferido pelo seletor, só o visível (a barra do celular, com o mesmo
+    // nome, fica escondida no desktop).
+    await expect(page.locator('nav[aria-label="Navegação principal"] a[aria-label="Ajustes"]:visible')).toHaveAttribute('aria-current', 'page');
     await page.keyboard.press('Escape');
     await expect(settingsDialog(page)).toHaveCount(0);
     await expect(page).toHaveURL(/\/bots$/);
@@ -154,31 +163,41 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Arquivos' })).toBeVisible();
   });
 
-  test('o painel recolhe e expande, e a largura muda por teclado dentro de 220 a 360 px', async ({ page }) => {
+  test('o painel de agentes recolhe e volta pelo botão e por Ctrl+B; abaixo de 1200 px abre por cima, com o foco na busca, e fecha com Esc', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/bots');
-    const panel = page.getByRole('complementary');
+    const panel = page.getByRole('complementary', { name: 'Agentes' });
+    const open = rail(page).getByRole('button', { name: 'Abrir painel de agentes' });
 
-    const handle = page.getByRole('separator', { name: 'Redimensionar painel' });
-    await handle.focus();
-    await page.keyboard.press('ArrowRight');
-    await expect(handle).toHaveAttribute('aria-valuenow', '280');
-    await page.keyboard.press('End');
-    await expect(handle).toHaveAttribute('aria-valuenow', '360');
-    await page.keyboard.press('Home');
-    await expect(handle).toHaveAttribute('aria-valuenow', '220');
-    expect((await panel.boundingBox())?.width).toBeCloseTo(220, 0);
-
-    await page.getByRole('button', { name: 'Recolher painel' }).click();
+    // Ao lado (1440 px): o botão do painel recolhe e o do trilho reabre; Ctrl+B faz os dois.
+    await expect(open).toBeHidden();
+    await panel.getByRole('button', { name: 'Recolher painel' }).click();
     await expect(panel).toHaveCount(0);
-    await page.getByRole('button', { name: 'Expandir painel' }).click();
+    await expect(open).toBeVisible();
+    await page.keyboard.press('Control+b');
     await expect(panel).toBeVisible();
+    await page.keyboard.press('Control+b');
+    await expect(panel).toHaveCount(0);
+    await open.click();
+    await expect(panel).toBeVisible();
+
+    // Por cima (1024 px): o painel começa fechado; o botão do trilho o abre sobre o conteúdo com o foco na busca, e Esc fecha.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(panel).toHaveCount(0);
+    await open.click();
+    await expect(panel).toBeVisible();
+    await expect(panel.getByRole('searchbox', { name: 'Buscar agente' })).toBeFocused();
+    await expect(panel.getByRole('button', { name: 'Fechar painel' })).toBeVisible();
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, 'shell-1024-painel-por-cima');
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
   });
 
-  test('o ícone Configurações abre o modal com as 8 seções, trocar de seção não empilha histórico e o Voltar do navegador fecha; o login também passa no axe', async ({ page }, testInfo) => {
+  test('o ícone Ajustes abre o modal com as 8 seções, trocar de seção não empilha histórico e o Voltar do navegador fecha; o login também passa no axe', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/bots');
-    await page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: 'Configurações' }).click();
+    await rail(page).getByRole('link', { name: 'Ajustes' }).click();
     const dialog = settingsDialog(page);
     await expect(dialog).toBeVisible();
     await expect(page).toHaveURL(/\/bots\?config=$/);
@@ -198,7 +217,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await expect(page).toHaveURL(/\/bots\?config=seguranca$/);
     await expect(nav.getByRole('link', { name: 'Conta e segurança' })).toHaveAttribute('aria-current', 'page');
     await expect(dialog.getByRole('heading', { level: 2, name: 'Conta e segurança' })).toBeVisible();
-    await expect(dialog.getByText('Esta sessão')).toBeVisible();
+    await expect(dialog.getByText('Atual', { exact: true })).toBeVisible();
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'shell-1440-conta');
 
@@ -222,15 +241,24 @@ const UNKNOWN_ROUTINE = 'c4b8e1f0-2d36-4a7b-9e51-0f3a6d8c5e72';
 const UNKNOWN_DOC = '2c9d1a3e-6f1b-4d5a-9a53-0a6f0a1b2c3d';
 const UNKNOWN_TABLE = '9d2c4f6a-1b3e-4d5f-8a7c-6e0b2d4f8a13';
 /** Telas que eram abas da barra inferior e as demais telas soltas: nenhuma tem barra inferior (A15). Rotinas e Aprovações não têm mais tela (vivem no agente). */
-const SEM_BARRA = ['/', '/bots', `/bots/${UNKNOWN_BOT}/tarefas/nova`, '/configuracoes/arquivos'];
+/** As abas da barra inferior (M1 do plano do celular) e telas que ficam sem ela, com "Voltar". */
+const ABAS = ['/', '/bots', '/pendencias'];
+/** Telas de tarefa (UI-01 revista em 2026-12-13): a conversa e os editores ficam sem a barra. */
+const SEM_BARRA = [`/bots/${UNKNOWN_BOT}`, `/bots/${UNKNOWN_BOT}/tarefas/nova`];
+/** Leituras fora das abas: têm a barra, com a aba do pai ativa, e também o "Voltar". */
+const LEITURAS: [path: string, tab: RegExp][] = [
+  [`/bots/${UNKNOWN_BOT}/perfil`, /^Agentes/],
+  [`/docs/${UNKNOWN_DOC}`, /^Agentes/],
+  [`/tabelas/${UNKNOWN_TABLE}`, /^Agentes/],
+  ['/configuracoes/arquivos', /^Ajustes/],
+];
 /** Pai fixo de cada tela (spec, Suposição 6), aberta direto pela URL: ids inexistentes caem nos estados "não encontrado", que também levam o "Voltar". */
 const PAIS: [path: string, parent: string][] = [
   [`/bots/${UNKNOWN_BOT}`, '/'],
-  ['/bots', '/'],
   [`/bots/${UNKNOWN_BOT}/perfil`, `/bots/${UNKNOWN_BOT}`],
   [`/bots/${UNKNOWN_BOT}/memoria`, `/bots/${UNKNOWN_BOT}/perfil`],
-  [`/bots/${UNKNOWN_BOT}/tarefas/nova`, `/bots/${UNKNOWN_BOT}/perfil`],
-  [`/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}`, `/bots/${UNKNOWN_BOT}/perfil`],
+  [`/bots/${UNKNOWN_BOT}/tarefas/nova`, `/bots/${UNKNOWN_BOT}/perfil?aba=tarefas`],
+  [`/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}`, `/bots/${UNKNOWN_BOT}/perfil?aba=tarefas`],
   [`/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}/historico`, `/bots/${UNKNOWN_BOT}/tarefas/${UNKNOWN_ROUTINE}`],
   [`/docs/${UNKNOWN_DOC}`, '/'],
   [`/tabelas/${UNKNOWN_TABLE}`, '/'],
@@ -241,25 +269,58 @@ for (const viewport of [
   { width: 375, height: 812 },
   { width: 320, height: 640 },
 ]) {
-  test.describe(`celular sem barra inferior (${viewport.width} × ${viewport.height})`, () => {
+  test.describe(`celular com barra inferior só nas abas (${viewport.width} × ${viewport.height})`, () => {
     test.use({ viewport });
 
-    test('nenhuma tela tem barra inferior nem menu sanduíche; o Início é a única sem "Voltar" e tem a engrenagem', async ({ page }, testInfo) => {
+    test('Início, Agentes e Aprovações têm a barra e nenhum "Voltar"; as leituras têm a barra com a aba do pai e "Voltar"; as telas de tarefa ficam sem barra; nenhuma tem menu sanduíche', async ({ page }, testInfo) => {
       await apiLogin(page.context());
+      for (const path of ABAS) {
+        await page.goto(path);
+        const bar = page.getByRole('navigation', { name: 'Navegação principal' });
+        await expect(bar, path).toBeVisible();
+        await expect(bar.getByRole('link'), path).toHaveCount(4);
+        await expect(bar.getByRole('link', { name: /^(Início|Agentes|Aprovações)/ }).and(page.locator('[aria-current="page"]')), path).toHaveCount(1);
+        await expect(backLink(page), path).toHaveCount(0);
+        // O trilho do desktop tem o mesmo nome e fica escondido: só a barra inferior é visível.
+        await expect(page.getByRole('navigation', { name: 'Navegação principal' }), path).toHaveCount(1);
+        // Altura baixa (pedido do dono): a barra não passa de 60 px fora da área segura.
+        expect((await bar.boundingBox())!.height, path).toBeLessThanOrEqual(60);
+      }
+      for (const [path, tab] of LEITURAS) {
+        await page.goto(path);
+        await expect(page.getByRole('main').first(), path).toBeVisible();
+        const bar = page.getByRole('navigation', { name: 'Navegação principal' });
+        await expect(bar, path).toBeVisible();
+        await expect(bar.getByRole('link', { name: tab }), path).toHaveAttribute('aria-current', 'page');
+        await expect(backLink(page), path).toBeVisible();
+      }
       for (const path of SEM_BARRA) {
         await page.goto(path);
         await expect(page.getByRole('main').first(), path).toBeVisible();
         await expect(page.getByRole('navigation', { name: 'Navegação principal' }), path).toHaveCount(0);
         await expect(page.getByRole('button', { name: /^Abrir menu/ }), path).toHaveCount(0);
-        await expect(page.getByRole('navigation', { name: 'Seções' }), path).toBeHidden();
-        if (path === '/') await expect(backLink(page)).toHaveCount(0);
-        else await expect(backLink(page), path).toBeVisible();
+        await expect(backLink(page), path).toBeVisible();
       }
       await page.goto('/');
-      await expect(contentOf(page).getByRole('link', { name: 'Configurações' })).toHaveAttribute('href', '/?config=');
+      await expect(page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes' })).toHaveAttribute('href', '/?config=');
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
-      await attachShot(page, testInfo, `inicio-${viewport.width}-sem-barra`);
+      await attachShot(page, testInfo, `inicio-${viewport.width}-barra`);
+    });
+
+    test('a barra leva a cada aba e Ajustes abre Configurações sobre a aba atual', async ({ page }) => {
+      await apiLogin(page.context());
+      await page.goto('/');
+      const bar = page.getByRole('navigation', { name: 'Navegação principal' });
+      await bar.getByRole('link', { name: /^Aprovações/ }).click();
+      await expect(page).toHaveURL(endsWith('/pendencias'));
+      await expect(page.getByRole('heading', { level: 1, name: 'Aprovações' })).toBeVisible();
+      await bar.getByRole('link', { name: /^Agentes/ }).click();
+      await expect(page).toHaveURL(endsWith('/bots'));
+      await expect(page.getByRole('heading', { level: 1, name: 'Agentes' })).toBeVisible();
+      await bar.getByRole('link', { name: 'Ajustes' }).click();
+      await expect(page).toHaveURL(endsWith('/bots?config='));
+      await expect(settingsDialog(page)).toBeVisible();
     });
 
     test('"Voltar" leva ao pai fixo de cada tela, também aberta direto pela URL', async ({ page }) => {
@@ -280,24 +341,24 @@ for (const viewport of [
   });
 }
 
-test.describe('número de pendentes no ícone Agentes (1440 × 900)', () => {
+test.describe('número de pendentes no ícone Aprovações (1440 × 900)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test('o número some em 0, vai até 9 e vira "9+" acima, também no nome acessível', async ({ page }) => {
     await apiLogin(page.context());
     for (const [count, badge, name] of [
-      [0, null, /^Agentes(, há novidades não lidas)?$/],
-      [3, '3', /^Agentes, 3 pendentes/],
-      [9, '9', /^Agentes, 9 pendentes/],
-      [12, '9+', /^Agentes, 12 pendentes/],
+      [0, null, /^Aprovações$/],
+      [3, '3', /^Aprovações, 3 pendentes$/],
+      [9, '9', /^Aprovações, 9 pendentes$/],
+      [12, '9+', /^Aprovações, 12 pendentes$/],
     ] as const) {
       await page.unroute('**/api/approvals/pending-count');
       await page.route('**/api/approvals/pending-count', (route) => route.fulfill({ json: { count } }));
       await page.goto('/bots');
-      const agents = page.getByRole('navigation', { name: 'Seções' }).getByRole('link', { name: /^Agentes/ });
-      await expect(agents).toHaveAccessibleName(name);
-      if (badge === null) await expect(agents.getByTestId('approvals-badge')).toHaveCount(0);
-      else await expect(agents.getByTestId('approvals-badge')).toHaveText(badge);
+      const approvals = rail(page).getByRole('link', { name: /^Aprovações/ });
+      await expect(approvals).toHaveAccessibleName(name);
+      if (badge === null) await expect(approvals.getByTestId('approvals-badge')).toHaveCount(0);
+      else await expect(approvals.getByTestId('approvals-badge')).toHaveText(badge);
     }
   });
 });
@@ -305,10 +366,10 @@ test.describe('número de pendentes no ícone Agentes (1440 × 900)', () => {
 test.describe('shell no mobile (375 × 812)', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
-  test('Configurações no celular: lista das seções, cada seção em tela própria com "Voltar às seções", e o X fecha', async ({ page }, testInfo) => {
+  test('Configurações no celular: lista das seções, cada seção em tela própria com "Voltar às seções", e a barra inferior sai para outra aba', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/');
-    await contentOf(page).getByRole('link', { name: 'Configurações' }).click();
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes' }).click();
     const dialog = settingsDialog(page);
     await expect(dialog).toBeVisible();
     const list = dialog.getByRole('list');
@@ -326,7 +387,11 @@ test.describe('shell no mobile (375 × 812)', () => {
     await page.getByRole('link', { name: 'Voltar às seções' }).click();
     await expect(page).toHaveURL(/\/\?config=$/);
     await expect(settingsDialog(page).getByRole('list').getByRole('listitem')).toHaveCount(8);
-    await page.getByRole('button', { name: 'Fechar Configurações' }).click();
+    // Sem X no celular (catálogo, "Ajustes"): a barra inferior, dentro do modal, com Ajustes ativa, leva às outras abas e fecha o modal.
+    await expect(page.getByRole('button', { name: 'Fechar Configurações' })).toBeHidden();
+    const bar = dialog.getByRole('navigation', { name: 'Navegação principal' });
+    await expect(bar.getByRole('link', { name: /^Ajustes/ })).toHaveAttribute('aria-current', 'page');
+    await bar.getByRole('link', { name: /^Início/ }).click();
     await expect(page).toHaveURL(/127\.0\.0\.1:\d+\/$/);
     await expect(settingsDialog(page)).toHaveCount(0);
   });
@@ -340,7 +405,7 @@ test.describe('shell no mobile (375 × 812)', () => {
 
     await apiLogin(page.context());
     await page.goto('/?config=seguranca');
-    await expect(page.getByText('Esta sessão')).toBeVisible();
+    await expect(page.getByText('Atual', { exact: true })).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conta-375');

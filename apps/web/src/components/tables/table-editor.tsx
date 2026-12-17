@@ -15,13 +15,17 @@
 // painel (`onDirtyChange`) para ele perguntar antes de fechar; excluir a tabela fecha o painel (`onDeleted`) em vez de navegar. O layout muda de régua: a página usa os breakpoints do
 // viewport (`md:`) e o painel usa a largura DELE (container query `panel`, `PANEL_LAYOUT`), porque um painel de 26 a 44 rem numa janela larga é estreito demais para a grade: abaixo de
 // 42 rem vale a lista de registros do celular, e o "Abrir em tela inteira" leva à grade inteira.
+//
+// Celular e painel estreito (telas `tabela` e `tabelaVistas` do catálogo do celular): no lugar dos atalhos de vista e do ícone "Filtrar e organizar", a barra
+// `MobileQueryBar` (chip da vista com a folha de vistas, chips de filtro por coluna e a contagem com a ordem); os registros viram cartões (`MobileRecord`).
 import type { DataTable, TableCell, TableColumn, TableRecord, TableQueryDefinition, TableView } from '@aion/shared';
-import { ArrowLeft, CircleAlert, Columns3, Maximize2, Plus, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Columns3, Maximize2, MoreHorizontal, Plus, Share2, SlidersHorizontal, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { EmbeddedArtifact } from '@/components/artifacts/artifact-panel';
 import { Button } from '@/components/ui/button';
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from '@/components/ui/menu';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError, apiErrorMessage, apiFetch } from '@/lib/api-client';
@@ -35,36 +39,43 @@ import { cellLabel, fieldInput, parseField } from './values';
 import { ViewEditor } from './view-editor';
 import { StructureEditor } from './structure-editor';
 import { FormulaExpression } from './formula-editor';
-import { queryDefinition } from './configuration';
+import { queryDefinition, withColumnCondition } from './configuration';
+import { MobileQueryBar } from './mobile-query-bar';
 import { SharingEditor } from './sharing-editor';
 import { DestructiveAction } from './destructive-action';
+
+/** Quantas colunas da vista o cartão do celular mostra (a resposta do dono ao plano do celular: as da vista ativa, até 4). */
+const MOBILE_CARD_COLUMNS = 4;
 
 type CellEdit = { row: number; col: number; value: TableCell; initial: TableCell; operationId: string; error: string; conflict: boolean };
 type TableData = { table: DataTable; page: RecordPage };
 
-/** Lista mobile usa o primeiro campo visível e mais dois, distinguindo ausência de falso/zero. */
+/**
+ * Cartão do registro no celular (M7 do plano do celular): as colunas da vista ativa, até 4 (a primeira como título e mais três com o nome), distinguindo ausência de
+ * falso/zero. Sem vista, valem as primeiras colunas da tabela.
+ */
 function MobileRecord({ table, record, zone, onOpen }: { table: DataTable; record: TableRecord; zone: string; onOpen: () => void }) {
   const first = table.columns[0];
   const title = first && record.values[first.id] !== null && record.values[first.id] !== undefined && record.values[first.id] !== '' ? cellLabel(first, record.values[first.id], zone) : `Registro #${record.id}`;
-  return <Button variant="ghost" className="h-auto w-full flex-col items-start gap-1 rounded-none border-b border-line px-0 py-3 text-left" onClick={onOpen}>
+  return <Button variant="ghost" className="h-auto w-full flex-col items-start gap-1 rounded-md border border-line bg-surface px-3 py-3 text-left hover:bg-surface-hover" onClick={onOpen}>
     <span className="w-full whitespace-pre-wrap break-words font-medium">{title}</span>
-    {table.columns.slice(1, 3).map((column) => <span key={column.id} className="w-full whitespace-pre-wrap break-words text-sm"><span className="text-muted">{column.name}: </span>{record.errors?.[column.id] ? 'Erro de cálculo' : cellLabel(column, record.values[column.id], zone)}</span>)}
+    {table.columns.slice(1, MOBILE_CARD_COLUMNS).map((column) => <span key={column.id} className="w-full whitespace-pre-wrap break-words text-sm"><span className="text-muted">{column.name}: </span>{record.errors?.[column.id] ? 'Erro de cálculo' : cellLabel(column, record.values[column.id], zone)}</span>)}
     <span className="text-xs text-muted">Abrir registro</span>
   </Button>;
 }
 
 /** Botão só de ícone com nome acessível e dica, padrão da barra da tabela (mesmo nome do antigo botão com texto). */
-function IconAction({ label, onClick, disabled, variant = 'ghost', id, children }: { label: string; onClick: () => void; disabled?: boolean; variant?: 'ghost' | 'primary' | 'danger'; id?: string; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><Button id={id} size="icon" variant={variant} aria-label={label} disabled={disabled} onClick={onClick}>{children}</Button></TooltipTrigger><TooltipContent side="bottom">{label}</TooltipContent></Tooltip>;
+function IconAction({ label, onClick, disabled, variant = 'ghost', newRecord, className, children }: { label: string; onClick: () => void; disabled?: boolean; variant?: 'ghost' | 'primary' | 'danger'; newRecord?: boolean; className?: string; children: ReactNode }) {
+  return <Tooltip><TooltipTrigger asChild><Button data-new-record={newRecord ? '' : undefined} size="icon" variant={variant} aria-label={label} disabled={disabled} className={className} onClick={onClick}>{children}</Button></TooltipTrigger><TooltipContent side="bottom">{label}</TooltipContent></Tooltip>;
 }
 
 /**
  * Réguas de layout da tela: a PÁGINA usa os breakpoints do viewport (`md:`); o PAINEL embutido usa a largura do próprio painel (container query nomeada `panel`, posta pelo corpo do
- * painel): a grade (`grid`) só aparece com 42 rem ou mais e, abaixo disso, vale a lista de registros (`list`), a mesma do celular. São literais (e não montadas por prefixo) para o
- * Tailwind enxergar cada classe.
+ * painel): a grade (`grid`) só aparece com 42 rem ou mais e, abaixo disso, vale a lista de registros (`list`), a mesma do celular, com a barra do celular no lugar dos
+ * atalhos de vista (`chips`) e do que só existe na largura da grade (`wideOnly`, `wideFlex`); as ações em ícone ficam só abaixo dela (`narrowOnly`). São literais (e não montadas por prefixo) para o Tailwind enxergar cada classe.
  */
-const PAGE_LAYOUT = { pad: 'p-4 md:p-6', toolbar: 'md:flex-nowrap', chips: 'md:order-none md:w-auto md:flex-1', grid: 'md:block', list: 'md:hidden' } as const;
-const PANEL_LAYOUT = { pad: 'p-3 @2xl/panel:p-4', toolbar: '@2xl/panel:flex-nowrap', chips: '@2xl/panel:order-none @2xl/panel:w-auto @2xl/panel:flex-1', grid: '@2xl/panel:block', list: '@2xl/panel:hidden' } as const;
+const PAGE_LAYOUT = { pad: 'p-4 md:p-6', toolbar: 'md:flex-nowrap', chips: 'hidden md:flex md:flex-1', grid: 'md:block', list: 'md:hidden', wideOnly: 'max-md:hidden', narrowOnly: 'md:hidden', wideFlex: 'hidden md:flex' } as const;
+const PANEL_LAYOUT = { pad: 'p-3 @2xl/panel:p-4', toolbar: '@2xl/panel:flex-nowrap', chips: 'hidden @2xl/panel:flex @2xl/panel:flex-1', grid: '@2xl/panel:block', list: '@2xl/panel:hidden', wideOnly: '@max-2xl/panel:hidden', narrowOnly: '@2xl/panel:hidden', wideFlex: 'hidden @2xl/panel:flex' } as const;
 
 /** Tela compartilhada; o pai é explícito para funcionar também em links diretos. `embedded`: dentro do painel da conversa (ver o cabeçalho do arquivo); o `parentHref` só vale na página. */
 export function TableEditor({ tableId, parentHref, embedded }: { tableId: string; parentHref: string; embedded?: EmbeddedArtifact }) {
@@ -97,11 +108,13 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
   /** Escape descarta: o blur que se segue não pode salvar o rascunho. */
   const skipBlur = useRef(false);
   const grid = useRef<HTMLTableElement>(null);
-  /** Faixa rolável dos atalhos de vista: a vista ativa é trazida à área visível no celular. */
+  /** Faixa rolável dos atalhos de vista: a vista ativa é trazida à área visível quando a faixa não cabe. */
   const chips = useRef<HTMLDivElement>(null);
   const [formula, setFormula] = useState<TableColumn | null>(null);
   const [columnOpen, setColumnOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
+  /** Coluna do chip de filtro do celular: "Filtrar e organizar" abre já com uma condição nela. */
+  const [filterColumn, setFilterColumn] = useState<TableColumn | undefined>();
   const [sharingOpen, setSharingOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [views, setViews] = useState<TableView[]>([]);
@@ -269,7 +282,7 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
     }
     if (column.type === 'multiselect') {
       const selected = Array.isArray(current.value) ? current.value : [];
-      return <fieldset id={id} aria-label={column.name} disabled={saving || current.conflict} className="space-y-1 rounded-sm border border-line-strong bg-surface p-2"
+      return <fieldset id={id} aria-label={column.name} disabled={saving || current.conflict} className="space-y-1 rounded-md border border-line-strong bg-surface p-2"
         onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && !busy.current) cancelEdit(rowIndex, colIndex); }}>
         {column.options.map((option, index) => <label key={option.id} className="flex min-h-7 items-center gap-2 text-sm"><input type="checkbox" autoFocus={index === 0} className="size-4 accent-primary" checked={selected.includes(option.id)}
           onChange={(event) => { const next = event.target.checked ? [...selected, option.id] : selected.filter((item) => item !== option.id); void saveCell(0, next.length ? next : null, true); }} />{option.label}</label>)}
@@ -291,9 +304,9 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
   return <section className={cn('mx-auto flex w-full min-w-0 max-w-[1600px] flex-col gap-3', layout.pad)}>
     <header className="flex min-w-0 items-start gap-3">{embedded ? null : <Button asChild variant="ghost" size="icon" className="-ml-2 shrink-0"><Link href={parentHref} prefetch={false} aria-label="Voltar" onClick={(event) => { if (dirty) { event.preventDefault(); guarded(() => router.push(parentHref)); } }}><ArrowLeft className="size-[18px]" aria-hidden /></Link></Button>}<div className="min-w-0"><Title className="break-words text-xl font-semibold">{data?.table.name ?? 'Tabela'}</Title>{data?.table.description ? <p className="mt-0.5 whitespace-pre-wrap break-words text-sm text-muted">{data.table.description}</p> : null}</div></header>
     {loading ? <p role="status" className="text-muted">Carregando tabela…</p> : error ? <div className="space-y-3"><p role="alert" className="text-danger">{error}</p><Button variant="secondary" onClick={() => setRefresh((current) => current + 1)}>Tentar novamente</Button>{data && <><Button variant="secondary" onClick={() => setViewOpen(true)}>Ajustar consulta</Button><Button variant="secondary" onClick={() => { setView(undefined); setDefinition(undefined); setCursors([undefined]); setRefresh((current) => current + 1); }}>Todos os registros</Button></>}</div> : data ? <>
-      {/* Barra: atalhos de vistas (presets salvos pelo dono ou pela IA) à esquerda e ações só com ícone à direita. */}
+      {/* Barra: atalhos de vistas (presets salvos pelo dono ou pela IA) à esquerda e as ações à direita. */}
       <div className={cn('flex min-w-0 flex-wrap items-center gap-2', layout.toolbar)}>
-        <div role="group" aria-label="Vistas" ref={chips} className={cn('order-2 flex w-full min-w-0 items-center gap-1 overflow-x-auto pb-0.5', layout.chips)}>
+        <div role="group" aria-label="Vistas" ref={chips} className={cn('min-w-0 items-center gap-1 overflow-x-auto pb-0.5', layout.chips)}>
           {[undefined, ...views].map((item) => {
             const selected = item ? view?.id === item.id : !view;
             return <button key={item?.id ?? 'todos'} type="button" aria-pressed={selected} disabled={saving} onClick={() => chooseView(item)}
@@ -303,13 +316,44 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
           })}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
-          <IconAction label="Filtrar e organizar" onClick={() => guarded(() => setViewOpen(true))}><SlidersHorizontal className="size-4" aria-hidden /></IconAction>
-          <IconAction label="Estrutura" disabled={saving} onClick={() => guarded(() => setColumnOpen(true))}><Columns3 className="size-4" aria-hidden /></IconAction>
-          <IconAction label="Compartilhar" disabled={saving} onClick={() => guarded(() => setSharingOpen(true))}><Share2 className="size-4" aria-hidden /></IconAction>
-          <IconAction label="Excluir tabela" disabled={saving} onClick={() => guarded(() => setDeleting(true))}><Trash2 className="size-4" aria-hidden /></IconAction>
-          <IconAction id="table-new-record" label="Novo registro" variant="primary" disabled={saving || !data.table.columns.length} onClick={() => guarded(() => setRecord(null))}><Plus className="size-4" aria-hidden /></IconAction>
+          <IconAction label="Filtrar e organizar" className={layout.wideOnly} onClick={() => guarded(() => { setFilterColumn(undefined); setViewOpen(true); })}><SlidersHorizontal className="size-4" aria-hidden /></IconAction>
+          {/* Celular e painel estreito: as ações seguem como ícones. Desktop e painel largo (W8 do plano do web): "Registro" é a principal e Estrutura, Compartilhar
+              e Excluir ficam no "Mais", com a exclusão em vermelho e por último. Os dois grupos marcam o botão de novo registro com `data-new-record`, para o formulário
+              devolver o foco ao que está visível. */}
+          <div className={cn('contents', layout.narrowOnly)}>
+            <IconAction label="Estrutura" disabled={saving} onClick={() => guarded(() => setColumnOpen(true))}><Columns3 className="size-4" aria-hidden /></IconAction>
+            <IconAction label="Compartilhar" disabled={saving} onClick={() => guarded(() => setSharingOpen(true))}><Share2 className="size-4" aria-hidden /></IconAction>
+            <IconAction label="Excluir tabela" disabled={saving} onClick={() => guarded(() => setDeleting(true))}><Trash2 className="size-4" aria-hidden /></IconAction>
+            <IconAction newRecord label="Novo registro" variant="primary" disabled={saving || !data.table.columns.length} onClick={() => guarded(() => setRecord(null))}><Plus className="size-4" aria-hidden /></IconAction>
+          </div>
+          <div className={cn('items-center gap-1', layout.wideFlex)}>
+            <Button data-new-record="" variant="primary" size="sm" aria-label="Novo registro" disabled={saving || !data.table.columns.length} onClick={() => guarded(() => setRecord(null))}>
+              <Plus className="size-4" aria-hidden />
+              Registro
+            </Button>
+            <Menu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <MenuTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Mais ações da tabela" disabled={saving}>
+                      <MoreHorizontal className="size-4" aria-hidden />
+                    </Button>
+                  </MenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">Mais</TooltipContent>
+              </Tooltip>
+              <MenuContent>
+                <MenuItem onSelect={() => guarded(() => setColumnOpen(true))}><Columns3 className="size-4 text-muted" aria-hidden />Estrutura</MenuItem>
+                <MenuItem onSelect={() => guarded(() => setSharingOpen(true))}><Share2 className="size-4 text-muted" aria-hidden />Compartilhar com agentes</MenuItem>
+                <MenuSeparator />
+                <MenuItem danger onSelect={() => guarded(() => setDeleting(true))}><Trash2 className="size-4" aria-hidden />Excluir tabela…</MenuItem>
+              </MenuContent>
+            </Menu>
+          </div>
         </div>
       </div>
+      {data.table.columns.length ? <MobileQueryBar table={data.table} columns={visibleColumns} views={views} view={view} definition={definition} count={data.page.records.length} disabled={saving} className={layout.list}
+        onChooseView={chooseView} onFilters={(column) => guarded(() => { setFilterColumn(column); setViewOpen(true); })} /> : null}
       {definition && !view ? <p className="text-xs text-muted">Consulta aplicada · {definition.filter ? 'Com filtros' : 'Sem filtros'} · {definition.sort?.length ?? 0} ordenação(ões) · {visibleColumns.length} coluna(s)</p> : null}
       {!data.table.columns.length ? <div className="rounded-lg border border-line bg-panel p-6"><h2 className="font-medium">Esta tabela ainda não tem colunas.</h2><p className="mt-2 text-sm text-muted">Adicione uma coluna para começar a organizar seus registros.</p><Button className="mt-4" onClick={() => setColumnOpen(true)}>Adicionar primeira coluna</Button></div> : !visibleColumns.length ? <p className="rounded-lg border border-line p-4 text-sm">Nenhuma coluna selecionada. Abra Filtrar e organizar para escolher os campos.</p> : !data.page.records.length ? <p className="rounded-lg border border-line bg-panel p-6 text-muted">{definition?.filter ? 'Nenhum registro encontrado para estes filtros.' : 'Esta tabela ainda não tem registros.'}</p> : <>
         <div className={cn('hidden max-h-[calc(100dvh-14rem)] min-w-0 overflow-auto rounded-lg border border-line', layout.grid)} data-testid="table-grid-scroll">
@@ -334,9 +378,9 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
             })}</tr>)}</tbody>
           </table>
         </div>
-        <div className={layout.list}>{data.page.records.map((row) => <MobileRecord key={row.id} table={visibleTable!} record={row} zone={zone} onOpen={() => void openRecord(row)} />)}</div>
+        <div className={cn('flex flex-col gap-2', layout.list)}>{data.page.records.map((row) => <MobileRecord key={row.id} table={visibleTable!} record={row} zone={zone} onOpen={() => void openRecord(row)} />)}</div>
       </>}
-      {visibleColumns.length ? <footer className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted">{data.page.records.length} registro(s) nesta página</p><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={saving || cursors.length === 1} onClick={() => guarded(() => setCursors((current) => current.slice(0, -1)))}>Anterior</Button><Button size="sm" variant="secondary" disabled={saving || !data.page.nextCursor} onClick={() => guarded(() => setCursors((current) => [...current, data.page.nextCursor!]))}>Próxima</Button></div></footer> : null}
+      {visibleColumns.length ? <footer className="flex flex-wrap items-center justify-between gap-2"><p className={cn('text-xs text-muted', layout.wideOnly)}>{data.page.records.length} registro(s) nesta página</p><div className="flex gap-2"><Button size="sm" variant="secondary" disabled={saving || cursors.length === 1} onClick={() => guarded(() => setCursors((current) => current.slice(0, -1)))}>Anterior</Button><Button size="sm" variant="secondary" disabled={saving || !data.page.nextCursor} onClick={() => guarded(() => setCursors((current) => [...current, data.page.nextCursor!]))}>Próxima</Button></div></footer> : null}
       {notice ? <p role="status" className="text-xs text-muted">{notice}</p> : null}
       {record !== undefined ? <RecordForm table={data.table} record={record} zone={zone} onClose={() => setRecord(undefined)} onSaved={saved} onReload={reload} /> : null}
       {sharingOpen ? <SharingEditor table={data.table} onClose={() => setSharingOpen(false)} onSaved={(table) => setData({ ...data, table })} /> : null}
@@ -344,7 +388,7 @@ export function TableEditor({ tableId, parentHref, embedded }: { tableId: string
       {columnOpen ? <StructureEditor table={data.table} zone={zone} onClose={() => setColumnOpen(false)} onSaved={saved} /> : null}
 
     </> : null}
-    {data && viewOpen ? <ViewEditor table={data.table} zone={zone} definition={definition ?? {}} view={view} onApply={applyView} onViewsChanged={loadViews} onClose={() => setViewOpen(false)} /> : null}
+    {data && viewOpen ? <ViewEditor table={data.table} zone={zone} definition={filterColumn ? { ...definition, filter: withColumnCondition(definition?.filter, filterColumn) } : definition ?? {}} view={view} onApply={applyView} onViewsChanged={loadViews} onClose={() => { setViewOpen(false); setFilterColumn(undefined); }} /> : null}
     <Modal open={formula !== null} onOpenChange={(open) => { if (!open) setFormula(null); }}><ModalContent title={formula?.name ?? 'Fórmula'} description="Campo calculado, somente leitura."><div className="mt-4 whitespace-pre-wrap break-words text-sm">{formula?.type === 'calculated' && data ? <FormulaExpression value={formula.formula} columns={data.table.columns} /> : ''}</div><ModalActions><Button onClick={() => setFormula(null)}>Fechar</Button></ModalActions></ModalContent></Modal>
     <Modal open={discardAction !== null} onOpenChange={(open) => { if (!open) setDiscardAction(null); }}><ModalContent title="Descartar alterações?" description="A edição da célula ainda não foi salva."><ModalActions><Button variant="secondary" onClick={() => setDiscardAction(null)}>Continuar editando</Button><Button variant="danger" onClick={() => { setEdit(null); const action = discardAction; setDiscardAction(null); action?.(); }}>Descartar alterações</Button></ModalActions></ModalContent></Modal>
   </section>;

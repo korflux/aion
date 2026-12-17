@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 export function RoutineNotFound({ agentId }: { agentId?: string }) {
   return (
     <>
-      <header className="flex h-[52px] items-center gap-2 px-4 md:px-6">
+      <header className="flex h-12 md:h-[52px] items-center gap-2 px-4 md:px-6">
         <BackLink />
         <h1 className="text-[18px]/[26px] font-semibold text-fg">Não encontrado</h1>
       </header>
@@ -18,7 +18,7 @@ export function RoutineNotFound({ agentId }: { agentId?: string }) {
         icon={SearchX}
         action={
           <Button asChild variant="secondary">
-            {agentId ? <Link href={`/bots/${agentId}/perfil`}>Ir para o perfil do agente</Link> : <Link href="/">Ir para o Início</Link>}
+            {agentId ? <Link href={`/bots/${agentId}/perfil?aba=tarefas`}>Ir para o perfil do agente</Link> : <Link href="/">Ir para o Início</Link>}
           </Button>
         }
       >

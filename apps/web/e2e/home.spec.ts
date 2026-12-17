@@ -5,7 +5,7 @@
 // Cobre: o estado vazio (banco sem bots: "Seus agentes começam aqui", "Criar agente" e nenhum campo de mensagem, porque não há agente a quem escrever); sem provedor (campo
 // desabilitado, aviso e "Abrir Conexões"); o Início com dados em 1280 e 375 px (saudação com o nome pelo relógio e fuso controlados, resumo do momento, cartão da pendência que
 // vence primeiro com "Ver todas (N)" (abre as demais ali mesmo), bots com a prévia da última novidade, o selo de estado e a bolinha de não lido, "Arquivados (N)" recolhido, o
-// campo "Pergunte ao Aion" com "Para" listando só os agentes ativos); a saudação em cada faixa do dia, no fuso do dono e com ou sem nome; abrir o Início e digitar sem gravar
+// campo "Pergunte a <agente>" com "Para" listando só os agentes ativos); a saudação em cada faixa do dia, no fuso do dono e com ou sem nome; abrir o Início e digitar sem gravar
 // nada, o texto não enviado que volta ao recarregar, a falha que mantém o texto, o envio que vai à conversa do agente escolhido em "Para" e a abre, e o "Para" que depois começa
 // no último agente aberto; modelo e effort escolhidos no Início, gravados só no envio e só na conversa do agente; anexar, que envia o arquivo à conversa do agente escolhido
 // (trocar o destino descarta o anexo e mantém o texto); a estrela da barra de ícones; e `/bots`, que segue abrindo o último bot. axe em cada estado, sem rolagem horizontal e
@@ -34,6 +34,10 @@ import {
   uniqueBotName,
   watchPage,
   openSettings,
+  chooseHomeTarget,
+  homeField,
+  homeTargetChip,
+  homeTargetMenu,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -141,11 +145,8 @@ function atSaoPaulo(hour: number, minute = 0): Date {
 }
 
 const greeting = (page: Page) => page.getByRole('heading', { level: 1 });
-const field = (page: Page) => page.getByRole('textbox', { name: 'Pergunte ao Aion' });
-/** O "Para" do campo do Início: o agente que recebe a mensagem. */
-const target = (page: Page) => page.getByRole('combobox', { name: 'Para' });
-const rail = (page: Page) => page.getByRole('navigation', { name: 'Seções' });
-const botsList = (page: Page) => page.getByRole('list', { name: 'Seus agentes' });
+const rail = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });
+const botsList = (page: Page) => page.getByRole('list', { name: 'Agentes', exact: true });
 const botRow = (page: Page, name: string) => botsList(page).getByRole('link').filter({ hasText: name });
 const pendingCard = (page: Page) => page.getByRole('region', { name: 'Aguardando você' });
 const recentChats = (page: Page) => page.getByRole('region', { name: 'Chats recentes' });
@@ -173,9 +174,9 @@ test('banco sem bots: o Início mostra o vazio com "Criar agente" e, sem agente 
     await expect(greeting(page)).toHaveText('Seus agentes começam aqui');
     await expect(page.getByText('Cada agente tem nome, Alma e memória próprios, e trabalha mesmo com o app fechado.')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Criar agente' })).toBeVisible();
-    // A Faísca do Aion dormindo (112 px, completa, com a entrada) no lugar da saudação; nada de resumo, cartão, lista de bots nem chats.
+    // A Faísca do Aion dormindo (112 px no desktop e 72 no celular, completa, com a entrada) no lugar da saudação; nada de resumo, cartão, lista de bots nem chats.
     const sleeping = page.locator('#conteudo svg.faisca').first();
-    expect(await faiscaLook(sleeping)).toMatchObject({ state: 'sleep', detail: 'full', decorative: true, size: [112, 112], body: AION_BODY });
+    expect(await faiscaLook(sleeping)).toMatchObject({ state: 'sleep', detail: 'full', decorative: true, size: name === '375' ? [72, 72] : [112, 112], body: AION_BODY });
     await expect(page.getByRole('heading', { level: 2 })).toHaveCount(0);
     await expect(page.getByText('Tudo em dia')).toHaveCount(0);
     await expect(botsList(page)).toHaveCount(0);
@@ -183,16 +184,22 @@ test('banco sem bots: o Início mostra o vazio com "Criar agente" e, sem agente 
     // A área Artefatos saiu (cada agente tem a Biblioteca); sem nenhum bot, o Início é só o convite do primeiro bot, sem atalho para ela.
     await expect(content(page).getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
     // Sem agente ativo não há destino: nem o campo, nem o "Para", nem o aviso de provedor (que é do campo).
-    await expect(field(page)).toHaveCount(0);
-    await expect(target(page)).toHaveCount(0);
+    await expect(homeField(page)).toHaveCount(0);
+    await expect(homeTargetChip(page)).toHaveCount(0);
     await expect(page.getByText('Configure um provedor para conversar.')).toHaveCount(0);
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, `inicio-vazio-${name}`);
   }
 
+  // No celular o diálogo é uma folha presa embaixo (passo 7 do plano do celular).
+  await page.setViewportSize(MOBILE);
   await page.getByRole('button', { name: 'Criar agente' }).click();
-  await expect(page.getByRole('dialog', { name: 'Novo agente' })).toBeVisible();
+  const newAgent = page.getByRole('dialog', { name: 'Novo agente' });
+  await expect(newAgent).toBeVisible();
+  await expect.poll(async () => { const box = (await newAgent.boundingBox())!; return Math.round(box.y + box.height); }).toBe(MOBILE.height);
+  expect((await newAgent.boundingBox())!.width).toBe(MOBILE.width);
+  await attachShot(page, testInfo, 'novo-agente-375');
   expect(problems).toEqual([]);
 });
 
@@ -209,9 +216,9 @@ test('sem provedor o campo fica desabilitado com o aviso e "Abrir Conexões" (A9
     await expect(page.getByText('Configure um provedor para conversar.', { exact: true }).first()).toBeVisible();
     await expect(page.getByRole('link', { name: 'Abrir Conexões' })).toHaveAttribute('href', '/?config=conexoes');
     // Desabilitado: o campo diz o motivo no lugar da ajuda, e sem provedor não há seletor de modelo, anexo nem ditado.
-    await expect(field(page)).toBeDisabled();
-    await expect(field(page)).toHaveAttribute('placeholder', 'Configure um provedor para conversar.');
-    await expect(page.getByRole('button', { name: 'Anexar arquivo' })).toHaveCount(0);
+    await expect(homeField(page)).toBeDisabled();
+    await expect(homeField(page)).toHaveAttribute('placeholder', 'Configure um provedor para conversar.');
+    await expect(page.getByRole('button', { name: 'Anexar', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Enviar mensagem' })).toBeDisabled();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -282,7 +289,7 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   // 14h em São Paulo: "Boa tarde". O relógio da página é fixo, o resto (servidor, timers) segue real.
   await page.clock.setFixedTime(atSaoPaulo(14));
 
-  // ---- Desktop: a mesma coluna centrada, sem cabeçalho próprio, com a lista de agentes no painel; a estrela da barra de ícones é o Início.
+  // ---- Desktop: a mesma coluna centrada, sem cabeçalho próprio; o trilho marca o Início e o painel de agentes não aparece aqui (W2: a lista já está no corpo).
   await page.setViewportSize(DESKTOP);
   await page.goto('/');
   await expect(greeting(page)).toHaveText('Boa tarde, Marco');
@@ -292,30 +299,26 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   // Fredoka só na saudação (e no título do vazio): o resto da tela segue na fonte do app.
   expect(await greeting(page).evaluate((element) => getComputedStyle(element).fontFamily)).toContain('Fredoka');
   expect(await botRow(page, 'Ini Novidade').evaluate((element) => getComputedStyle(element).fontFamily)).not.toContain('Fredoka');
-  // A estrela da marca no topo da barra de ícones abre o Início, com o painel de Agentes à esquerda (plano "agentes com perfil").
-  const star = rail(page).getByRole('link', { name: 'Início' });
-  await expect(star).toHaveAttribute('aria-current', 'page');
-  await expect(star).toHaveAttribute('href', '/');
-  await expect(page.getByRole('complementary', { name: 'Agentes' })).toBeVisible();
+  // O destino Início do trilho (WEB-01) é o ativo; o painel de agentes é só das telas de agente (WEB-02).
+  const home = rail(page).getByRole('link', { name: 'Início' });
+  await expect(home).toHaveAttribute('aria-current', 'page');
+  await expect(home).toHaveAttribute('href', '/');
+  await expect(page.getByRole('complementary', { name: 'Agentes' })).toHaveCount(0);
   await expect(page.getByRole('img', { name: 'Aion' })).toHaveCount(0); // o logotipo do cabeçalho é só do celular
 
-  // O cartão da pendência que vence primeiro (a de "Ini Aguardando"), com "Ver todas (2)", que abre as demais ali mesmo (a tela Aprovações saiu).
-  await expect(pendingCard(page).getByRole('link')).toHaveCount(1); // só o cartão: "Ver todas" é um botão
-  const card = pendingCard(page).getByRole('list').getByRole('link');
+  // O cartão da pendência que vence primeiro (a de "Ini Aguardando"), respondível ali mesmo (WEB-06): "Permitir uma vez", "Negar" e "Ver na conversa", e
+  // "Ver todas (2)" levando à tela Aprovações, onde ficam as demais.
+  const card = pendingCard(page).getByRole('listitem');
+  await expect(card).toHaveCount(1);
   await expect(card).toContainText(data.waiting.name);
   await expect(card).toContainText('Expira em');
-  expect(await card.getAttribute('href')).toMatch(new RegExp(`^/bots/${data.waiting.id}\\?mensagem=\\d+$`));
-  const seeAll = pendingCard(page).getByRole('button', { name: 'Ver todas (2)' });
-  await expect(seeAll).toHaveAttribute('aria-expanded', 'false');
-  await seeAll.click();
-  await expect(pendingCard(page).getByRole('list').getByRole('link')).toHaveCount(2);
-  await expect(pendingCard(page).getByRole('list').getByRole('link').nth(1)).toContainText(data.waitingToo.name);
-  await expect(pendingCard(page).getByRole('button', { name: 'Mostrar só a primeira' })).toHaveAttribute('aria-expanded', 'true');
-  await pendingCard(page).getByRole('button', { name: 'Mostrar só a primeira' }).click();
-  await expect(pendingCard(page).getByRole('list').getByRole('link')).toHaveCount(1);
+  await expect(card.getByRole('button', { name: 'Permitir uma vez', exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Negar', exact: true })).toBeVisible();
+  expect(await card.getByRole('link', { name: 'Ver na conversa' }).getAttribute('href')).toMatch(new RegExp(`^/bots/${data.waiting.id}\\?mensagem=\\d+$`));
+  await expect(pendingCard(page).getByRole('link', { name: 'Ver todas (2)' })).toHaveAttribute('href', '/pendencias');
 
-  // Seus agentes: os cinco ativos na ordem do painel (alfabética), "Novo agente" (o diálogo da cor) e a prévia da última novidade de cada um.
-  await expect(page.getByRole('heading', { level: 2, name: 'Seus agentes' })).toBeVisible();
+  // Agentes (o rótulo de seção do catálogo do web): os cinco ativos em ordem alfabética, "Novo agente" (o diálogo da cor) e a prévia da última novidade de cada um.
+  await expect(page.getByRole('heading', { level: 2, name: 'Agentes', exact: true })).toBeVisible();
   await expect(content(page).getByRole('button', { name: 'Novo agente' })).toBeVisible();
   await expect(botsList(page).getByRole('link')).toHaveCount(5);
   expect(await botsList(page).getByRole('link').evaluateAll((links) => links.map((link) => link.getAttribute('href')?.split('/').pop()))).toEqual(
@@ -329,11 +332,13 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   // Cartão mais recente: a aprovação pendente.
   await expect(botRow(page, 'Ini Aguardando')).toContainText('Aprovação pendente');
   await expect(botRow(page, 'Ini Espera')).toContainText('Aprovação pendente');
-  // Selo de estado (só trabalhando, aguardando e erro), Faísca no estado ao vivo na cor do bot e a bolinha de não lido (só a novidade nunca lida).
-  await expect(botRow(page, 'Ini Trabalhando').getByText('Trabalhando', { exact: true })).toBeVisible();
-  await expect(botRow(page, 'Ini Aguardando').getByText('Aguardando', { exact: true })).toBeVisible();
-  await expect(botRow(page, 'Ini Novidade').getByText('Trabalhando', { exact: true })).toHaveCount(0);
-  await expect(botRow(page, 'Ini Livre').getByText('Livre', { exact: true })).toBeAttached(); // sem selo: o estado só para o leitor de tela
+  // Estado de exceção (só trabalhando, aguardando e erro) abrindo a segunda linha no desktop, como no catálogo do web, na cor dele; o selo é só do celular.
+  // Faísca no estado ao vivo na cor do bot e a bolinha de não lido (só a novidade nunca lida).
+  await expect(botRow(page, 'Ini Trabalhando').getByText('Trabalhando…', { exact: true })).toBeVisible();
+  await expect(botRow(page, 'Ini Aguardando').getByText('Aguardando aprovação', { exact: true })).toHaveCSS('color', 'rgb(251, 191, 36)'); // --warning
+  await expect(botRow(page, 'Ini Trabalhando').getByText('Trabalhando', { exact: true })).toBeHidden(); // o selo do celular
+  await expect(botRow(page, 'Ini Novidade').getByText(/^Trabalhando/)).toHaveCount(0);
+  await expect(botRow(page, 'Ini Livre').getByText('Livre', { exact: true })).toBeAttached(); // sem estado à vista: só para o leitor de tela
   expect(await faiscaLook(botRow(page, 'Ini Trabalhando').locator('svg.faisca'))).toMatchObject({ state: 'working', detail: 'small', still: false, decorative: true, size: [32, 32], body: '#60A5FA' });
   expect(await faiscaLook(botRow(page, 'Ini Aguardando').locator('svg.faisca'))).toMatchObject({ state: 'waiting', still: false, size: [32, 32], body: '#FB923C' });
   expect(await faiscaLook(botRow(page, 'Ini Livre').locator('svg.faisca'))).toMatchObject({ state: 'idle', still: true, size: [32, 32], body: '#4ADE80' });
@@ -348,26 +353,28 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   await expect(content(page).getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
   await expect(recentChats(page)).toHaveCount(0);
 
-  // Arquivados (1) recolhido; ao abrir, o bot arquivado com a bolinha dele (que não acende nada fora da lista).
-  const archivedToggle = page.getByRole('button', { name: 'Arquivados (1)' });
-  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false');
-  await expect(page.getByRole('link', { name: /Ini Arquivado/ })).toBeHidden();
-  await archivedToggle.click();
-  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'true');
-  const archivedRow = page.getByRole('list', { name: 'Agentes arquivados' }).getByRole('link').filter({ hasText: data.archived.name });
-  await expect(archivedRow).toContainText('Resposta: oi, antes de arquivar');
-  await expect(archivedRow.getByTestId('unread-dot')).toBeVisible();
-  await archivedToggle.click();
-  await expect(archivedToggle).toHaveAttribute('aria-expanded', 'false');
+  // O Início lista só os agentes ativos, como o catálogo do web: o arquivado não aparece nem tem "Arquivados" aqui (fica na aba Agentes do celular e em
+  // Ajustes → Agentes, W9).
+  await expect(content(page).getByRole('link').filter({ hasText: data.archived.name })).toHaveCount(0);
+  await expect(content(page).getByRole('button', { name: /^Arquivados/ })).toHaveCount(0);
 
-  // O campo "Pergunte ao Aion": "Para" lista só os agentes ativos (o arquivado fica de fora) e, sem agente aberto neste navegador, começa no primeiro; o campo fica pronto no
-  // modelo da conversa dele (o do bot, effort Padrão), com anexo e envio.
-  await expect(target(page).locator('option')).toHaveText([data.waiting, data.waitingToo, data.free, data.news, data.working].map((bot) => bot.name));
-  await expect(target(page)).toHaveValue(data.waiting.id);
-  await expect(field(page)).toBeEnabled();
+  // O campo "Pergunte a <agente>": o menu do "Para" (W7) lista só os agentes ativos (o arquivado fica de fora) e, sem agente aberto neste navegador, começa no
+  // primeiro, marcado; Esc fecha o menu. O campo fica pronto no modelo da conversa dele (o do bot, effort Padrão), com anexo e envio.
+  await expect(homeTargetChip(page, data.waiting.name)).toBeVisible();
+  await expect(homeField(page, data.waiting.name)).toBeVisible();
+  await homeTargetChip(page).click();
+  const targets = homeTargetMenu(page).getByRole('menuitemradio');
+  const activeBots = [data.waiting, data.waitingToo, data.free, data.news, data.working];
+  await expect(targets).toHaveCount(activeBots.length);
+  for (const [index, bot] of activeBots.entries()) await expect(targets.nth(index)).toContainText(bot.name);
+  await expect(homeTargetMenu(page).getByRole('menuitemradio', { checked: true })).toContainText(data.waiting.name);
+  await page.keyboard.press('Escape');
+  await expect(homeTargetMenu(page)).toBeHidden();
+  await expect(homeTargetChip(page, data.waiting.name)).toBeFocused();
+  await expect(homeField(page)).toBeEnabled();
   await expect(page.getByRole('button', { name: MODEL, exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Effort: Padrão', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Anexar arquivo' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Anexar', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enviar mensagem' })).toBeDisabled(); // sem texto, não envia
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
   await expect(page.getByRole('main')).toHaveCount(1);
@@ -387,30 +394,57 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   await page.goto('/');
   await expectVisibleFocusOnTab(page, 14);
 
-  // ---- Celular: o cabeçalho com o logotipo e a engrenagem (abre o modal de Configurações na lista das seções); o resto é a mesma tela.
+  // ---- Celular: o cabeçalho só com o logotipo; Configurações é a aba Ajustes da barra inferior (M1); o resto é a mesma tela.
   await page.setViewportSize(MOBILE);
   await page.goto('/');
   await expect(greeting(page)).toHaveText('Boa tarde, Marco');
   await expect(page.getByRole('main').getByRole('img', { name: 'Aion' })).toBeVisible();
-  await expect(page.getByRole('main').getByRole('link', { name: 'Configurações' })).toHaveAttribute('href', '/?config=');
+  await expect(page.getByRole('main').getByRole('link', { name: 'Configurações' })).toHaveCount(0);
   await expect(page.getByText('1 agente trabalhando · 2 aprovações', { exact: true })).toBeVisible();
-  await expect(botsList(page).getByRole('link')).toHaveCount(5);
+  // No celular só os 3 primeiros agentes, com "Ver todos os agentes" levando à aba Agentes (M1).
+  await expect(botsList(page).getByRole('link')).toHaveCount(3);
+  await expect(content(page).getByRole('link', { name: 'Ver todos os agentes' })).toHaveAttribute('href', '/bots');
   await expect(recentChats(page)).toHaveCount(0);
-  await expect(field(page)).toBeEnabled();
-  // Sem barra inferior (A15): nenhum atalho de Artefatos no Início.
+  await expect(homeField(page)).toBeEnabled();
+  // A barra inferior não tem Artefatos (M1): nenhum atalho de Artefatos no Início.
   await expect(content(page).getByRole('link', { name: /^Artefatos/ })).toHaveCount(0);
-  // O campo fica no meio da coluna (A19), acima da pendência e dos bots.
-  const box = (await field(page).boundingBox())!;
-  expect(box.y, 'o campo vem antes dos bots').toBeLessThan((await botsList(page).boundingBox())!.y);
+  // A pendência que vence primeiro tem Aprovar e Recusar no cartão, e "Ver todas" leva à aba Aprovações (M6).
+  await expect(pendingCard(page).getByRole('button', { name: 'Permitir uma vez' })).toBeVisible();
+  await expect(pendingCard(page).getByRole('button', { name: 'Negar' })).toBeVisible();
+  await expect(pendingCard(page).getByRole('link', { name: 'Ver todas (2)' })).toHaveAttribute('href', '/pendencias');
+  // O campo fica fixo no rodapé (M5), logo acima da barra inferior, em qualquer rolagem; com a página rolada até o fim, a lista de agentes termina acima dele
+  // (nada fica escondido atrás do campo). Rola todos os ancestrais roláveis da lista, sem depender de qual deles é o contêiner de rolagem.
+  // A medida é do composer inteiro: a pílula (`form.composer`, com o "+", o campo e o botão único) e, abaixo dela, a linha de modelo e effort (MOB-03); o bloco que
+  // guarda as duas é o pai da pílula.
+  const composerForm = content(page).locator('form.composer').locator('..');
+  const barTop = (await page.getByRole('navigation', { name: 'Navegação principal' }).boundingBox())!.y;
+  const formBox = (await composerForm.boundingBox())!;
+  expect(barTop - (formBox.y + formBox.height), 'o composer fica perto da barra').toBeLessThan(48);
+  await botsList(page).evaluate((element) => {
+    for (let node = element.parentElement; node; node = node.parentElement) if (node.scrollHeight > node.clientHeight) node.scrollTop = node.scrollHeight;
+  });
+  const box = (await composerForm.boundingBox())!;
+  const list = (await botsList(page).boundingBox())!;
+  expect(box.y, 'no fim da rolagem o composer vem depois dos agentes').toBeGreaterThanOrEqual(list.y + list.height);
+  expect(barTop - (box.y + box.height), 'o composer continua perto da barra').toBeLessThan(48);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'inicio-dados-375');
   await page.evaluate(() => document.querySelector('#conteudo > div > div')?.scrollTo({ top: 10_000 }));
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'inicio-dados-375-rolado');
-  await page.getByRole('main').getByRole('link', { name: 'Configurações' }).click();
+  await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: 'Ajustes' }).click();
   await expect(page).toHaveURL('/?config=');
-  await expect(page.getByRole('dialog', { name: 'Configurações' })).toBeVisible();
+  const settings = page.getByRole('dialog', { name: 'Ajustes' });
+  await expect(settings).toBeVisible();
+  // As 8 seções em três blocos (passo 7 do plano do celular): o app e os agentes, as regras e os avisos, a conta e os dados.
+  const blocks = settings.getByRole('list');
+  await expect(blocks).toHaveCount(3);
+  await expect(blocks.nth(0).getByRole('link')).toHaveText([/^Geral/, /^Agentes/, /^Conexões/]);
+  await expect(blocks.nth(1).getByRole('link')).toHaveText([/^Permissões/, /^Regras globais/, /^Notificações/]);
+  await expect(blocks.nth(2).getByRole('link')).toHaveText([/^Atividade e armazenamento/, /^Conta e segurança/]);
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'configuracoes-375');
   expect(problems).toEqual([]);
 });
 
@@ -463,29 +497,29 @@ test('abrir o Início e digitar não gravam nada; o texto não enviado volta ao 
   const messages = `/api/bots/${data.free.id}/messages`;
 
   await page.goto('/');
-  await expect(field(page)).toBeEnabled();
+  await expect(homeField(page)).toBeEnabled();
   // O destino é o bot livre (o primeiro da lista aguarda aprovação: uma mensagem a ele viraria complemento da execução).
-  await target(page).selectOption(data.free.id);
-  await expect(field(page)).toBeEnabled();
-  await field(page).fill('Ini pergunta direta ao Aion');
+  await chooseHomeTarget(page, data.free);
+  await expect(homeField(page)).toBeEnabled();
+  await homeField(page).fill('Ini pergunta direta ao Aion');
   // Abrir o Início, escolher o destino e digitar não gravam nada no servidor; o texto fica no aparelho.
   expect(writes).toEqual([]);
   await expect.poll(() => page.evaluate((key) => window.localStorage.getItem(key), DRAFT_KEY)).toBe('Ini pergunta direta ao Aion');
 
   // Recarregar devolve o texto não enviado (o "Para" volta ao padrão, mas o texto é do aparelho, não do destino).
   await page.reload();
-  await expect(field(page)).toHaveValue('Ini pergunta direta ao Aion');
-  await expect(field(page)).toBeEnabled();
-  await target(page).selectOption(data.free.id);
-  await expect(field(page)).toHaveValue('Ini pergunta direta ao Aion');
-  await expect(field(page)).toBeEnabled();
+  await expect(homeField(page)).toHaveValue('Ini pergunta direta ao Aion');
+  await expect(homeField(page)).toBeEnabled();
+  await chooseHomeTarget(page, data.free);
+  await expect(homeField(page)).toHaveValue('Ini pergunta direta ao Aion');
+  await expect(homeField(page)).toBeEnabled();
 
   // Falha no envio (resposta simulada): o motivo aparece acima do campo e o texto e a página ficam.
   await page.route(`**${messages}`, (route) => route.fulfill({ status: 422, json: { code: 'MODEL_UNAVAILABLE', message: ERROR_CODES.MODEL_UNAVAILABLE.message } }));
   await page.getByRole('button', { name: 'Enviar mensagem' }).click();
   const alert = page.getByRole('alert').filter({ hasText: ERROR_CODES.MODEL_UNAVAILABLE.message });
   await expect(alert).toBeVisible();
-  await expect(field(page)).toHaveValue('Ini pergunta direta ao Aion');
+  await expect(homeField(page)).toHaveValue('Ini pergunta direta ao Aion');
   await expect(page).toHaveURL(/\/$/);
   expect(await page.evaluate((key) => window.localStorage.getItem(key), DRAFT_KEY)).toBe('Ini pergunta direta ao Aion');
   await attachShot(page, testInfo, 'inicio-falha-no-envio-375');
@@ -502,8 +536,8 @@ test('abrir o Início e digitar não gravam nada; o texto não enviado volta ao 
 
   // De volta ao Início: o campo vazio e o "Para" no último agente aberto neste navegador (o bot livre, aberto pelo envio).
   await page.goto('/');
-  await expect(field(page)).toHaveValue('');
-  await expect(target(page)).toHaveValue(data.free.id);
+  await expect(homeField(page)).toHaveValue('');
+  await expect(homeTargetChip(page, data.free.name)).toBeVisible();
   expect(problems).toEqual([`422 POST ${messages}`]);
 });
 
@@ -518,8 +552,8 @@ test('o modelo e o effort escolhidos no Início só são gravados no envio, na c
 
   // Effort: de "Padrão" (o da conversa do bot) para "Alto", só na tela do Início.
   await page.goto('/');
-  await target(page).selectOption(data.news.id);
-  await expect(field(page)).toBeEnabled();
+  await chooseHomeTarget(page, data.news);
+  await expect(homeField(page)).toBeEnabled();
   await page.getByRole('button', { name: 'Effort: Padrão', exact: true }).click();
   const slider = page.getByRole('dialog', { name: 'Effort', exact: true }).getByRole('slider', { name: 'Effort' });
   await slider.focus();
@@ -528,8 +562,8 @@ test('o modelo e o effort escolhidos no Início só são gravados no envio, na c
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
   expect(await modelsOf(page, headers, data.news)).toEqual(untouched); // nada foi gravado só por escolher
-  await field(page).fill('Ini com effort alto');
-  await field(page).press('Enter');
+  await homeField(page).fill('Ini com effort alto');
+  await homeField(page).press('Enter');
   await expect(page).toHaveURL(`/bots/${data.news.id}`);
   await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Ini com effort alto');
   await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
@@ -538,8 +572,8 @@ test('o modelo e o effort escolhidos no Início só são gravados no envio, na c
 
   // Modelo: outro modelo (sem níveis de effort). O "Para" começa no bot recém-aberto e o campo mostra a preferência gravada da conversa dele.
   await page.goto('/');
-  await expect(target(page)).toHaveValue(data.news.id);
-  await expect(field(page)).toBeEnabled();
+  await expect(homeTargetChip(page, data.news.name)).toBeVisible();
+  await expect(homeField(page)).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Effort: Alto' })).toBeVisible();
   await page.getByRole('button', { name: MODEL, exact: true }).click();
   const picker = page.getByRole('dialog', { name: 'Selecionar modelo' });
@@ -549,7 +583,7 @@ test('o modelo e o effort escolhidos no Início só são gravados no envio, na c
   await expect(page.getByRole('button', { name: 'opencode/glm-5.3-flash', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Effort:/ })).toHaveCount(0);
   expect((await modelsOf(page, headers, data.news)).conversation).toEqual({ model: MODEL, effort: 'high' });
-  await field(page).fill('Ini com outro modelo');
+  await homeField(page).fill('Ini com outro modelo');
   await page.getByRole('button', { name: 'Enviar mensagem' }).click();
   await expect(page).toHaveURL(`/bots/${data.news.id}`);
   await expect(page.getByRole('log', { name: 'Conversa' })).toContainText('Resposta: Ini com outro modelo');
@@ -571,9 +605,9 @@ test('anexar envia o arquivo à conversa do agente escolhido em "Para"; trocar o
   const file = { name: 'nota-inicio.txt', mimeType: 'text/plain', buffer: Buffer.from('Conteúdo da nota do Início') };
 
   await page.goto('/');
-  await target(page).selectOption(data.news.id);
-  await expect(field(page)).toBeEnabled();
-  await field(page).fill('Ini com anexo');
+  await chooseHomeTarget(page, data.news);
+  await expect(homeField(page)).toBeEnabled();
+  await homeField(page).fill('Ini com anexo');
   expect(calls).toEqual([]); // nada até aqui
 
   // Escolher o arquivo o envia à conversa do destino escolhido.
@@ -584,10 +618,10 @@ test('anexar envia o arquivo à conversa do agente escolhido em "Para"; trocar o
 
   // Trocar o destino: o anexo pertence à conversa do anterior e não segue para outra (o composer remontado o exclui do servidor, sem deixá-lo pendente
   // na conversa abandonada); o texto fica.
-  await target(page).selectOption(data.free.id);
-  await expect(field(page)).toBeEnabled();
+  await chooseHomeTarget(page, data.free);
+  await expect(homeField(page)).toBeEnabled();
   await expect(attached('nota-inicio.txt')).toHaveCount(0);
-  await expect(field(page)).toHaveValue('Ini com anexo');
+  await expect(homeField(page)).toHaveValue('Ini com anexo');
   await expect.poll(() => calls.filter((call) => call.startsWith(`DELETE /api/bots/${data.news.id}/attachments/`)).length).toBe(1);
   await page.getByLabel('Escolher arquivos').setInputFiles(file);
   await expect(attached('nota-inicio.txt')).toBeVisible();
@@ -620,8 +654,10 @@ test('o nome gravado em Configurações → Geral aparece na saudação do Iníc
     await name.fill('Marco');
     await name.press('Enter');
     await expect(page.locator('label', { hasText: 'Como te chamar' }).locator('xpath=..').getByText('Salvo', { exact: true })).toBeVisible();
-    // Fechar o modal mostra o Início por baixo, já com o nome na saudação.
-    await page.getByRole('button', { name: 'Fechar Configurações' }).click();
+    // Sair do modal pela barra inferior (no celular não há X) mostra o Início, já com o nome na saudação. Com o campo em foco o teclado está aberto e a barra fica
+    // escondida (UI-01): o dono fecha o teclado antes.
+    await name.blur();
+    await page.getByRole('dialog').getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: /^Início/ }).click();
     await expect(page).toHaveURL('/');
     await expect(greeting(page)).toHaveText(/^(Bom dia|Boa tarde|Boa noite), Marco$/);
     await attachShot(page, testInfo, 'inicio-saudacao-com-nome-375');
@@ -631,7 +667,7 @@ test('o nome gravado em Configurações → Geral aparece na saudação do Iníc
   }
 });
 
-test('`/bots` continua abrindo o último bot e a estrela da barra de ícones volta ao Início, com a lista de agentes no painel (A11)', async ({ page }) => {
+test('`/bots` continua abrindo o último bot e o Início do trilho volta ao Início, com a lista de agentes no corpo e sem o painel (A11, WEB-02)', async ({ page }) => {
   const problems = watchPage(page);
   const data = await seed(page);
   await apiLogin(page.context()); // cada teste tem um contexto novo: o cenário já existe, mas o login vale para esta tela
@@ -642,13 +678,14 @@ test('`/bots` continua abrindo o último bot e a estrela da barra de ícones vol
   await page.goto('/bots');
   await expect(page).toHaveURL(`/bots/${data.free.id}`);
 
-  // De outra seção para o Início pela estrela: a página é o Início, o painel passa a ser a lista de agentes (plano "agentes com perfil") e só a estrela fica marcada.
+  // Do perfil para o Início pelo trilho: a página é o Início, a lista de agentes fica no corpo (o painel de agentes só existe nas telas de agente, WEB-02) e só
+  // o Início fica marcado.
   await page.goto(`/bots/${data.free.id}/perfil`);
   await rail(page).getByRole('link', { name: 'Início' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(greeting(page)).toBeVisible();
-  await expect(page.getByRole('complementary', { name: 'Agentes' })).toBeVisible();
-  await expect(page.getByRole('complementary').getByRole('link', { name: data.free.name })).toBeVisible();
+  await expect(page.getByRole('complementary', { name: 'Agentes' })).toHaveCount(0);
+  await expect(content(page).getByRole('list', { name: 'Agentes', exact: true }).getByRole('link').filter({ hasText: data.free.name })).toBeVisible();
   await expect(rail(page).getByRole('link', { name: 'Início' })).toHaveAttribute('aria-current', 'page');
   await expect(rail(page).getByRole('link', { name: /^Agentes/ })).not.toHaveAttribute('aria-current', 'page');
   expect(problems).toEqual([]);

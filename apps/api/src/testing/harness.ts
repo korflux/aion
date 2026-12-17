@@ -1,6 +1,6 @@
 // Harness dos testes da api: sobe a API real (configuração, migrations, verificador Argon2, hooks) sobre um
 // banco exclusivo do teste, sem abrir porta. As requisições entram por `app.inject`.
-import { createTestDatabase, type TestDatabase } from '@aion/core/testing';
+import { createMigratedTestDatabase, type TestDatabase } from '@aion/core/testing';
 import type { Env } from '@aion/core';
 import { inject } from 'vitest';
 import { createApi, type ApiRuntime, type CreateApiOptions } from '../bootstrap';
@@ -24,7 +24,7 @@ export interface TestApi extends ApiRuntime {
 
 /** Cria uma API de teste em modo produção (cookies Secure, HSTS, proxies privados confiáveis). `apiOptions.sse` encurta os tempos do SSE. */
 export async function createTestApi(envOverrides: Env = {}, apiOptions: Pick<CreateApiOptions, 'sse'> = {}): Promise<TestApi> {
-  const database = await createTestDatabase(inject('adminDatabaseUrl'));
+  const database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   const logs: string[] = [];
   const env: Env = {
     NODE_ENV: 'production',

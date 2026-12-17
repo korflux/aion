@@ -10,6 +10,10 @@
 // toast e leva à conversa do bot. Erros do servidor (nome em uso, campo inválido) aparecem no campo certo, e o foco
 // vai para o primeiro campo com erro. Ao editar, a seção "Aprovações do agente" (F10, T7) lista as regras próprias do bot; ela salva
 // na hora, por conta própria, e não depende do botão Salvar. A seção "Contas do conector" (phase 13) só LÊ as contas liberadas ao bot.
+//
+// Celular (catálogo `agenteAjustes` de `docs/identidade/telas/12-celular-e-app.html`, o único lugar de editar nome, cor e modelo): o cabeçalho deste editor é o
+// único da tela (o do modal some com `&agente=`), com "Editar <nome>", e o Salvar vai para o rodapé fixo, "Salvar alterações" em largura total. Memória e
+// Arquivos não aparecem: no celular eles ficam no perfil do agente (Alma e memória, Biblioteca).
 import {
   CONTEXT_WINDOW_PRESETS, contextWindowLabel, type ContextPreferences,
   BOT_STEP_LIMIT_MAX,
@@ -42,6 +46,7 @@ import { archiveBot, unarchiveBot, updateBot } from './bots-api';
 import { ColorPicker } from './color-picker';
 import { DeleteBotDialog } from './delete-bot-dialog';
 import { useBot } from './use-bot';
+import { useHideTabBar } from '@/components/shell/tab-bar-visibility';
 
 const sectionTitle = 'text-xs font-medium uppercase tracking-wide text-subtle';
 const fieldError = 'mt-1.5 text-xs text-danger';
@@ -168,23 +173,27 @@ function BotForm({ bot }: BotFormProps) {
   const listHref = settingsHref('agentes');
 
   return (
-    <form ref={formRef} onSubmit={(event) => void onSubmit(event)} noValidate className="mx-auto w-full max-w-[640px]">
-      {/* Cabeçalho fixo no topo da rolagem do modal, com Salvar sempre à mão (também no celular). A seta volta à lista dos agentes sem salvar (como Cancelar, que
+    // `max-md:-mb-10` desfaz o respiro de baixo da seção do modal (`pb-10` de `SectionContent`), para o rodapé do celular encostar no fim da rolagem.
+    <form ref={formRef} onSubmit={(event) => void onSubmit(event)} noValidate className="mx-auto w-full max-w-[640px] max-md:-mb-10">
+      {/* Cabeçalho fixo no topo da rolagem do modal, com Salvar sempre à mão (no celular, no rodapé). A seta volta à lista dos agentes sem salvar (como Cancelar, que
           some no celular por falta de espaço). Como o conteúdo rola por baixo, ele é OPACO, na superfície do modal. */}
-      <header className="sticky top-0 z-10 -mx-1 flex h-[52px] items-center justify-between gap-3 border-b border-line bg-surface px-1">
+      <header className="sticky top-0 z-10 -mx-1 flex h-12 md:h-[52px] items-center justify-between gap-3 border-b border-line bg-surface px-1">
         <div className="flex min-w-0 items-center gap-2">
           <Button asChild variant="ghost" size="icon">
             <Link href={listHref} replace scroll={false} aria-label="Voltar aos agentes">
               <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
             </Link>
           </Button>
-          <h3 className="min-w-0 truncate text-[18px]/[26px] font-semibold text-fg">{bot.name}</h3>
+          <h3 className="min-w-0 truncate text-[18px]/[26px] font-semibold text-fg">
+            <span className="md:hidden">Editar </span>
+            {bot.name}
+          </h3>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button asChild variant="ghost" size="sm" className="max-md:hidden">
             <Link href={listHref} replace scroll={false}>Cancelar</Link>
           </Button>
-          <Button type="submit" variant="primary" size="sm" disabled={saving}>
+          <Button type="submit" variant="primary" size="sm" className="max-md:hidden" disabled={saving}>
             {saving ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" strokeWidth={1.5} aria-hidden /> : null}
             Salvar
           </Button>
@@ -294,7 +303,7 @@ function BotForm({ bot }: BotFormProps) {
           </div>
         </section>
 
-        <section aria-labelledby="sec-memoria" className="flex flex-col gap-3">
+        <section aria-labelledby="sec-memoria" className="flex flex-col gap-3 max-md:hidden">
           <h4 id="sec-memoria" className={sectionTitle}>
             Memória
           </h4>
@@ -306,7 +315,7 @@ function BotForm({ bot }: BotFormProps) {
           </div>
         </section>
 
-        <section aria-labelledby="sec-arquivos" className="flex flex-col gap-3">
+        <section aria-labelledby="sec-arquivos" className="flex flex-col gap-3 max-md:hidden">
           <h4 id="sec-arquivos" className={sectionTitle}>Arquivos</h4>
           <p className="text-sm text-muted">Arquivos anexados à conversa deste agente. Arquivar mantém os arquivos; excluir definitivamente o agente também os remove.</p>
           <div><Button asChild variant="secondary"><Link href={`/bots/${bot.id}/arquivos`}>Abrir arquivos do agente</Link></Button></div>
@@ -363,6 +372,13 @@ function BotForm({ bot }: BotFormProps) {
         </section>
       </div>
 
+      {/* Rodapé do celular (catálogo `agenteAjustes`): fixo no fim da rolagem do modal, opaco, com a margem da área segura. A barra inferior não aparece aqui. */}
+      <div className="sticky bottom-0 z-10 -mx-4 border-t border-line bg-surface px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden">
+        <Button type="submit" variant="primary" className="w-full" disabled={saving}>
+          {saving ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" strokeWidth={1.5} aria-hidden /> : null}
+          Salvar alterações
+        </Button>
+      </div>
     </form>
   );
 }
@@ -397,5 +413,7 @@ function EditLoader({ id }: { id: string }) {
 
 /** Ponto de entrada: edita o agente `botId`. */
 export function BotEditor({ botId }: { botId: string }) {
+  // Formulário com Salvar: tela de tarefa, sem a barra inferior do celular (UI-01).
+  useHideTabBar(true);
   return <EditLoader key={botId} id={botId} />;
 }

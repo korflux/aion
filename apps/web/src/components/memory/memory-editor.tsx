@@ -4,9 +4,11 @@
 // perfil": mesmo editor, com limite de 10.000, a lista dos aprendizados e a chave "Aprende sozinha" ao lado, pelo `aside`) e a global
 // (as "Regras globais", antes "Memória global", na seção Regras globais do modal de Configurações: sem "Voltar" nem título, que são do modal): cabeçalho (na do bot,
 // com a Faísca parada dele de 32 px) com
-// "Histórico" e "Salvar", editor de texto Markdown em fonte monoespaçada (sem
+// "Versões" e "Salvar", editor de texto Markdown em fonte monoespaçada (sem
 // pré-visualização: a memória é um bloco de notas), barra de status com o contador "3.214 / 8.000" e a última alteração, drawer de
-// histórico e o modal de conflito.
+// versões e o modal de conflito. Leitura primeiro: no celular as três (Alma, memória e Regras globais) e no desktop a Alma e a memória do agente abrem com o texto
+// renderizado como Markdown e "Editar" (catálogos do celular e do web, "Alma aberta" e "Memória"; no celular no rodapé, no desktop no cabeçalho, com "Versões" ao
+// lado), e "Editar" abre o mesmo editor, sem a barra inferior do celular; "Cancelar" volta à leitura e pergunta antes de descartar texto não salvo.
 //
 // Salvar envia a VERSÃO ESPERADA (a que a tela carregou). Se a memória mudou nesse meio tempo (o bot também a edita), o servidor
 // responde MEMORY_CONFLICT e o modal oferece "Copiar meu texto" e "Recarregar"; o texto digitado NUNCA é descartado sem o dono
@@ -14,17 +16,18 @@
 // recusa do mesmo jeito, com MEMORY_TOO_LARGE). Na Alma valem os números e o código de conflito dela (`documentRules`). Com texto não salvo, o navegador avisa antes
 // de fechar a aba.
 import { countChars, type Bot, type MemoryAuthor, type MemoryView } from '@aion/shared';
-import { ArrowLeft, History, LoaderCircle } from 'lucide-react';
+import { ArrowLeft, History, LoaderCircle, Pencil } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { toast } from 'sonner';
 import { readableNameColor } from '@/components/bots/bot-display';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { BotLoadError, BotLoading, BotNotFound } from '@/components/bots/bot-states';
 import { SoulAutolearnSwitch, SoulLearnings } from '@/components/agent/soul-learnings';
 import { useBot } from '@/components/bots/use-bot';
+import { Markdown } from '@/components/conversation/markdown';
 import { BackLink } from '@/components/shell/back-link';
-import { Button } from '@/components/ui/button';
+import { Button, FLOATING_BUTTON } from '@/components/ui/button';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -34,6 +37,7 @@ import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
 import { documentRules, fetchMemory, saveMemory, type DocumentRules, type MemoryScope } from './memory-api';
 import { MemoryHistory } from './memory-history';
+import { useHideTabBar } from '@/components/shell/tab-bar-visibility';
 
 type Load = { status: 'loading' } | { status: 'ready'; memory: MemoryView } | { status: 'not-found' } | { status: 'error'; message: string };
 
@@ -90,6 +94,11 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
   const { csrfToken } = useSession();
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [text, setText] = useState('');
+  // O texto do editor no instante em que o salvamento responde (o `text` da função `save` é o do início dela): decide se o editor pode voltar à leitura.
+  const textNow = useRef(text);
+  useEffect(() => {
+    textNow.current = text;
+  }, [text]);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -122,6 +131,13 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
     return () => clearInterval(timer);
   }, []);
 
+  // Leitura primeiro (passo 5 do plano do celular; catálogo do web, "Alma aberta" e "Memória"): o texto renderizado e "Editar", que troca para o editor. No celular vale
+  // para as três; no desktop só para a Alma e a memória do agente (páginas próprias, com Editar e Versões no cabeçalho), e as Regras globais do modal seguem com o
+  // editor aberto. "Cancelar" volta à leitura e, com texto não salvo, pergunta antes de descartar.
+  const [editing, setEditing] = useState(false);
+  const [discardAsk, setDiscardAsk] = useState(false);
+  // Em edição, a tela vira formulário com Salvar: sem a barra inferior do celular (UI-01).
+  useHideTabBar(editing);
   const saved = load.status === 'ready' ? load.memory : null;
   const dirty = saved !== null && text !== saved.content;
 
@@ -157,6 +173,8 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
       setLoad({ status: 'ready', memory: view });
       setText((current) => (current === sent ? view.content : current));
       toast(soul ? 'Alma salva' : 'Memória salva');
+      // Volta à leitura só se nada foi digitado durante o salvamento; senão o texto novo seguiria "não salvo" mas sumiria da tela (R11).
+      if (textNow.current === sent) setEditing(false);
     } catch (error) {
       if (error instanceof ApiError && error.code === rules.conflictCode) setConflict(true);
       else toast.error(apiErrorMessage(error), { duration: Infinity });
@@ -174,13 +192,25 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
   // O nome da região editável (o rótulo do campo de texto); na global, o mesmo nome da seção do modal.
   const title = bot ? `${soul ? 'Alma' : 'Memória'} de ${bot.name}` : 'Regras globais';
   const updatedBy = load.memory.updatedBy === null ? null : authorLabel(load.memory.updatedBy);
+  const readFirst = !editing;
+  // Na página do agente o desktop também lê primeiro; nas Regras globais o editor fica aberto a partir de 768 px.
+  const readOnDesktop = bot !== undefined;
+  const startEditing = () => {
+    setEditing(true);
+    requestAnimationFrame(() => document.getElementById('memoria-texto')?.focus());
+  };
+  const stopEditing = () => {
+    setText(load.memory.content);
+    setEditing(false);
+    setDiscardAsk(false);
+  };
 
   return (
     <div className={cn('flex w-full flex-col', bot ? (aside ? 'mx-auto min-h-full max-w-[1100px]' : 'mx-auto h-full min-h-0 max-w-[760px]') : null)}>
       {/* Em 375 px o título desce para a segunda linha, inteiro (lado a lado o nome do bot ficava ilegível), e o "Voltar" e as ações ficam juntos na primeira: o toast do celular entra
           logo abaixo do cabeçalho de uma linha e cobriria os botões se eles ficassem na segunda (E25; o shell sem cabeçalho próprio, phase 5 T6, subiu esta linha 52 px). */}
       {/* Na global o modal de Configurações já tem o título e o fechar: o cabeçalho fica só com as ações, alinhadas à direita. */}
-      <header className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1', bot ? 'min-h-[52px] px-4 py-1 md:px-6' : 'justify-end pb-2')}>
+      <header className={cn('flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1', bot ? 'min-h-12 md:min-h-[52px] px-4 py-1 md:px-6' : 'justify-end pb-2')}>
         {bot ? (
           <>
             {/* No celular o "Voltar" do pai fixo (o perfil do agente, `mobile-nav.ts`); no desktop o atalho para a conversa. */}
@@ -204,11 +234,23 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
           </>
         ) : null}
         <div className={cn('flex items-center justify-end gap-2', bot && 'max-md:ml-auto')}>
+          {/* Desktop da página do agente: em leitura, Versões e Editar (a principal); editando, Cancelar e Salvar. No celular e nas Regras globais, Versões e Salvar. */}
+          {readOnDesktop && readFirst ? (
+            <Button variant="primary" size="sm" className="max-md:hidden" onClick={startEditing}>
+              <Pencil className="size-4" strokeWidth={1.5} aria-hidden />
+              Editar
+            </Button>
+          ) : null}
+          {readOnDesktop && !readFirst ? (
+            <Button variant="ghost" size="sm" className="max-md:hidden" disabled={saving} onClick={() => (dirty ? setDiscardAsk(true) : stopEditing())}>
+              Cancelar
+            </Button>
+          ) : null}
           <Button variant="secondary" size="sm" onClick={() => setHistoryOpen(true)}>
             <History className="size-4" strokeWidth={1.5} aria-hidden />
-            Histórico
+            Versões
           </Button>
-          <Button variant="primary" size="sm" disabled={!dirty || over || saving} onClick={() => void save()}>
+          <Button variant="primary" size="sm" disabled={!dirty || over || saving} className={cn(readOnDesktop && readFirst && 'md:hidden')} onClick={() => void save()}>
             {saving ? <LoaderCircle data-icon="LoaderCircle" className="size-4 animate-spin" strokeWidth={1.5} aria-hidden /> : null}
             Salvar
           </Button>
@@ -227,7 +269,26 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
             Regras que todos os agentes leem em toda execução, antes das regras de cada agente. Só você edita; cada salvamento vira uma versão restaurável.
           </p>
         )}
+        {readFirst ? (
+          <div className={cn('flex flex-col gap-2', !readOnDesktop && 'md:hidden')}>
+            {text.trim() === '' ? (
+              <p className="text-sm text-muted">{soul ? 'A Alma ainda está vazia.' : bot ? 'A memória ainda está vazia.' : 'Ainda não há regras globais.'}</p>
+            ) : (
+              <div className="rounded-md border border-line bg-surface px-4 py-3 text-[15px]/[24px]">
+                <Markdown>{text}</Markdown>
+              </div>
+            )}
+            <p className="text-[13px]/5 text-subtle">
+              {size.toLocaleString('pt-BR')} / {rules.max.toLocaleString('pt-BR')} · v{load.memory.version}
+            </p>
+            <Button variant="primary" className={cn(FLOATING_BUTTON, 'md:hidden')} onClick={startEditing}>
+              <Pencil className="size-4" strokeWidth={1.5} aria-hidden />
+              Editar
+            </Button>
+          </div>
+        ) : null}
         <Textarea
+          id="memoria-texto"
           aria-label={title}
           aria-invalid={over ? true : undefined}
           aria-describedby={over ? 'memoria-contador memoria-erro' : 'memoria-contador'}
@@ -235,9 +296,9 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
           onChange={(event) => setText(event.target.value)}
           placeholder={soul ? 'Quem o agente é, o objetivo e como trabalha' : bot ? 'Anotações que o agente deve lembrar' : 'Anotações que todos os agentes devem lembrar'}
           spellCheck={false}
-          className="min-h-[55dvh] max-h-none flex-1 font-mono text-[14px]/[22px] md:text-[14px]/[22px]"
+          className={cn('min-h-[55dvh] max-h-none flex-1 font-mono text-base/6 md:text-[14px]/[22px]', readFirst && (readOnDesktop ? 'hidden' : 'max-md:hidden'))}
         />
-        <div className="flex items-start justify-between gap-3">
+        <div className={cn('flex items-start justify-between gap-3', readFirst && (readOnDesktop ? 'hidden' : 'max-md:hidden'))}>
           <p className="min-w-0 text-xs text-subtle">
             {over ? (
               <span id="memoria-erro" role="alert" className="text-danger">
@@ -271,6 +332,18 @@ function MemoryScreen({ scope, bot, aside }: MemoryScreenProps) {
         onConflict={() => setConflict(true)}
       />
       <ConflictModal open={conflict} onOpenChange={setConflict} text={text} onReload={reload} noun={rules.noun} />
+      <Modal open={discardAsk} onOpenChange={setDiscardAsk}>
+        <ModalContent title="Descartar as alterações?" description="O texto que você digitou não foi salvo e será perdido.">
+          <ModalActions>
+            <Button variant="ghost" onClick={() => setDiscardAsk(false)}>
+              Continuar editando
+            </Button>
+            <Button variant="danger" onClick={stopEditing}>
+              Descartar
+            </Button>
+          </ModalActions>
+        </ModalContent>
+      </Modal>
     </div>
   );
 }

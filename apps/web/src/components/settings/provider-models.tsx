@@ -15,7 +15,7 @@ import { setModelHidden } from '@/components/models/models-api';
 import { useModels } from '@/components/models/use-models';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
-import { SwitchTrack } from '@/components/ui/switch-track';
+import { Switch } from '@/components/ui/switch-track';
 import { apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session-context';
@@ -78,26 +78,14 @@ export function ProviderModelsView({ serviceName, models, shown, query, onQuery,
                 const visible = entry.hidden !== true;
                 const name = modelName(entry);
                 return (
-                  <li key={entry.id} className="flex min-h-11 items-center justify-between gap-3 border-t border-line first:border-t-0">
+                  <li key={entry.id} className="relative flex min-h-11 items-center justify-between gap-3 border-t border-line first:border-t-0">
                     <div className="min-w-0">
                       <p className="truncate text-sm text-fg">{name}</p>
                       {entry.displayName ? <p className="truncate font-mono text-xs text-muted">{localModelId(entry.id)}</p> : null}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
                       <span className="text-xs text-muted">{visible ? 'Visível' : 'Oculto'}</span>
-                      {/* `aria-disabled` em vez de `disabled`: o botão desabilitado perderia o foco do teclado no meio de um uso por Espaço. */}
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={visible}
-                        aria-label={`Mostrar ${name} ao escolher um modelo`}
-                        aria-busy={busyId === entry.id || undefined}
-                        aria-disabled={busyId === entry.id || undefined}
-                        onClick={() => onToggle(entry)}
-                        className="flex h-11 min-w-11 items-center justify-center rounded-md aria-disabled:opacity-60"
-                      >
-                        <SwitchTrack on={visible} />
-                      </button>
+                      <Switch checked={visible} label={`Mostrar ${name} ao escolher um modelo`} busy={busyId === entry.id} disabled={busyId === entry.id} onToggle={() => onToggle(entry)} />
                     </div>
                   </li>
                 );

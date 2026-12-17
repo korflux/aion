@@ -8,12 +8,12 @@
 // Comportamento: salva NA HORA (sem botão), com o valor novo na tela antes da resposta e o anterior de volta se o servidor falhar (toast de erro), como o interruptor da Pesquisa
 // na web. Enquanto grava, a chave ignora cliques e fica com `aria-busy` e `aria-disabled` (e não `disabled`, que tiraria o foco do teclado no meio de um uso por Espaço),
 // uma gravação por vez, para uma resposta atrasada não sobrescrever a mais nova. A área de toque é de 44 px e o desenho
-// do interruptor é o do kit (`SwitchTrack`, tokens da identidade); nenhuma cor nova.
+// do interruptor é o do kit (`Switch`, tokens da identidade); nenhuma cor nova.
 import type { PushContentSettings } from '@aion/shared';
 import { useEffect, useId, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
-import { SwitchTrack } from '@/components/ui/switch-track';
+import { Switch } from '@/components/ui/switch-track';
 import { apiErrorMessage } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { fetchPushContent, setPushContent } from './push-api';
@@ -89,21 +89,9 @@ export function ContentSwitches() {
         <div aria-busy="true" aria-label="Carregando o conteúdo dos avisos" className="h-28 animate-pulse rounded-md border border-line bg-surface" />
       ) : (
         <div className="rounded-md border border-line bg-surface grad-sheen p-4 md:p-5">
-          <div className="flex min-h-11 items-center justify-between gap-4">
+          <div className="relative flex min-h-11 items-center justify-between gap-4">
             <span className="text-sm font-medium text-fg">{LABEL}</span>
-            {/* `aria-disabled` em vez de `disabled` durante a gravação: o botão desabilitado perderia o foco do teclado no meio de um uso por Espaço. */}
-            <button
-              type="button"
-              role="switch"
-              aria-checked={load.content.enabled}
-              aria-label={LABEL}
-              aria-busy={saving || undefined}
-              aria-disabled={saving || undefined}
-              onClick={() => void toggle()}
-              className="-mr-1 flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md aria-disabled:opacity-60"
-            >
-              <SwitchTrack on={load.content.enabled} />
-            </button>
+            <Switch checked={load.content.enabled} label={LABEL} busy={saving} disabled={saving} onToggle={() => void toggle()} className="-mr-1" />
           </div>
           <p className="mt-3 text-xs text-muted">Ligada, o aviso mostra o começo da resposta do agente, a ação que espera a sua aprovação, com os botões Aprovar e Recusar, e o resultado da tarefa.</p>
           <p className="mt-1 text-xs text-muted">Desligada, o aviso fica genérico: só o nome e o tipo, sem os botões Aprovar e Recusar.</p>

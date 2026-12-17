@@ -6,9 +6,9 @@
 // seguinte a acende de novo; o bot arquivado também traz `unread` (quem decide que ele não acende Bots é a web); o silenciamento de avisos não interfere.
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { BotService } from '../bots/service';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { PresenceService } from './service';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -63,9 +63,8 @@ async function add(conversationId: string, line: Line): Promise<string> {
 const botUnread = async (botId: string): Promise<boolean | undefined> => (await bots.list()).find((bot) => bot.id === botId)?.unread;
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'aion-test-unread' });
-  await migrateTestDatabase(pool);
   bots = new BotService({ pool, models: { validateSelection: async () => undefined }, now: clock });
   presence = new PresenceService({ pool, now: clock });
 });

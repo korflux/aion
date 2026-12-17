@@ -143,7 +143,7 @@ export function DocHistory({ open, onOpenChange, docId, currentVersion, onRestor
     <Drawer open={open} onOpenChange={handleOpenChange}>
       <DrawerContent title="Histórico de versões" className="w-full max-w-full border-l border-line md:w-[420px]">
         <div className="flex min-h-0 w-full flex-col">
-          <header className="flex h-[52px] shrink-0 items-center gap-2 px-4">
+          <header className="flex h-12 md:h-[52px] shrink-0 items-center gap-2 px-4">
             {selected !== null ? (
               <Button variant="ghost" size="sm" onClick={() => setSelected(null)}>
                 <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />

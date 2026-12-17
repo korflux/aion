@@ -60,7 +60,7 @@ import 'prosemirror-view/style/prosemirror.css';
 import { type Ref, useEffect, useEffectEvent, useImperativeHandle, useRef, useState } from 'react';
 
 /** Aparência do HTML cru e da sintaxe de imagem, mostrados como texto: monoespaçado, sobre a superfície, quebrando a linha. */
-const LITERAL_CLASS = 'rounded-sm bg-surface px-1 font-mono text-code text-muted whitespace-pre-wrap';
+const LITERAL_CLASS = 'rounded-md bg-surface px-1 font-mono text-code text-muted whitespace-pre-wrap';
 
 /**
  * Classes do campo editável (o `.ProseMirror`), além das regras `.markdown` do chat:

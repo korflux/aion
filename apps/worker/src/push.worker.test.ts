@@ -5,7 +5,7 @@
 // categoria. O evento gravado é uma conclusão: um `approval_pending` sem aprovação pendente seria descartado pela regra de validade.
 import { generateKeyPairSync } from 'node:crypto';
 import { createPool, type Pool } from '@aion/core';
-import { createTestDatabase, migrateTestDatabase, startFakeUpstreams, type FakeUpstreams, type TestDatabase } from '@aion/core/testing';
+import { createMigratedTestDatabase, startFakeUpstreams, type FakeUpstreams, type TestDatabase } from '@aion/core/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { startWorker, type WorkerRuntime } from './bootstrap';
 
@@ -17,10 +17,9 @@ let pool: Pool;
 let worker: WorkerRuntime;
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   upstreams = await startFakeUpstreams();
   pool = createPool(database.url, { applicationName: 'worker-push-test', max: 2 });
-  await migrateTestDatabase(pool);
   const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   worker = await startWorker(
     {

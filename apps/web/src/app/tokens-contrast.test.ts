@@ -134,10 +134,12 @@ describe('contraste dos tokens aplicados (WCAG AA)', () => {
     }
     // `info` (azul da Faísca) só serve a links e à bolinha de não lido, sem fundo -soft; o texto de link é medido sobre os fundos do app.
     for (const surface of SURFACES) pairs.push([color('info'), color(surface), `info sobre ${surface}`]);
-    // Selos e chips neutros ("Trabalhando", fila, "Esta sessão"): text-muted sobre surface-hover; o botão de ditado ativo usa text sobre selected.
+    // Selos e chips neutros ("Trabalhando", fila, "Atual" da sessão): text-muted sobre surface-hover; o botão de ditado ativo usa text sobre selected.
     pairs.push([color('text-muted'), color('bg-surface-hover'), 'text-muted sobre bg-surface-hover']);
     pairs.push([color('text'), color('bg-selected'), 'text sobre bg-selected (ditado ativo: ícone e contorno border-fg)']);
     pairs.push([color('action-fg'), color('action'), 'action-fg sobre action (botão primário)']);
+    // Barra inferior do celular: rótulo e ícone das abas inativas sobre o fundo da barra; a ativa é action-fg sobre action (o par acima).
+    pairs.push([color('text-tabbar'), color('bg-tabbar'), 'text-tabbar sobre bg-tabbar']);
     expectAbove(TEXT_AA, pairs);
   });
 

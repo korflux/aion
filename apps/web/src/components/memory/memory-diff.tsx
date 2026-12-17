@@ -23,7 +23,7 @@ const LINE_STYLE: Record<DiffLine['kind'], { prefix: string; srLabel: string; ro
  */
 export function MemoryDiff({ lines, label }: { lines: readonly DiffLine[]; label: string }) {
   return (
-    <ul aria-label={label} className="overflow-hidden rounded-sm font-mono text-[13px]/5">
+    <ul aria-label={label} className="overflow-hidden rounded-md font-mono text-[13px]/5">
       {lines.map((line, index) => {
         const style = LINE_STYLE[line.kind];
         return (

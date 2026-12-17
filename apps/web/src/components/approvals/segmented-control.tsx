@@ -60,7 +60,7 @@ export function SegmentedControl<T extends string>({ label, options, value, onCh
             onClick={() => onChange(option.value)}
             onKeyDown={(event) => onKeyDown(event, index)}
             className={cn(
-              'h-8 flex-1 whitespace-nowrap rounded-sm px-3 text-sm font-medium transition-colors disabled:opacity-60 max-md:h-10 md:flex-none',
+              'h-8 flex-1 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors disabled:opacity-60 max-md:h-10 md:flex-none',
               checked ? cn('bg-selected', ACTIVE_TEXT[option.value] ?? 'text-fg') : 'text-muted hover:bg-surface-hover hover:text-fg',
             )}
           >

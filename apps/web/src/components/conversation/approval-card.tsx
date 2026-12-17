@@ -2,7 +2,9 @@
 
 // Cartão de aprovação na conversa (F9; design "Cartão de sistema: Aprovação pendente / respondida"). Pendente: cartão neutro (phase 18, sem borda colorida; o tom `warning` pinta só o título), a
 // ação legível e o app, os parâmetros resumidos, o tempo que falta e três respostas, todas com TEXTO (a ação é crítica e ambígua):
-// "Permitir uma vez" (primário), "Negar" (secundário) e o menu com "Sempre permitir" e "Negar sempre" (estas gravam a regra no agente).
+// "Permitir uma vez" (primário), "Negar" (secundário) e o menu com "Sempre permitir" e "Negar sempre" (estas gravam a regra no agente). No celular (M6 do plano do celular)
+// "Permitir uma vez" ocupa a largura que sobra ao lado de "Negar" (botões densos com toque de 44), e "Sempre permitir" e "Negar sempre" ficam numa folha que sobe
+// de baixo, em linhas de folha (`SheetOption`, "Negar sempre" em perigo), com o que cada uma faz.
 // Respondida, expirada ou cancelada: colapsa numa linha com o selo do estado.
 // Conta do conector (phase 13, A9): quando a ação executa numa conta, o cartão a mostra ao lado da ação (`accountLabel`, nome do dono ou rótulo automático), pendente e respondido.
 // Título do doc (decisão 23, A35, phase 14): a exclusão de doc mostra "Doc: <título>" ao lado da ação, pendente e respondido, vindo do impacto que o servidor gravou no cartão (`impact.kind` =
@@ -23,7 +25,7 @@ import {
   type ApprovalStatus,
   type Bot,
 } from '@aion/shared';
-import { ChevronDown, ShieldCheck } from 'lucide-react';
+import { Check, ChevronDown, Hand, MoreHorizontal, ShieldCheck, X } from 'lucide-react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { formatExpiry } from '@/components/approvals/approvals-state';
@@ -31,6 +33,7 @@ import { respondApproval } from '@/components/approvals/approvals-api';
 import { notifyApprovalsChanged } from '@/components/approvals/pending-approvals';
 import { StatusBadge, type BadgeTone } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
+import { BottomSheet, BottomSheetContent, SheetHeader, SheetOption, SheetOptions } from '@/components/ui/bottom-sheet';
 import { Menu, MenuContent, MenuItem, MenuTrigger } from '@/components/ui/menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
@@ -100,6 +103,7 @@ export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot }
   const { csrfToken } = useSession();
   const now = useNow(30_000);
   const [busy, setBusy] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
   /** Resultado da própria resposta (ou expiração descoberta ao responder), antes de o evento do SSE chegar. */
   const [local, setLocal] = useState<ApprovalOutcome | null>(null);
 
@@ -154,17 +158,32 @@ export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot }
       faiscaState="waiting"
       actions={
         <>
-          <Button variant="primary" size="sm" disabled={busy} onClick={() => void respond('allow_once')}>
+          {/* Celular (catálogo, "Aprovação"): "Permitir uma vez" divide a linha, "Negar" em perigo com o X e "⋯" abre a folha com as regras. */}
+          <Button variant="primary" size="sm" className="max-md:flex-1" disabled={busy} onClick={() => void respond('allow_once')}>
+            <Check className="size-4 md:hidden" strokeWidth={2} aria-hidden />
             Permitir uma vez
           </Button>
-          <Button variant="secondary" size="sm" disabled={busy} onClick={() => void respond('deny')}>
+          <Button variant="secondary" size="sm" className="max-md:border-danger/40 max-md:text-danger" disabled={busy} onClick={() => void respond('deny')}>
+            <X className="size-4 md:hidden" strokeWidth={2} aria-hidden />
             Negar
           </Button>
+          <Button variant="secondary" size="icon" className="shrink-0 md:hidden" aria-label="Mais opções de resposta" aria-haspopup="dialog" disabled={busy} onClick={() => setSheetOpen(true)}>
+            <MoreHorizontal className="size-4" strokeWidth={1.5} aria-hidden />
+          </Button>
+          <BottomSheet open={sheetOpen} onOpenChange={setSheetOpen}>
+            <BottomSheetContent title="Mais opções de resposta">
+              <SheetHeader title={card.actionLabel} description={`As duas opções gravam uma regra para ${bot.name}, que vale para as próximas vezes desta ação.`} />
+              <SheetOptions>
+                <SheetOption icon={<ShieldCheck strokeWidth={1.5} />} label="Sempre permitir" disabled={busy} onClick={() => { setSheetOpen(false); void respond('allow_always'); }} />
+                <SheetOption icon={<Hand strokeWidth={1.5} />} label="Negar sempre" danger disabled={busy} onClick={() => { setSheetOpen(false); void respond('deny_always'); }} />
+              </SheetOptions>
+            </BottomSheetContent>
+          </BottomSheet>
           <Menu>
             <Tooltip>
               <TooltipTrigger asChild>
                 <MenuTrigger asChild>
-                  <Button variant="secondary" size="icon" aria-label="Mais opções de resposta" disabled={busy}>
+                  <Button variant="secondary" size="icon" className="max-md:hidden" aria-label="Mais opções de resposta" disabled={busy}>
                     <ChevronDown className="size-4" strokeWidth={1.5} aria-hidden />
                   </Button>
                 </MenuTrigger>
@@ -186,7 +205,7 @@ export function ApprovalCardView({ card, bot }: { card: ApprovalCard; bot: Bot }
         <AccountNote label={card.accountLabel} />
       </div>
       {tableAction ? <><p className="mt-2 whitespace-pre-wrap break-words text-sm">Tabela: {tableImpact?.tableName ?? 'Tabela indisponível'}{tableImpact?.columnName ? ` · Coluna: ${tableImpact.columnName}` : ''}</p><p className="mt-1 text-sm">{tableImpact?.recordCount ?? 0} registro(s) afetado(s). Esta ação não pode ser desfeita.</p><p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {tableAction.label.toLocaleLowerCase('pt-BR')} para este agente, nas tabelas às quais ele tenha acesso. A regra do agente prevalece sobre a global. Não concede acesso a outras tabelas.</p></> : docImpact ? <><p className="mt-2 text-sm">Esta ação não pode ser desfeita.</p><p className="mt-2 text-xs text-muted">Sempre permitir cria uma regra de {DOC_ACTIONS.delete.label.toLocaleLowerCase('pt-BR')} para este agente, nos docs aos quais ele tenha acesso. A regra do agente prevalece sobre a global. Não concede acesso a outros docs.</p></> : <><p className="font-mono text-[13px]/5 text-subtle [overflow-wrap:anywhere]">{card.action}</p><Params params={card.params} omitted={card.omitted} /></>}
-      <p className="mt-2 text-xs text-subtle">{formatExpiry(card.expiresAt, now)}</p>
+      <p className="mt-2 text-xs text-subtle max-md:text-warning">{formatExpiry(card.expiresAt, now)}</p>
     </SystemCard>
   );
 }

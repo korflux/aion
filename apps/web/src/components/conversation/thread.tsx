@@ -25,6 +25,9 @@
 // Complemento (phase 4, F5): os pendentes da execução ativa aparecem como bolhas "Complemento · aguardando" com "Cancelar" no fim (depois do
 // atividades em curso e antes da fila), e a mensagem já lida leva a legenda "complemento" acima da bolha do dono.
 //
+// Mensagem que não saiu (catálogo, "Conversa: falha ao enviar"; CONV-03): a falha de rede ao enviar deixa a mensagem no fim da lista, esmaecida, com o motivo e
+// "Tentar de novo" (`FailedBubble`; o estado é de `useConversation`, só no cliente).
+//
 // Arquivos gerados pelo Python (phase 4, F10): os anexos das atividades `run_python` aparecem sob a resposta da execução, antes da barra de ações
 // (`GeneratedFiles`; o lugar é decidido por `generatedFilesOf`).
 //
@@ -32,7 +35,7 @@
 // (`ArtifactCards`; o lugar e o agrupamento por execução, tipo e id são de `artifactsOf`). A linha é um link para a conversa com `?artefato=`, que abre o painel (`ConversationView`
 // monta o endereço, `artifactLinks` de `useArtifactPanel`, que também marca a linha do artefato aberto).
 import type { Bot, CardView, ComplementView, TextMessageView } from '@aion/shared';
-import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle } from 'lucide-react';
+import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle, Paperclip, TriangleAlert } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { toast } from 'sonner';
 import { ArtifactCards, type ArtifactLinks } from '@/components/artifacts/artifact-card';
@@ -43,13 +46,14 @@ import { readableNameColor } from '@/components/bots/bot-display';
 import { useGaze } from '@/components/mascot/use-gaze';
 import { cn } from '@/lib/cn';
 import { ActivityGroup } from './activity-block';
-import { SystemCard } from './card-frame';
+import { SystemLine } from './card-frame';
 import { activeRunOf, compareIds, queuedRunsOf, type ConversationState } from './conversation-state';
 import { AttachmentList, GeneratedFiles } from './attachment-list';
 import type { ConversationSource } from './conversation-api';
 import { Markdown } from './markdown';
 import { MessageActions } from './message-actions';
 import { OlderZone, type OlderPhase } from './older-zone';
+import type { FailedSend } from './use-conversation';
 import { SystemCardMessage } from './system-card';
 import { answerBarsOf, artifactsOf, buildBlocks, generatedFilesOf, lastVisibleItem, workLinesOf } from './timeline';
 import type { OlderResult } from './use-conversation';
@@ -88,7 +92,8 @@ function UserBubble({ message, highlighted, source }: { message: TextMessageView
       <div
         id={`message-${message.id}`}
         className={cn(
-          'max-w-[88%] whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] md:max-w-[80%]',
+          // Celular (catálogo, "Conversa"): até 85 % da coluna e o canto de baixo à direita menor, apontando para quem escreveu.
+          'max-w-[85%] whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px] md:max-w-[80%]',
           highlighted && 'outline-2 outline-focus',
         )}
       >
@@ -101,6 +106,34 @@ function UserBubble({ message, highlighted, source }: { message: TextMessageView
 }
 
 /**
+ * Mensagem do dono que não chegou ao servidor: a mesma bolha, esmaecida, com os nomes dos arquivos, e abaixo o motivo em `danger` e "Tentar de novo" (catálogo,
+ * "Conversa: falha ao enviar"). Enquanto repete, o botão fica ocupado.
+ */
+function FailedBubble({ failed, onRetry }: { failed: FailedSend; onRetry: (id: string) => void }) {
+  return (
+    <div className="ml-auto flex max-w-[88%] flex-col items-end gap-1 md:max-w-[80%]" data-send="failed">
+      <div className="whitespace-pre-wrap rounded-lg bg-surface px-4 py-2 text-[15px]/6 opacity-70 [overflow-wrap:anywhere] max-md:rounded-br-[6px]">
+        {failed.fileNames.length > 0 ? (
+          <p className="mb-1 flex items-center gap-1 text-[13px] text-muted">
+            <Paperclip className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
+            <span className="min-w-0 truncate">{failed.fileNames.join(', ')}</span>
+          </p>
+        ) : null}
+        {failed.content}
+      </div>
+      <p role="alert" className="flex flex-wrap items-center justify-end gap-x-1.5 text-[13px]/5 text-danger">
+        <TriangleAlert className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
+        <span>Não enviada: {failed.reason}</span>
+        <span aria-hidden>·</span>
+        <button type="button" disabled={failed.retrying} onClick={() => onRetry(failed.id)} className="touch-hit rounded-md font-medium text-info underline-offset-4 hover:underline disabled:opacity-50">
+          {failed.retrying ? 'Enviando…' : 'Tentar de novo'}
+        </button>
+      </p>
+    </div>
+  );
+}
+
+/**
  * Complemento ainda não lido (phase 4, F5; design "Complemento aguardando"): a mesma estrutura da bolha "Na fila", com o selo "Complemento ·
  * aguardando" e "Cancelar" (que devolve o texto e os anexos como rascunho). O selo e o botão quebram para baixo da bolha em tela estreita.
  */
@@ -108,7 +141,7 @@ function PendingComplement({ complement, source, onCancel }: { complement: Compl
   const [cancelling, setCancelling] = useState(false);
   return (
     <div className="ml-auto flex max-w-[88%] animate-[card-in_150ms_var(--ease-out)] flex-col items-end gap-1 md:max-w-[80%]" data-complement="pending">
-      <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere]"><AttachmentList files={complement.attachments} source={source} />{complement.content}</div>
+      <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px]"><AttachmentList files={complement.attachments} source={source} />{complement.content}</div>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <StatusBadge tone="neutral">Complemento · aguardando</StatusBadge>
         <Button
@@ -167,10 +200,16 @@ export interface ThreadProps {
   focusMessageId?: string | null;
   /** Como os cartões de artefato abrem o painel (phase 14, passo 7): o endereço, o artefato aberto e o clique. */
   artifactLinks: ArtifactLinks;
+  /** Mensagens que não saíram por falha de rede, no fim da lista, com "Tentar de novo" (`onRetrySend`). */
+  failedSends?: readonly FailedSend[];
+  onRetrySend?: (id: string) => void;
   ref?: Ref<ThreadHandle>;
 }
 
-export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, focusMessageId = null, artifactLinks, ref, source }: ThreadProps) {
+const NO_FAILED: readonly FailedSend[] = [];
+const NO_RETRY = (): void => undefined;
+
+export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, focusMessageId = null, artifactLinks, failedSends = NO_FAILED, onRetrySend = NO_RETRY, ref, source }: ThreadProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
   const [showPill, setShowPill] = useState(false);
@@ -202,7 +241,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
     return refs ? <ArtifactCards artifacts={refs} links={artifactLinks} /> : null;
   };
   const active = activeRunOf(state);
-  const signature = tailSignature(state);
+  // A mensagem guardada depois de uma falha também é "algo novo no fim": quem estava no fim continua lá e a vê.
+  const signature = `${tailSignature(state)}|${failedSends.map((failed) => failed.id).join(',')}`;
 
   const queued = queuedRunsOf(state);
 
@@ -317,7 +357,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
   const lastBlock = blocks.at(-1);
   const retryableId = lastBlock?.type === 'card' && (lastBlock.message.card.type === 'run_failed' || lastBlock.message.card.type === 'run_limit' && lastBlock.message.card.limit === 'tokens' && !lastBlock.message.card.continuation?.automatic) && state.runs.length === 0 ? lastBlock.key : null;
 
-  const empty = state.items.length === 0 && state.runs.length === 0;
+  const empty = state.items.length === 0 && state.runs.length === 0 && failedSends.length === 0;
 
   // Rolagem única da conversa: o log (`.thread-scroll`) é o ÚNICO contêiner que rola. Ele é `relative` para ser o bloco de referência dos elementos
   // absolutos das mensagens (os `sr-only` das ações, por exemplo); sem isso eles se ancoravam no `.thread-pane`, escapavam do recorte do log e esticavam
@@ -412,18 +452,21 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
 
             {queued.map((run, index) =>
               run.routineName !== null ? (
-                // Execução de rotina esperando a vez: não é uma mensagem do dono, então aparece como cartão e não como bolha.
-                <SystemCard key={run.id} icon={CalendarClock} title={`Tarefa “${run.routineName}”`} actions={<StatusBadge tone="neutral">Na fila</StatusBadge>}>
-                  <p className="text-muted">Aguardando a vez do agente.</p>
-                </SystemCard>
+                // Execução de rotina esperando a vez: não é uma mensagem do dono nem pede decisão, então aparece como linha discreta (catálogo, "Na fila"), não como bolha nem cartão.
+                <SystemLine key={run.id} icon={CalendarClock} title={`Tarefa “${run.routineName}”`} actions={<StatusBadge tone="neutral">Na fila</StatusBadge>}>
+                  Aguardando a vez do agente.
+                </SystemLine>
               ) : (
                 <div key={run.id} className="ml-auto flex max-w-[88%] flex-col items-end gap-1 md:max-w-[80%]">
-                  <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere]"><AttachmentList files={run.attachments ?? []} source={source} />{run.input}</div>
+                  <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px]"><AttachmentList files={run.attachments ?? []} source={source} />{run.input}</div>
                   {active !== null || index > 0 ? <StatusBadge tone="neutral">Na fila</StatusBadge> : null}
                 </div>
               ),
             )}
 
+            {failedSends.map((failed) => (
+              <FailedBubble key={failed.id} failed={failed} onRetry={onRetrySend} />
+            ))}
           </div>
         )}
       </div>

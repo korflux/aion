@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { apiErrorMessage, apiFetch, beginSignOut } from '@/lib/api-client';
 import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
+import { StatusBadge } from '@/components/settings/status-badge';
 
 const sectionTitle = 'mb-2 text-xs font-medium uppercase tracking-wide text-subtle';
 
@@ -111,7 +112,7 @@ export function AccountPanel() {
                   <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
                     <span className="truncate">{item.device}</span>
                     {item.current ? (
-                      <span className="rounded-sm bg-surface-hover px-1.5 py-0.5 text-xs font-medium text-muted">Esta sessão</span>
+                      <StatusBadge tone="neutral">Atual</StatusBadge>
                     ) : null}
                   </p>
                   <p className="text-xs text-muted">Último uso: {formatRelativeTime(item.lastUsedAt, loadedAt)}</p>

@@ -1,17 +1,15 @@
 'use client';
 
-// Linhas da tela Atividades (F15; design "Tela: Atividades"): o cartão compacto de uma aprovação pendente e a linha de uma execução
-// recente. As duas são LINKS para a conversa do agente, já apontando para o cartão (`?mensagem=`): a
-// aprovação NÃO é respondida aqui, para o dono ver o contexto antes de decidir. O botão "Parar" da execução ativa fica FORA do link (um botão dentro de um link é
-// interativo aninhado, inválido e confuso para teclado e leitores de tela).
+// Linha da execução recente em Configurações → Atividade e armazenamento (F15; design "Tela: Atividades"): um LINK para a conversa do agente, já apontando
+// para o cartão (`?mensagem=`). O botão "Parar" da execução ativa fica FORA do link (um botão dentro de um link é interativo aninhado, inválido e confuso para
+// teclado e leitores de tela). As pendências ficam no cartão respondível de `approvals/pending-approval-item.tsx` (Início e tela Aprovações).
 //
 // Faísca (F1 e F7 da phase 5): o avatar é a Faísca de 24 px, na cor do agente, sempre PARADA (uma lista não anima: só o que
 // está em foco se mexe) e no estado da execução da linha, convertido pela função única `mascotStateOfRunStatus`. A Faísca é decorativa: o estado continua dito
-// em texto (o selo "Concluída", "Falhou"... e, nas pendências, a seção "Aguardando você").
-import { RUN_STATUS_LABELS, mascotStateOfRunStatus, type PendingActivity, type RecentActivity, type RunStatus } from '@aion/shared';
+// em texto (o selo "Concluída", "Falhou"...).
+import { RUN_STATUS_LABELS, mascotStateOfRunStatus, type RecentActivity, type RunStatus } from '@aion/shared';
 import { Square } from 'lucide-react';
 import Link from 'next/link';
-import { formatExpiry } from '@/components/approvals/approvals-state';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
@@ -31,34 +29,6 @@ function OwnerName({ owner }: { owner: ActivityOwner }) {
       {ownerName(owner)}
       {owner.bot.archived ? <span className="font-normal text-subtle"> (arquivado)</span> : null}
     </span>
-  );
-}
-
-// ponytail: a linha mostra a ação pelo nome legível (`actionLabel`, "Send Email · Gmail"); o slug do Composio que o design põe ao lado em `code` não está no contrato de
-// atividades, trazê-lo pede um campo novo na API, quando o dono quiser ver o slug sem abrir a conversa.
-/**
- * Aprovação aguardando o dono: agente, ação, a conta do conector (quando a ação tem), o título do doc que a exclusão apagaria (decisão 23, A35: o mesmo do cartão da conversa, pronto do servidor)
- * e quanto falta. O clique abre o cartão da aprovação na conversa.
- */
-export function PendingRow({ item, now }: { item: PendingActivity; now: number }) {
-  return (
-    <li>
-      <Link
-        href={conversationHref(item, item.messageId)}
-        className="flex items-center gap-3 rounded-md border border-warning bg-surface grad-sheen px-3 py-2.5 transition-colors hover:bg-surface-hover"
-      >
-        <OwnerAvatar owner={item} status="waiting_approval" />
-        <span className="min-w-0 flex-1">
-          <OwnerName owner={item} />
-          <span className="block truncate text-[13px]/5 text-muted">{item.actionLabel}</span>
-          {/* Phase 13: a conta do conector em que a ação executaria, como no cartão da conversa; sem conta (tabelas, pendência antiga), nenhuma linha. */}
-          {item.accountLabel === undefined ? null : <span className="block truncate text-xs text-muted">{`Conta: ${item.accountLabel}`}</span>}
-          {/* Decisão 23 (dono, 29/10/2026): o doc que a exclusão pedida apagaria, na linha abaixo da ação, como a conta da phase 13 (no cartão de aprovação ele segue na mesma linha da ação); sem título (conector, tabelas, pendência antiga), nenhuma linha. */}
-          {item.docTitle === undefined ? null : <span className="block truncate text-[13px]/5 text-fg">{`Doc: ${item.docTitle}`}</span>}
-        </span>
-        <span className="shrink-0 text-xs text-muted">{formatExpiry(item.expiresAt, now)}</span>
-      </Link>
-    </li>
   );
 }
 

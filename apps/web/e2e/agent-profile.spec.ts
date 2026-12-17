@@ -58,7 +58,7 @@ async function askApproval(page: Page, headers: Record<string, string>, botId: s
 const profileOf = (page: Page, name: string) => page.getByRole('region', { name: `Perfil de ${name}` });
 const tabsOf = (page: Page, name: string) => page.getByRole('tablist', { name: `Seções do perfil de ${name}` });
 
-test('desktop: o perfil fica ao lado da conversa larga, abre e fecha pelo avatar, tem as quatro abas e responde a aprovação ali mesmo', async ({ page }, testInfo) => {
+test('desktop: o perfil fica ao lado da conversa larga, abre e fecha pelo botão "Perfil" do cabeçalho (WEB-04), tem as quatro abas e responde a aprovação ali mesmo', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await page.setViewportSize({ width: 1440, height: 900 });
   const headers = await prepare(page);
@@ -71,48 +71,52 @@ test('desktop: o perfil fica ao lado da conversa larga, abre e fecha pelo avatar
   await expect(profile.getByRole('heading', { level: 2, name: agent.name })).toBeVisible();
   const tabs = tabsOf(page, agent.name).getByRole('tab');
   await expect(tabs).toHaveCount(4);
-  await expect(tabs.nth(1)).toHaveAccessibleName('Aprovações, aguardando você');
+  // Ordem Alma, Tarefas, Aprovações e Biblioteca, com a Alma aberta de início (M3 do plano do celular, também no desktop).
+  await expect(tabs.nth(2)).toHaveAccessibleName('Aprovações, aguardando você');
 
   // Setas do teclado percorrem as abas e mostram o painel de cada uma.
   await tabs.first().focus();
   await expect(tabs.first()).toHaveAttribute('aria-selected', 'true');
-  await expect(profile.getByRole('region', { name: 'Tarefas programadas' })).toBeVisible();
-  await expect(profile.getByRole('link', { name: 'Nova tarefa programada' })).toHaveAttribute('href', `/bots/${agent.id}/tarefas/nova`);
+  await expect(profile.getByRole('region', { name: 'Alma' })).toBeVisible();
   await page.keyboard.press('ArrowRight');
   await expect(tabs.nth(1)).toBeFocused();
   await expect(tabs.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(profile.getByRole('region', { name: 'Tarefas programadas' })).toBeVisible();
+  await expect(profile.getByRole('link', { name: 'Nova tarefa programada' })).toHaveAttribute('href', `/bots/${agent.id}/tarefas/nova`);
+  await page.keyboard.press('ArrowRight');
+  await expect(tabs.nth(2)).toHaveAttribute('aria-selected', 'true');
   await expect(profile.getByRole('region', { name: 'Aguardando você' })).toBeVisible();
   await page.keyboard.press('ArrowRight');
   await expect(profile.getByRole('region', { name: 'Biblioteca' })).toBeVisible();
   await page.keyboard.press('ArrowRight');
-  await expect(profile.getByRole('region', { name: 'Alma' })).toBeVisible();
-  await page.keyboard.press('ArrowRight');
   await expect(tabs.first(), 'a seta volta à primeira aba').toHaveAttribute('aria-selected', 'true');
+  // Os quatro nomes inteiros no painel de 380 px: cada coluna tem a largura do próprio nome.
+  expect(await tabs.evaluateAll((items) => items.filter((item) => [...item.querySelectorAll('span')].some((span) => span.scrollWidth > span.clientWidth)).map((item) => item.textContent))).toEqual([]);
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'perfil-1440-tarefas');
+  await attachShot(page, testInfo, 'perfil-1440-alma');
 
   // Aprovar no perfil: a pendência some, vai para o histórico e a conversa retoma.
-  await tabs.nth(1).click();
+  await tabs.nth(2).click();
   const waiting = profile.getByRole('region', { name: 'Aguardando você' });
   await expect(waiting.getByRole('listitem')).toHaveCount(1);
   await attachShot(page, testInfo, 'perfil-1440-aprovacoes');
-  await waiting.getByRole('button', { name: 'Aprovar', exact: true }).click();
+  await waiting.getByRole('button', { name: 'Permitir uma vez', exact: true }).click();
   await expect(waiting.getByText('Nada aguardando você.')).toBeVisible();
   await expect(profile.getByRole('region', { name: 'Histórico' }).getByRole('listitem').first()).toBeVisible();
-  await expect(tabs.nth(1)).toHaveAccessibleName('Aprovações');
+  await expect(tabs.nth(2)).toHaveAccessibleName('Aprovações');
   await expect(page.getByRole('region', { name: 'Aprovação pendente' })).toHaveCount(0);
 
-  // Fechar pelo X do painel e reabrir pelo avatar; a escolha fica lembrada ao recarregar.
+  // Fechar pelo X do painel e reabrir pelo botão "Perfil" do cabeçalho; a escolha fica lembrada ao recarregar.
   await profile.getByRole('button', { name: 'Fechar perfil' }).click();
   await expect(profile).toHaveCount(0);
-  const toggle = page.getByRole('button', { name: `Abrir o perfil de ${agent.name}` });
+  const toggle = page.getByRole('button', { name: 'Perfil', exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: agent.name })).toBeVisible();
   await expect(profile).toHaveCount(0);
-  await page.getByRole('button', { name: `Abrir o perfil de ${agent.name}` }).click();
+  await toggle.click();
   await expect(profile).toBeVisible();
-  await expect(page.getByRole('button', { name: `Fechar o perfil de ${agent.name}` })).toHaveAttribute('aria-expanded', 'true');
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
   await expectNoHorizontalScroll(page);
   expect(problems).toEqual([]);
 });
@@ -131,14 +135,66 @@ test('celular (375 px): o avatar abre a tela própria do perfil, com "Voltar" pa
   await expect(profile).toBeVisible();
   await expect(tabsOf(page, agent.name).getByRole('tab')).toHaveCount(4);
   // A engrenagem abre o modal de Configurações sobre o próprio perfil.
-  await expect(page.getByRole('main').getByRole('link', { name: 'Configurações' })).toHaveAttribute('href', `/bots/${agent.id}/perfil?config=`);
+  await expect(page.getByRole('main').getByRole('link', { name: 'Configurações', exact: true })).toHaveAttribute('href', `/bots/${agent.id}/perfil?config=`);
   await expect(profile.getByRole('link', { name: `Editar ${agent.name}` })).toHaveAttribute('href', `/bots/${agent.id}/perfil?config=agentes&agente=${agent.id}`); // o editor é a seção Agentes do modal
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'perfil-375');
 
-  await tabsOf(page, agent.name).getByRole('tab', { name: 'Alma' }).click();
+  // Topo centrado (catálogo do celular, "Perfil do agente"): a Faísca de 72 px com o nome logo abaixo, e a aba aberta mostra o nome ao lado do ícone.
+  const faiscaBox = (await profile.locator('svg.faisca').boundingBox())!;
+  expect([Math.round(faiscaBox.width), Math.round(faiscaBox.height)]).toEqual([72, 72]);
+  const nameBox = (await profile.getByRole('heading', { level: 2, name: agent.name }).boundingBox())!;
+  expect(nameBox.y, 'o nome fica abaixo da Faísca').toBeGreaterThan(faiscaBox.y + faiscaBox.height);
+  await expect(tabsOf(page, agent.name).getByRole('tab', { selected: true })).toContainText('Alma');
+
+  // A Alma é a aba aberta de início (M3); o `?aba=` da folha do perfil abre outra direto.
+  await expect(tabsOf(page, agent.name).getByRole('tab', { name: 'Alma' })).toHaveAttribute('aria-selected', 'true');
   await expect(profile.getByRole('region', { name: 'Alma' })).toBeVisible();
+  await page.goto(`/bots/${agent.id}/perfil?aba=tarefas`);
+  await expect(tabsOf(page, agent.name).getByRole('tab', { name: 'Tarefas' })).toHaveAttribute('aria-selected', 'true');
+  await expect(profile.getByRole('region', { name: 'Tarefas programadas' })).toBeVisible();
+  // "Tarefa" é o botão flutuante do canto, com o mesmo nome acessível do link do desktop.
+  const newTask = profile.getByRole('link', { name: 'Nova tarefa programada' });
+  await expect(newTask).toHaveText('Tarefa', { useInnerText: true });
+  const taskBox = (await newTask.boundingBox())!;
+  expect(taskBox.x + taskBox.width, 'no canto direito').toBeGreaterThan(375 - 24);
+  // A barra inferior aparece no perfil (UI-01 revista): o botão flutua logo acima dela, sem cobri-la.
+  const tabBarBox = (await page.getByRole('navigation', { name: 'Navegação principal' }).boundingBox())!;
+  expect(taskBox.y + taskBox.height, 'acima da barra inferior').toBeLessThanOrEqual(tabBarBox.y);
+  expect(taskBox.y + taskBox.height, 'no rodapé, colado à barra').toBeGreaterThan(tabBarBox.y - 24);
+  // As abas ficam fixas no topo ao rolar a tela própria.
+  const tablistTop = async () => (await tabsOf(page, agent.name).boundingBox())!.y;
+  const before = await tablistTop();
+  // O conteúdo da aba cresce (o fixo só fica preso dentro do perfil) e a tela rola.
+  const pane = profile.getByRole('tabpanel');
+  await pane.evaluate((element) => { element.style.paddingBottom = '2000px'; });
+  await page.getByRole('main').evaluate((element) => { element.scrollTop = 600; });
+  expect(await tablistTop(), 'a barra de abas sobe até o topo e para').toBeLessThan(before);
+  expect(await tablistTop()).toBeGreaterThanOrEqual(0);
+  await pane.evaluate((element) => { element.style.paddingBottom = ''; });
+  await page.getByRole('main').evaluate((element) => { element.scrollTop = 0; });
+
+  // Alma em leitura no celular: o texto e "Editar" no rodapé, que abre o editor.
+  await page.goto(`/bots/${agent.id}/alma`);
+  const soulField = page.getByRole('textbox', { name: `Alma de ${agent.name}`, exact: true });
+  await expect(soulField).toBeHidden();
+  await page.getByRole('button', { name: 'Editar', exact: true }).click();
+  await expect(soulField).toBeVisible();
+  await expect(soulField).toBeFocused();
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'alma-375-editando');
+
+  // Biblioteca: "Novo" flutuante abre a folha com Doc, Tabela e Enviar arquivo.
+  await page.goto(`/bots/${agent.id}/biblioteca`);
+  await expect(page.getByRole('button', { name: 'Novo doc', exact: true })).toBeHidden();
+  await page.getByRole('button', { name: 'Novo', exact: true }).click();
+  const newSheet = page.getByRole('dialog', { name: 'Novo na Biblioteca' });
+  for (const name of ['Doc', 'Tabela', 'Enviar arquivo']) await expect(newSheet.getByRole('button', { name, exact: true })).toBeVisible();
+  await newSheet.getByRole('button', { name: 'Doc', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Novo doc', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto(`/bots/${agent.id}/perfil`);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
 

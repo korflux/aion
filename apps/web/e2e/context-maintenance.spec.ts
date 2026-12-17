@@ -6,7 +6,21 @@ import type { ContextState, ContextUsageCounts, ConversationSnapshot, DataTable 
 import { randomUUID } from 'node:crypto';
 import type { Locator, Page } from '@playwright/test';
 import { tableMarker } from '../../../packages/core/src/testing/fake-upstreams';
-import { apiHeaders, apiLogin, attachShot, ensureCredential, expect, expectNoA11yViolations, expectNoHorizontalScroll, ORIGIN, test, uniqueBotName, watchPage } from './support/fixtures';
+import {
+  apiHeaders,
+  apiLogin,
+  attachShot,
+  chooseHomeTarget,
+  ensureCredential,
+  expect,
+  expectNoA11yViolations,
+  expectNoHorizontalScroll,
+  homeField,
+  ORIGIN,
+  test,
+  uniqueBotName,
+  watchPage,
+} from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -27,10 +41,31 @@ function contextFixture(): ContextState {
   };
 }
 
-/** Abre o painel pela bola de contexto e devolve o dropdown. */
-async function openPanel(page: Page) {
-  await page.getByRole('button', { name: /^Contexto:/ }).click();
-  return page.getByRole('dialog', { name: 'Contexto', exact: true });
+/** Celular (abaixo de 768 px; catálogo, "Contexto e compactar"): a bola não fica no composer, o contexto abre pela folha do "+". */
+const isMobile = (page: Page) => (page.viewportSize()?.width ?? 1280) < 768;
+const PLUS = 'Anexar, ditar e ajustes';
+
+/**
+ * O gatilho do contexto com o nome dado ("Contexto: ≈ 82%"): a bola no desktop; no celular, a linha "Contexto" da folha do "+", que leva o mesmo nome (a folha
+ * é aberta antes).
+ */
+async function contextTrigger(page: Page, name: string | RegExp) {
+  const options = typeof name === 'string' ? { name, exact: true } : { name };
+  if (!isMobile(page)) return page.getByRole('button', options);
+  await page.getByRole('button', { name: PLUS, exact: true }).click();
+  return page.getByRole('dialog', { name: 'Na mensagem', exact: true }).getByRole('button', options);
+}
+
+/** Para onde o foco volta quando o painel fecha: a bola no desktop, o "+" no celular (a linha da folha que o abriu já saiu da tela). */
+const panelReturn = (page: Page, name: string) => page.getByRole('button', { name: isMobile(page) ? PLUS : name, exact: true });
+
+/** Abre o painel (o dropdown no desktop, a folha no celular) pelo gatilho de nome `name` e o devolve. */
+async function openPanel(page: Page, name: string | RegExp = /^Contexto:/) {
+  await (await contextTrigger(page, name)).click();
+  // No celular a folha do contexto só abre depois que a do "+" fecha: espera ela aparecer, para uma checagem de ausência ou um Esc não rodarem antes.
+  const panel = page.getByRole('dialog', { name: 'Contexto', exact: true });
+  await expect(panel).toBeVisible();
+  return panel;
 }
 
 /** Cria o bot do cenário (nome exclusivo da repetição) e devolve o id. */
@@ -56,12 +91,10 @@ test('abertura abre o painel sem aviso de capacidade, sem gravar nada na convers
   const problems = watchPage(page);
   page.on('request', (request) => { if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith(`/api/bots/${bot.id}`)) writes.push(`${request.method()} ${new URL(request.url()).pathname}`); });
   await page.goto('/');
-  await page.getByLabel('Para', { exact: true }).selectOption(bot.id);
+  await chooseHomeTarget(page, { name: uniqueBotName('Abertura T4') });
   for (const width of [1440, 390, 360]) {
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
-    const trigger = page.getByRole('button', { name: 'Contexto: Ainda não calculado', exact: true });
-    await trigger.click();
-    const panel = page.getByRole('dialog', { name: 'Contexto', exact: true });
+    const panel = await openPanel(page, 'Contexto: Ainda não calculado');
     // Modelo sem capacidade confirmada (glm-5.1) usa a janela escolhida pelo dono: nenhum aviso de teto provisório.
     await expect(panel.getByText('Ainda não calculado', { exact: true })).toBeVisible();
     await expect(panel.getByText(/provisório|provisoriamente|não confirmada/i)).toHaveCount(0);
@@ -73,9 +106,9 @@ test('abertura abre o painel sem aviso de capacidade, sem gravar nada na convers
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, `phase8-t4-abertura-${width}`);
     await page.keyboard.press('Escape');
-    await expect(trigger).toBeFocused();
+    await expect(panelReturn(page, 'Contexto: Ainda não calculado')).toBeFocused();
   }
-  await expect(page.getByRole('textbox', { name: 'Pergunte ao Aion', exact: true })).toBeEnabled();
+  await expect(homeField(page, uniqueBotName('Abertura T4'))).toBeEnabled();
   expect(writes).toEqual([]);
   expect(problems).toEqual([]);
 });
@@ -94,9 +127,7 @@ test('painel mostra "Compactar agora" sem elisão e distingue estimativa, stale,
   for (const width of [1280, 390, 360]) {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
     await page.goto(`/bots/${bot.id}`);
-    const trigger = page.getByRole('button', { name: 'Contexto: ≈ 82%', exact: true });
-    await trigger.click();
-    const panel = page.getByRole('dialog', { name: 'Contexto', exact: true });
+    const panel = await openPanel(page, 'Contexto: ≈ 82%');
     // Só o percentual de uso da janela; números absolutos saíram por confundirem (o orçamento de entrada é menor que a janela escolhida).
     await expect(panel.getByRole('meter', { name: 'Uso da janela', exact: true })).toHaveAttribute('aria-valuenow', '82');
     await expect(panel.getByText('82% da janela', { exact: true })).toBeVisible();
@@ -110,13 +141,12 @@ test('painel mostra "Compactar agora" sem elisão e distingue estimativa, stale,
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, `phase9-t6-painel-${width}`);
     await page.keyboard.press('Escape');
-    await expect(trigger).toBeFocused();
+    await expect(panelReturn(page, 'Contexto: ≈ 82%')).toBeFocused();
   }
   // Desatualizado com aprovação pendente: o botão fica desabilitado e o motivo aparece na dica (invólucro focável).
   state = { ...state, measurement: { ...state.measurement!, stale: true }, eligibility: { enabled: false, reason: 'Há uma aprovação pendente nesta conversa.' } };
   await page.reload();
-  await page.getByRole('button', { name: 'Contexto: Desatualizado', exact: true }).click();
-  let panel = page.getByRole('dialog', { name: 'Contexto', exact: true });
+  let panel = await openPanel(page, 'Contexto: Desatualizado');
   await expect(panel.getByText('Desatualizado desde a última medição.')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Compactar agora', exact: true })).toBeDisabled();
   await panel.getByRole('button', { name: 'Compactar agora', exact: true }).locator('..').hover();
@@ -183,9 +213,14 @@ test('gestos enviam revisão/UUID, mostram "Compactando…", cancelamento, falha
   await expect(compact()).toBeDisabled();
   await expect(panel.getByRole('button', { name: 'Cancelar compactação', exact: true })).toBeVisible();
   expect(requests).toHaveLength(1);
-  // Prova visual (design): botão, "Compactando…" com loader na bola e cancelar, em 1280 e 390 px.
+  // Prova visual (design): botão, "Compactando…" com loader na bola e cancelar, em 1280 e 390 px (no celular, na folha aberta pelo "+").
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
+    if (isMobile(page)) {
+      await page.keyboard.press('Escape');
+      panel = await openPanel(page);
+      await expect(panel.getByRole('status')).toHaveText('Compactando…');
+    }
     await panel.getByRole('status').scrollIntoViewIfNeeded();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
@@ -250,9 +285,7 @@ test('aviso da compactação automática é discreto: só conversa resumida e tr
   // 15.840 de 22.000 = 72%; o rótulo da bola acrescenta "compactado" e o painel diz o que mudou.
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 1280 ? 800 : 844 });
-    const trigger = page.getByRole('button', { name: 'Contexto: ≈ 72% · compactado', exact: true });
-    await trigger.click();
-    const panel = page.getByRole('dialog', { name: 'Contexto', exact: true });
+    const panel = await openPanel(page, 'Contexto: ≈ 72% · compactado');
     await expect(panel.getByText('Contexto compactado automaticamente: conversa antiga resumida.', { exact: true })).toBeVisible();
     await expect(panel.getByText(/resultados antigos reduzidos/)).toHaveCount(0);
     await expect(panel.getByRole('alert')).toHaveCount(0);
@@ -260,7 +293,7 @@ test('aviso da compactação automática é discreto: só conversa resumida e tr
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, `phase9-t6-aviso-automatico-${width}`);
     await page.keyboard.press('Escape');
-    await expect(trigger).toBeFocused();
+    await expect(panelReturn(page, 'Contexto: ≈ 72% · compactado')).toBeFocused();
   }
   // Com o colapso de último recurso, os dois estados aparecem juntos; a elisão (campo morto do contrato) nunca acende o aviso.
   state = { ...state, measurement: { ...state.measurement!, compaction: compaction(true, true) } };
@@ -272,7 +305,8 @@ test('aviso da compactação automática é discreto: só conversa resumida e tr
   await page.reload();
   panel = await openPanel(page);
   await expect(panel.getByText(/automaticamente/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Contexto: ≈ 72%', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(await contextTrigger(page, 'Contexto: ≈ 72%')).toBeVisible();
   expect(problems).toEqual([]);
 });
 

@@ -29,6 +29,8 @@ import {
   releaseConnectorAccounts,
   runningAnimations,
   openHomePending,
+  openPendingList,
+  pendingDetail,
   openSettings,
   openWorkLine,
   test,
@@ -67,8 +69,9 @@ test('D7: categoria interna de tabelas permite, nega e sempre permite sem amplia
   await pendingCard(page).getByRole('button', { name: 'Permitir uma vez', exact: true }).click();
   await expect.poll(async () => (await records()).some((row) => row.id === allowed.id)).toBe(false);
   const always = await propose('Sempre permitido'); await pending();
+  // Em 320 px (celular) "Sempre permitir" fica na folha de mais opções (M6), não no menu.
   await pendingCard(page).getByRole('button', { name: 'Mais opções de resposta' }).click();
-  await page.getByRole('menuitem', { name: 'Sempre permitir', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Mais opções de resposta' }).getByRole('button', { name: 'Sempre permitir', exact: true }).click();
   await expect.poll(async () => (await records()).some((row) => row.id === always.id)).toBe(false);
   const rules = await (await page.request.get(`${ORIGIN}/api/bots/${botId}/approval-rules`, { headers })).json();
   expect(rules.rules).toContainEqual(expect.objectContaining({ action: 'aion_table_records_delete', value: 'allow', appName: 'Tabelas do Aion' }));
@@ -219,7 +222,7 @@ test('o cartão pendente mostra a ação e pausa a execução; permitir uma vez 
   await expect(headerBadge(page)).toBeVisible();
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Aguardando aprovação')).toBeVisible();
   await expect(page.getByTestId('approvals-badge')).toHaveText('1');
-  await expect(page.getByRole('link', { name: /^Agentes, 1 pendente/ })).toBeVisible(); // o número de pendentes vai no ícone Agentes (plano "agentes com perfil")
+  await expect(page.getByRole('link', { name: /^Aprovações, 1 pendente$/ })).toBeVisible(); // o número de pendentes vai no ícone Aprovações do trilho (WEB-01)
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-pendente-1440');
 
@@ -262,18 +265,23 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-conta-1440');
 
-  // "Aguardando você" (no Início): a mesma conta na linha da pendência.
-  const waiting = await openHomePending(page);
-  const row = waiting.getByRole('link').filter({ hasText: uniqueBotName('Conta própria') });
+  // "Aguardando você" na tela Aprovações (WEB-06): a mesma conta na linha da pendência e no detalhe do pedido escolhido.
+  const waiting = await openPendingList(page);
+  const row = waiting.getByRole('button').filter({ hasText: uniqueBotName('Conta própria') });
   await expect(row).toContainText('Send Email');
   await expect(row.getByText(accountNote, { exact: true })).toBeVisible();
+  await row.click();
+  await expect(pendingDetail(page)).toContainText(uniqueBotName('Conta própria'));
+  await expect(pendingDetail(page).getByText(accountNote, { exact: true })).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aguardando-conta-1440');
 
-  // 375 px: o cartão e a linha cabem na tela, a conta não sobrepõe o texto nem os botões e não há rolagem horizontal.
+  // 375 px: abaixo de 1024 px a tela Aprovações mostra o cartão com Aprovar e Recusar (M6); o cartão e a linha cabem na tela, a conta não sobrepõe o texto nem os
+  // botões e não há rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
-  await expect(row.getByText(accountNote, { exact: true })).toBeVisible();
-  const rowBox = (await row.getByText(accountNote, { exact: true }).boundingBox())!;
+  const mobileItem = waiting.getByRole('listitem').filter({ hasText: uniqueBotName('Conta própria') }).filter({ has: page.getByRole('button', { name: 'Permitir uma vez', exact: true }) });
+  await expect(mobileItem.getByText(accountNote, { exact: true })).toBeVisible();
+  const rowBox = (await mobileItem.getByText(accountNote, { exact: true }).boundingBox())!;
   expect(rowBox.x, 'a conta da linha começa dentro da tela').toBeGreaterThanOrEqual(0);
   expect(rowBox.x + rowBox.width, 'a conta da linha termina dentro da tela').toBeLessThanOrEqual(375);
   await expectNoHorizontalScroll(page);
@@ -349,18 +357,27 @@ test('negar não executa e o bot decide; "sempre permitir" grava a regra no bot,
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/Encontrei:/)).toHaveCount(2);
   await expect(pendingCard(page)).toHaveCount(0);
 
-  // Editor do bot: a regra própria aparece, muda no controle segmentado (por teclado) e some ao remover.
+  // Editor do bot: a regra própria aparece no seletor (WEB-09), muda pelo menu dele (por teclado) e some com "Usar a global", a última opção.
   await page.goto(`/bots/${trusting}/editar`);
   const section = page.getByRole('region', { name: 'Aprovações do agente' });
   await expect(section.getByText(SEND_EMAIL)).toBeVisible();
-  const group = section.getByRole('radiogroup', { name: 'Regra do agente para Send Email · Gmail' });
-  await expect(group.getByRole('radio', { name: 'Permitir' })).toBeChecked();
-  await group.getByRole('radio', { name: 'Permitir' }).focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(group.getByRole('radio', { name: 'Perguntar' })).toBeChecked();
+  const selector = section.getByRole('button', { name: 'Regra do agente para Send Email · Gmail: Permitir' });
+  await selector.focus();
+  await page.keyboard.press('Enter');
+  const menu = page.getByRole('menu', { name: 'Regra do agente para Send Email · Gmail' });
+  await expect(menu.getByRole('menuitemradio', { name: 'Permitir' })).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('menuitemradio')).toHaveText(['Permitir', 'Perguntar', 'Negar', 'Usar a global']);
+  // Escolha pelo teclado: a seta desce de um item ao outro e Enter escolhe. O ponto de partida é posto no primeiro item, porque ao abrir o foco pode estar nele ou
+  // ainda no menu.
+  await menu.getByRole('menuitemradio', { name: 'Permitir' }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu.getByRole('menuitemradio', { name: 'Perguntar' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByText('Regra de Send Email · Gmail: Perguntar')).toBeVisible();
+  await expect(section.getByRole('button', { name: 'Regra do agente para Send Email · Gmail: Perguntar' })).toBeFocused();
   await expectNoA11yViolations(page);
-  await section.getByRole('button', { name: 'Remover regra de Send Email · Gmail' }).click();
+  await section.getByRole('button', { name: 'Regra do agente para Send Email · Gmail: Perguntar' }).click();
+  await page.getByRole('menuitemradio', { name: 'Usar a global' }).click();
   await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   expect(problems).toEqual([]);
 });
@@ -387,7 +404,7 @@ test('Permissões (Configurações) agrupa as ações por app, mostra os bots co
 
   // As regras globais por ação ficam na seção Permissões do modal de Configurações (a tela /aprovacoes saiu; as pendências estão no Início e no perfil do agente).
   await openSettings(page, 'permissoes');
-  await expect(page.getByText('A regra do agente sempre prevalece. Neutro deixa cada agente decidir.')).toBeVisible();
+  await expect(page.getByText('Regra global por ação. A regra do agente prevalece. "Regra do agente" deixa a decisão com cada agente; o agente sem regra pede a sua aprovação.')).toBeVisible();
   // O título das regras está na mesma coluna do conteúdo (alinhado à esquerda dela), e não na borda do painel.
   const titleBox = await page.getByRole('dialog').getByRole('heading', { name: 'Regras globais', level: 2, exact: true }).boundingBox();
   const searchBox = await page.getByRole('textbox', { name: 'Buscar ação' }).boundingBox();
@@ -410,15 +427,20 @@ test('Permissões (Configurações) agrupa as ações por app, mostra os bots co
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacoes-1440');
 
-  // Controle segmentado: a regra global muda com clique e com as setas; o servidor confirma por toast.
-  const control = row.getByRole('radiogroup', { name: 'Regra global de Send Email · Gmail' });
-  await expect(control.getByRole('radio', { name: 'Neutro' })).toBeChecked();
-  await control.getByRole('radio', { name: 'Negar' }).click();
-  await expect(control.getByRole('radio', { name: 'Negar' })).toBeChecked();
+  // Seletor por ação (WEB-09): a regra global muda pelo menu, com clique e com o teclado; o servidor confirma por toast.
+  const control = (rule: string) => row.getByRole('button', { name: `Regra global de Send Email · Gmail: ${rule}` });
+  await control('Regra do agente').click();
+  const rulesMenu = page.getByRole('menu', { name: 'Regra global de Send Email · Gmail' });
+  await expect(rulesMenu.getByRole('menuitemradio', { name: 'Regra do agente' })).toHaveAttribute('aria-checked', 'true');
+  await rulesMenu.getByRole('menuitemradio', { name: 'Negar' }).click();
+  await expect(control('Negar')).toBeVisible();
   await expect(page.getByText('Regra de Send Email · Gmail: Negar')).toBeVisible();
-  await control.getByRole('radio', { name: 'Negar' }).focus();
-  await page.keyboard.press('ArrowLeft');
-  await expect(control.getByRole('radio', { name: 'Perguntar' })).toBeChecked();
+  await control('Negar').focus();
+  await page.keyboard.press('Enter');
+  await expect(rulesMenu.getByRole('menuitemradio', { name: 'Negar' })).toHaveAttribute('aria-checked', 'true');
+  await rulesMenu.getByRole('menuitemradio', { name: 'Perguntar' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(control('Perguntar')).toBeVisible();
 
   // Busca por nome ou app, sem se importar com maiúsculas.
   await page.getByRole('textbox', { name: 'Buscar ação' }).fill('ISSUE');
@@ -428,12 +450,28 @@ test('Permissões (Configurações) agrupa as ações por app, mostra os bots co
   await expect(page.getByText(/Nenhuma ação encontrada/)).toBeVisible();
   await page.getByRole('textbox', { name: 'Buscar ação' }).fill('');
 
-  // 375 px: o controle vai para a linha de baixo, sem rolagem horizontal.
+  // 375 px (catálogo `cfgPermissoes`): no lugar do seletor do desktop, a linha mostra a regra no selo e abre a escolha numa folha, com uma opção de 48 px
+  // por regra e a atual marcada; sem rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
   await expect(page.getByRole('heading', { name: 'Gmail', level: 3 })).toBeVisible();
+  await expect(row.locator('button[aria-haspopup="menu"]')).toBeHidden();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacoes-375');
+  await row.getByRole('button', { name: 'Regra global de Send Email · Gmail: Perguntar' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Send Email · Gmail' });
+  const choice = sheet.getByRole('radiogroup', { name: 'Regra global de Send Email · Gmail' });
+  await expect(choice.getByRole('radio', { name: 'Perguntar' })).toBeChecked();
+  expect(await choice.getByRole('radio').evaluateAll((radios) => radios.map((radio) => Math.round(radio.getBoundingClientRect().height)))).toEqual([48, 48, 48, 48]);
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'aprovacoes-375-folha');
+  await choice.getByRole('radio', { name: 'Permitir' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByText('Regra de Send Email · Gmail: Permitir')).toBeVisible();
+  // Devolve a regra de antes pela mesma folha (os testes seguintes partem de "Perguntar").
+  await row.getByRole('button', { name: 'Regra global de Send Email · Gmail: Permitir' }).click();
+  await choice.getByRole('radio', { name: 'Perguntar' }).click();
+  await expect(row.getByRole('button', { name: 'Regra global de Send Email · Gmail: Perguntar' })).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -445,18 +483,20 @@ test('Permissões (Configurações) já lista as ações que nenhum bot usou e a
   // Nenhum teste deste projeto usa GMAIL_FETCH_EMAILS: a ação só consta porque o catálogo do Composio é registrado ao abrir a tela.
   const row = page.getByRole('listitem').filter({ hasText: 'GMAIL_FETCH_EMAILS' });
   await expect(row).toContainText('Fetch Emails · Gmail');
-  const control = row.getByRole('radiogroup', { name: 'Regra global de Fetch Emails · Gmail' });
-  await expect(control.getByRole('radio', { name: 'Neutro' })).toBeChecked();
+  const control = (rule: string) => row.getByRole('button', { name: `Regra global de Fetch Emails · Gmail: ${rule}` });
+  await expect(control('Regra do agente')).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacoes-catalogo-1440');
 
   // Definir a regra antes do primeiro uso: o servidor confirma por toast e a regra sobrevive a reabrir a tela.
-  await control.getByRole('radio', { name: 'Permitir' }).click();
+  await control('Regra do agente').click();
+  await page.getByRole('menuitemradio', { name: 'Permitir' }).click();
   await expect(page.getByText('Regra de Fetch Emails · Gmail: Permitir')).toBeVisible();
   await page.reload();
-  await expect(control.getByRole('radio', { name: 'Permitir' })).toBeChecked();
-  await control.getByRole('radio', { name: 'Neutro' }).click(); // devolve ao estado de partida dos demais testes
-  await expect(page.getByText('Regra de Fetch Emails · Gmail: Neutro')).toBeVisible();
+  await expect(control('Permitir')).toBeVisible();
+  await control('Permitir').click();
+  await page.getByRole('menuitemradio', { name: 'Regra do agente' }).click(); // devolve ao estado de partida dos demais testes
+  await expect(page.getByText('Regra de Fetch Emails · Gmail: Regra do agente')).toBeVisible();
   expect(problems).toEqual([]);
 });
 
@@ -527,17 +567,21 @@ test('o badge conta as pendências de todos os bots e o cartão cabe em 375 px',
   // /bots abre a conversa de um bot: espera ela aparecer (com os cartões já entrando) antes do axe.
   await expect(page.getByRole('log', { name: 'Conversa' })).toBeVisible();
   await expect(page.getByTestId('approvals-badge')).toHaveText('3');
-  await expect(page.getByRole('link', { name: /^Agentes, 3 pendentes/ })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^Aprovações, 3 pendentes$/ })).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'badge-3-pendencias-1440');
 
-  // Início: "Aguardando você" com as 3 pendências (uma por bot; as duas além da primeira por "Ver todas"); cada item abre a conversa do bot já no cartão.
-  const waiting = await openHomePending(page);
-  await expect(waiting.getByRole('list').getByRole('link')).toHaveCount(3);
-  for (const name of ['Um', 'Dois', 'Três']) await expect(waiting.getByRole('link').filter({ hasText: uniqueBotName(name) })).toContainText('Send Email');
+  // Tela Aprovações: "Aguardando você" com as 3 pendências (uma por bot), e o Início com a primeira e "Ver todas (3)"; o detalhe de cada uma abre a conversa do bot
+  // já no cartão.
+  await expect((await openHomePending(page)).getByRole('link', { name: 'Ver todas (3)' })).toHaveAttribute('href', '/pendencias');
+  const waiting = await openPendingList(page);
+  await expect(waiting.getByRole('button')).toHaveCount(3);
+  for (const name of ['Um', 'Dois', 'Três']) await expect(waiting.getByRole('button').filter({ hasText: uniqueBotName(name) })).toContainText('Send Email');
   await expectNoA11yViolations(page);
-  await attachShot(page, testInfo, 'inicio-aguardando-3-1440');
-  await waiting.getByRole('link').filter({ hasText: uniqueBotName('Dois') }).click();
+  await attachShot(page, testInfo, 'aprovacoes-aguardando-3-1440');
+  await waiting.getByRole('button').filter({ hasText: uniqueBotName('Dois') }).click();
+  await expect(pendingDetail(page)).toContainText(uniqueBotName('Dois'));
+  await pendingDetail(page).getByRole('link', { name: 'Abrir na conversa' }).click();
   await expect(page).toHaveURL(new RegExp(`/bots/${bots[1]}\\?mensagem=\\d+$`));
   const cardMessage = new URL(page.url()).searchParams.get('mensagem') ?? '';
   await expect(page.locator(`#message-${cardMessage}`).getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
@@ -564,6 +608,25 @@ test('o badge conta as pendências de todos os bots e o cartão cabe em 375 px',
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-pendente-375');
+
+  // Aba Aprovações da barra inferior (M1, M8): as pendências dos três agentes, cada uma com o agente, Aprovar, Recusar e o caminho para o cartão; o número na barra.
+  await page.goto('/pendencias');
+  const bar = page.getByRole('navigation', { name: 'Navegação principal' });
+  await expect(bar.getByRole('link', { name: /^Aprovações, 3 pendentes/ })).toHaveAttribute('aria-current', 'page');
+  await expect(bar.getByTestId('tabbar-approvals-badge')).toHaveText('3');
+  const tabList = page.getByRole('list', { name: 'Aguardando você' });
+  await expect(tabList.getByRole('listitem')).toHaveCount(3);
+  for (const name of ['Um', 'Dois', 'Três']) {
+    // O nome exato do agente: "Um" também casaria com "Permitir uma vez" num filtro de trecho.
+    const item = tabList.getByRole('listitem').filter({ has: page.getByText(uniqueBotName(name), { exact: true }) });
+    await expect(item).toContainText('Send Email');
+    await expect(item.getByRole('button', { name: 'Permitir uma vez' })).toBeVisible();
+    await expect(item.getByRole('button', { name: 'Negar' })).toBeVisible();
+  }
+  await expect(tabList.getByRole('listitem').filter({ hasText: uniqueBotName('Dois') }).getByRole('link', { name: 'Ver na conversa' })).toHaveAttribute('href', new RegExp(`^/bots/${bots[1]}\\?mensagem=\\d+$`));
+  await expectNoHorizontalScroll(page);
+  await expectNoA11yViolations(page);
+  await attachShot(page, testInfo, 'aba-aprovacoes-375');
 
   // Limpeza: encerra as pendências (nenhuma fica para os outros specs) e o badge some.
   const headers = await apiHeaders(page);
@@ -674,13 +737,14 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
 
   // Permissões (Configurações): o total de ações conhecidas é o das linhas da lista; o lote vale para todas, mesmo com a busca filtrando.
   await openSettings(page, 'permissoes');
-  const rows = page.getByRole('radiogroup', { name: /^Regra global de / });
+  // Um seletor por ação (WEB-09): o nome é "Regra global de <ação>: <regra atual>".
+  const rows = page.getByRole('button', { name: /^Regra global de .+: / });
   await expect(rows.first()).toBeVisible();
   const total = await rows.count();
   expect(total, 'o catálogo do Composio falso traz mais de uma ação').toBeGreaterThan(1);
   const group = page.getByRole('group', { name: 'Todas as ações' });
-  const checked = (name: string) => page.getByRole('radio', { name, checked: true });
-  await expect(group.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Neutro tudo']);
+  const checked = (name: string) => page.getByRole('button', { name: new RegExp(`^Regra global de .+: ${name}$`) });
+  await expect(group.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Regra do agente em tudo']);
 
   await page.getByRole('textbox', { name: 'Buscar ação' }).fill('ISSUE'); // só uma parte da lista aparece
   await expect(rows).not.toHaveCount(total);
@@ -688,7 +752,7 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
   await expect(page.getByText(`Regra de todas as ${total} ações: Negar`)).toBeVisible();
   await page.getByRole('textbox', { name: 'Buscar ação' }).fill('');
   await expect(rows).toHaveCount(total);
-  await expect(page.getByRole('radio', { name: 'Negar', checked: true })).toHaveCount(total); // inclusive as que a busca escondia
+  await expect(checked('Negar')).toHaveCount(total); // inclusive as que a busca escondia
 
   // "Permitir tudo" pede confirmação: o foco inicial é "Cancelar", e cancelar não altera nada.
   await group.getByRole('button', { name: 'Permitir tudo' }).click();
@@ -700,52 +764,58 @@ test('"tudo" (F12, T18): Aprovações e o editor do bot aplicam a regra a TODAS 
   await attachShot(page, testInfo, 'aprovacoes-permitir-tudo-confirmacao-1440');
   await dialog.getByRole('button', { name: 'Cancelar' }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole('radio', { name: 'Negar', checked: true })).toHaveCount(total);
+  await expect(checked('Negar')).toHaveCount(total);
   await group.getByRole('button', { name: 'Permitir tudo' }).click();
   await dialog.getByRole('button', { name: 'Permitir tudo' }).click();
   await expect(page.getByText(`Regra de todas as ${total} ações: Permitir`)).toBeVisible();
-  await expect(page.getByRole('radio', { name: 'Permitir', checked: true })).toHaveCount(total);
+  await expect(checked('Permitir')).toHaveCount(total);
   await attachShot(page, testInfo, 'aprovacoes-tudo-1440');
   await group.getByRole('button', { name: 'Perguntar tudo' }).click();
-  await expect(page.getByRole('radio', { name: 'Perguntar', checked: true })).toHaveCount(total);
-  await group.getByRole('button', { name: 'Neutro tudo' }).click();
-  await expect(page.getByRole('radio', { name: 'Neutro', checked: true })).toHaveCount(total); // deixa tudo neutro para os outros testes
+  await expect(checked('Perguntar')).toHaveCount(total);
+  await group.getByRole('button', { name: 'Regra do agente em tudo' }).click();
+  await expect(checked('Regra do agente')).toHaveCount(total); // deixa tudo neutro para os outros testes
   await page.reload();
-  await expect(checked('Neutro')).toHaveCount(total); // o servidor guardou
+  await expect(checked('Regra do agente')).toHaveCount(total); // o servidor guardou
 
-  // Editor do bot: sem regra nenhuma o lote cria a regra própria em TODAS as ações, que a lista passa a mostrar; "Neutro tudo" remove todas.
+  // Editor do bot: sem regra nenhuma o lote cria a regra própria em TODAS as ações, que a lista passa a mostrar; "Usar a global em tudo" remove todas.
   await page.goto(`/bots/${botId}/editar`);
   const section = page.getByRole('region', { name: 'Aprovações do agente' });
   await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   const botGroup = section.getByRole('group', { name: 'Todas as ações' });
-  await expect(botGroup.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Neutro tudo']);
-  const botRows = section.getByRole('radiogroup', { name: /^Regra do agente para / });
+  await expect(botGroup.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Usar a global em tudo']);
+  const botRows = section.getByRole('button', { name: /^Regra do agente para .+: / });
+  const botChecked = (name: string) => section.getByRole('button', { name: new RegExp(`^Regra do agente para .+: ${name}$`) });
   await botGroup.getByRole('button', { name: 'Perguntar tudo' }).click();
   await expect(page.getByText('Regra de todas as ações: Perguntar')).toBeVisible();
   await expect(botRows).toHaveCount(total);
-  await expect(section.getByRole('radio', { name: 'Perguntar', checked: true })).toHaveCount(total);
+  await expect(botChecked('Perguntar')).toHaveCount(total);
   await botGroup.getByRole('button', { name: 'Permitir tudo' }).click();
   await expect(page.getByRole('dialog', { name: 'Permitir tudo?' })).toContainText('Este agente passa a executar todas as ações conhecidas sem pedir aprovação');
   await page.getByRole('dialog', { name: 'Permitir tudo?' }).getByRole('button', { name: 'Permitir tudo' }).click();
-  await expect(section.getByRole('radio', { name: 'Permitir', checked: true })).toHaveCount(total);
+  await expect(botChecked('Permitir')).toHaveCount(total);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'editor-bot-tudo-1440');
-  // Permissões mostra o bot com regra própria em todas as ações (e a Faísca dele), e o "Neutro tudo" do bot as remove.
+  // Permissões mostra o bot com regra própria em todas as ações (e a Faísca dele), e o "Usar a global em tudo" do bot as remove.
   await openSettings(page, 'permissoes');
   await expect(page.getByText('Regra própria em:')).toHaveCount(total);
   await page.goto(`/bots/${botId}/editar`);
-  await section.getByRole('button', { name: 'Neutro tudo' }).click();
+  await section.getByRole('button', { name: 'Usar a global em tudo' }).click();
   await expect(page.getByText('Regras do agente removidas: vale a global')).toBeVisible();
   await expect(section.getByText('Este agente segue as regras globais.')).toBeVisible();
   await expect(botRows).toHaveCount(0);
 
-  // 375 px: os quatro botões em duas colunas, sem rolagem horizontal, com área de toque de 40 px.
+  // 375 px: os quatro rótulos não cabem lado a lado, então um botão abre a folha com as quatro opções de 48 px; sem rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
   await expectNoHorizontalScroll(page);
-  const heights = await section.getByRole('group', { name: 'Todas as ações' }).getByRole('button').evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().height)));
-  expect(heights).toEqual([40, 40, 40, 40]);
+  await section.getByRole('group', { name: 'Todas as ações' }).getByRole('button', { name: 'Aplicar uma regra a todas' }).click();
+  const bulkSheet = page.getByRole('dialog', { name: 'Todas as ações' });
+  await expect(bulkSheet.getByRole('button')).toHaveText(['Permitir tudo', 'Perguntar tudo', 'Negar tudo', 'Usar a global em tudo']);
+  const heights = await bulkSheet.getByRole('button').evaluateAll((buttons) => buttons.map((button) => Math.round(button.getBoundingClientRect().height)));
+  expect(heights).toEqual([48, 48, 48, 48]);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'editor-bot-tudo-375');
+  await page.keyboard.press('Escape');
+  await expect(bulkSheet).toHaveCount(0);
   await openSettings(page, 'permissoes');
   await expect(page.getByRole('group', { name: 'Todas as ações' })).toBeVisible();
   await expectNoHorizontalScroll(page);

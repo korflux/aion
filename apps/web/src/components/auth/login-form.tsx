@@ -66,13 +66,14 @@ export function LoginForm({ next }: { next: string }) {
   }
 
   return (
-    <main className="grid min-h-dvh place-items-center px-4 py-8">
-      <div className="w-full max-w-[360px]">
+    // No celular a Faísca e a marca ficam no topo e o formulário desce para a metade de baixo, perto do polegar (passo 7 do plano do celular).
+    <main className="grid min-h-dvh place-items-center px-4 py-8 max-md:flex max-md:flex-col max-md:items-stretch max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
+      <div className="w-full max-w-[360px] max-md:mx-auto max-md:flex max-md:flex-1 max-md:flex-col max-md:pt-[8dvh]">
         <LoginFaisca />
         <h1 className="mb-6 flex justify-center">
           <Logo height={36} />
         </h1>
-        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4 rounded-lg border border-line bg-surface grad-sheen p-6">
+        <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4 rounded-lg border border-line bg-surface grad-sheen p-6 max-md:mt-auto max-md:border-0 max-md:bg-transparent max-md:p-0">
           <div>
             <Label htmlFor="email">E-mail</Label>
             <Input
@@ -107,7 +108,7 @@ export function LoginForm({ next }: { next: string }) {
                 aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword((visible) => !visible)}
-                className="absolute right-0.5 top-0.5 size-8 max-md:size-8"
+                className="absolute right-0.5 top-0.5 size-8 max-md:size-10"
               >
                 {showPassword ? <EyeOff className="size-4" aria-hidden /> : <Eye className="size-4" aria-hidden />}
               </Button>

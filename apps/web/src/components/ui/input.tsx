@@ -1,4 +1,4 @@
-// Input base do kit: 36 px, fundo de superfície, borda --border-strong (a --border some contra o fundo), foco com
+// Input base do kit: 40 px no desktop (TextField do catálogo do web) e 44 no celular (TextField do padrão do celular), fundo de superfície, borda --border-strong (a --border some contra o fundo), foco com
 // anel do token --focus (global) e erro por
 // `aria-invalid`. Fonte de 16 px no mobile (evita zoom automático do iOS) e 14 px no desktop.
 import type { ComponentProps } from 'react';
@@ -8,7 +8,7 @@ export function Input({ className, ...props }: ComponentProps<'input'>) {
   return (
     <input
       className={cn(
-        'h-9 w-full rounded-md border border-line-strong bg-surface px-3 text-base text-fg placeholder:text-subtle md:text-sm',
+        'h-10 max-md:h-11 w-full rounded-md border border-line-strong bg-surface px-3 text-base text-fg placeholder:text-subtle md:text-sm',
         'aria-[invalid=true]:border-danger disabled:opacity-50',
         className,
       )}

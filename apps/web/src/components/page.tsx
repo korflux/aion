@@ -18,7 +18,7 @@ import { cn } from '@/lib/cn';
  */
 export function PageHeader({ title, padded = true, mobileAction }: { title: string; padded?: boolean; mobileAction?: ReactNode }) {
   return (
-    <header className={cn('flex h-[52px] items-center gap-2', padded && 'px-4 md:px-6')}>
+    <header className={cn('flex h-12 md:h-[52px] items-center gap-2', padded && 'px-4 md:px-6')}>
       <BackLink />
       <h1 className="min-w-0 flex-1 truncate text-[18px]/[26px] font-semibold text-fg">{title}</h1>
       {mobileAction ? <div className="-mr-2 flex shrink-0 items-center md:hidden">{mobileAction}</div> : null}

@@ -886,7 +886,7 @@ test.describe('PWA instalável', () => {
 
     // O manifesto pede `display: standalone` (provado acima); abrir de fato como app instalado é a prova real no Android e no desktop. Aqui
     // fica o registro do shell em 375 px com o viewport-fit e o tema da PWA.
-    await expect(page.getByRole('dialog').getByText('Esta sessão')).toBeVisible();
+    await expect(page.getByRole('dialog').getByText('Atual', { exact: true })).toBeVisible();
     expect(await page.locator('meta[name="theme-color"]').getAttribute('content')).toBe('#0E0E13');
     expect(await page.locator('meta[name="viewport"]').getAttribute('content')).toContain('viewport-fit=cover');
     await expectNoHorizontalScroll(page);

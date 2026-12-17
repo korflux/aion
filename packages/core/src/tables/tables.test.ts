@@ -5,8 +5,8 @@ import { tableCreateSchema, tableWriteSchema, type TableColumnInput, type TableC
 import { BotService } from '../bots/service';
 import { createPool, type Pool } from '../db/pool';
 import { botTablesMigration } from '../db/migrations/0030_bot_tables';
-import { migrateTestDatabase } from '../testing/migrate';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import { createMigratedTestDatabase, migrateTestDatabase } from '../testing/migrate';
+import type { TestDatabase } from '../testing/postgres';
 import { TableService } from './service';
 
 let database: TestDatabase;
@@ -20,9 +20,8 @@ const operation = () => randomUUID();
 /** Entrada de criação passa pelo contrato público antes de alcançar o serviço. */
 const createInput = (name: string, columns: TableColumnInput[] = []) => tableCreateSchema.parse({ name, columns, operationId: operation() });
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'tables-test' });
-  await migrateTestDatabase(pool);
   tables = new TableService({ pool });
   bots = new BotService({ pool, models: { validateSelection: async () => undefined } });
 });

@@ -15,7 +15,7 @@ import { createCreditsState } from '../credentials/credits-state';
 import { createOpenCodeGoClient, type ProviderClient } from '../credentials/opencode-go';
 import { CredentialService } from '../credentials/service';
 import { sealSecret } from '../crypto/secret-box';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, withTransaction, type Pool } from '../db/pool';
 import { queueRun } from '../conversation/run-queue';
 import { createLogger, type Logger } from '../logging';
@@ -25,7 +25,7 @@ import { PythonSandboxClient } from '../python/client';
 import { RoutineScheduler } from '../routines/scheduler';
 import { RoutineService } from '../routines/service';
 import { startFakeUpstreams, type FakeUpstreams } from '../testing/fake-upstreams';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { RunEngine } from './engine';
 import type { RunEngineConfig } from './executor';
 import type { ToolHandler } from './tools';
@@ -123,9 +123,8 @@ const MASTER_KEY = Buffer.alloc(32, 7);
 export const TEST_WORLD_CONTEXT_WINDOW: ContextWindowTokens = 65536;
 
 export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: engineConfig = {}, tools, now, webSearch: withWebSearch = false, python: withPython, coreCatalog = false, contextWindow = TEST_WORLD_CONTEXT_WINDOW, logger: customLogger }: RunsWorldOptions = {}) {
-  const database: TestDatabase = await createTestDatabase(adminDatabaseUrl ?? inject('adminDatabaseUrl'));
+  const database: TestDatabase = await createMigratedTestDatabase(adminDatabaseUrl ?? inject('adminDatabaseUrl'));
   const pool: Pool = createPool(database.url, { applicationName: 'runs-test', max: 20 });
-  await migrateTestDatabase(pool);
   if (contextWindow !== 'product') await pool.query('UPDATE app_settings SET bot_context_window_tokens = $1', [contextWindow]);
   const upstreams: FakeUpstreams = await startFakeUpstreams();
   const logger = customLogger ?? createLogger({ level: 'silent', name: 'runs-test' });

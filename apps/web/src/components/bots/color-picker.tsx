@@ -11,7 +11,7 @@ import { Input, Label } from '@/components/ui/input';
 import { cn } from '@/lib/cn';
 
 const swatchRing =
-  'relative inline-flex size-7 items-center justify-center rounded-full ring-offset-2 ring-offset-app peer-checked:ring-2 peer-checked:ring-fg ' +
+  'relative inline-flex size-10 items-center justify-center rounded-full ring-offset-2 ring-offset-app peer-checked:ring-2 peer-checked:ring-fg ' +
   'peer-focus-visible:outline-2 peer-focus-visible:outline-offset-4 peer-focus-visible:outline-focus';
 
 interface ColorPickerProps {

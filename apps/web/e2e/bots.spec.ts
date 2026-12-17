@@ -28,6 +28,7 @@ import {
   uniqueBotName,
   watchPage,
   editorUrl,
+  openBotAction,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -238,10 +239,11 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'O que o Financeiro faz agora?' })).toBeVisible();
     const panelLink = panelBotLink(panelOf(page), 'Financeiro');
     await expect(panelLink).toHaveAttribute('aria-current', 'page');
-    // O painel mostra a Faísca de 24 px (nível liso), parada e decorativa, na cor do bot. Verde (#4ADE80) é clara: a tinta do rosto é fixa e segue legível. O estado
-    // vem em texto, dentro do link ("Livre").
-    expect(await faiscaLook(panelLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [24, 24], body: '#4ADE80' });
-    await expect(panelLink.getByText('Livre', { exact: true })).toBeVisible();
+    // O painel mostra a Faísca de 32 px (nível liso), parada e decorativa, na cor do bot. Verde (#4ADE80) é clara: a tinta do rosto é fixa e segue legível. O estado
+    // vem em texto dentro do link ("Livre"); livre não tem selo, então o texto é só do leitor de tela (WEB-02).
+    expect(await faiscaLook(panelLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#4ADE80' });
+    await expect(panelLink.getByText('Livre', { exact: true })).toHaveCount(1);
+    expect((await panelLink.getByText('Livre', { exact: true }).boundingBox())!.width, 'só para o leitor de tela').toBeLessThanOrEqual(1);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-1440-vazia');
 
@@ -365,7 +367,7 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await page.goto(`/bots/${journeyIds.financeiro}`);
 
     // O atalho de configurações da conversa leva ao editor do mesmo bot.
-    await page.getByRole('link', { name: 'Configurações do agente' }).click();
+    await openBotAction(page, 'editar');
     await expect(page).toHaveURL(editorUrl(journeyIds.financeiro));
     await expect(nameField(page)).toHaveValue('Financeiro');
     await expect(page.getByLabel('Instruções')).toHaveCount(0); // o que o agente é e faz fica na Alma, não no editor
@@ -386,7 +388,7 @@ test.describe('bots no desktop (1440 × 900)', () => {
     await saveButton(page).click();
     await expect(page).toHaveURL(`/bots/${journeyIds.financeiro}`);
     await expect(page.getByRole('heading', { level: 1, name: 'FINANCEIRO' })).toBeVisible();
-    await page.getByRole('link', { name: 'Configurações do agente' }).click();
+    await openBotAction(page, 'editar');
     await nameField(page).fill('Contábil');
     await pickColor(page, 'Rosa');
     expect(await faiscaLook(faiscaPreview(page))).toMatchObject({ body: '#F472B6' }); // a prévia troca de cor na hora
@@ -542,7 +544,7 @@ test.describe('bots no desktop (1440 × 900)', () => {
 
     await expect(page).toHaveURL(`/bots/${id}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Teclado' })).toBeVisible();
-    await page.getByRole('link', { name: 'Configurações do agente' }).click();
+    await openBotAction(page, 'editar');
     await expect(page.getByLabel('Limite de etapas')).toHaveValue('12');
     await expect(page.getByRole('radio', { name: 'Índigo', exact: true })).toBeChecked();
     expect(problems).toEqual([]);
@@ -691,12 +693,15 @@ test.describe('estado ao vivo na lista de bots, sem execução (T11, F10)', () =
       const freeLink = panelBotLink(panel, free.name);
       const sleepyLink = panelBotLink(panel, sleepy.name);
 
-      // Livre: o texto de estado é parte do link (o nome acessível o inclui), a Faísca de 24 px é decorativa e parada, e a linha tem 44 px.
+      // Livre (WEB-02): o nome acessível do link junta nome, prévia e estado; livre não tem selo, então o texto do estado é só do leitor de tela. A Faísca de
+      // 32 px é decorativa e parada, e a linha fica na densidade de mouse de WEB-10 (de 48 a 56 px).
       await expect(freeLink).toHaveAttribute('aria-current', 'page');
-      await expect(freeLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(free.name)}\\s*Livre$`));
-      expect(await faiscaLook(freeLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [24, 24], body: '#F472B6' });
-      await expect(freeLink.getByText('Livre', { exact: true })).toHaveCSS('color', 'rgb(163, 163, 176)'); // --text-muted
-      expect(Math.round((await freeLink.boundingBox())!.height)).toBe(44);
+      await expect(freeLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(free.name)}\\s*Nenhuma mensagem ainda\\s*Livre$`));
+      expect(await faiscaLook(freeLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#F472B6' });
+      expect((await freeLink.getByText('Livre', { exact: true }).boundingBox())!.width, 'só para o leitor de tela').toBeLessThanOrEqual(1);
+      const rowHeight = Math.round((await freeLink.boundingBox())!.height);
+      expect(rowHeight).toBeGreaterThanOrEqual(48);
+      expect(rowHeight).toBeLessThanOrEqual(56);
       // A rotina ativa não põe o bot para dormir.
       expect(await faiscaLook(sleepyLink.locator('svg.faisca'))).toMatchObject({ state: 'idle' });
       await expect(sleepyLink).toContainText('Livre');
@@ -706,15 +711,15 @@ test.describe('estado ao vivo na lista de bots, sem execução (T11, F10)', () =
       await archiveBotViaApi(page, headers, archived.id);
       await expect(sleepyLink).toContainText('Tarefas pausadas', { timeout: 25_000 });
       expect(await faiscaLook(sleepyLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, decorative: true });
-      await expect(sleepyLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(sleepy.name)}\\s*Tarefas pausadas$`));
+      await expect(sleepyLink).toHaveAccessibleName(new RegExp(`^${escapeRegExp(sleepy.name)}\\s*Nenhuma mensagem ainda\\s*Tarefas pausadas$`));
 
       const archivedToggle = panel.getByRole('button', { name: /Arquivados/ });
       await expect(archivedToggle).toBeVisible({ timeout: 25_000 });
       if ((await archivedToggle.getAttribute('aria-expanded')) !== 'true') await archivedToggle.click();
       const archivedLink = panelBotLink(panel.getByRole('list', { name: 'Agentes arquivados' }), archived.name);
       await expect(archivedLink).toContainText('Arquivado');
-      expect(await faiscaLook(archivedLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, decorative: true, size: [24, 24] });
-      await expect(archivedLink.getByText('Arquivado', { exact: true })).toHaveCSS('color', 'rgb(163, 163, 176)');
+      expect(await faiscaLook(archivedLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, decorative: true, size: [32, 32] });
+      expect((await archivedLink.getByText('Arquivado', { exact: true }).boundingBox())!.width, 'só para o leitor de tela').toBeLessThanOrEqual(1);
       await expectNoA11yViolations(page);
       await attachShot(page, testInfo, 'lista-1440-livre-pausado-arquivado');
 
@@ -738,7 +743,7 @@ test.describe('bots no mobile (375 × 812)', () => {
     await apiLogin(page.context());
     const longName = 'Assistente-de-operações-financeiras-e-fiscais-do-mês-2026';
 
-    // Editor em 375 px: erro de validação, cabeçalho com Salvar à vista, amostras em mais de uma linha.
+    // Editor em 375 px: erro de validação, Salvar no rodapé fixo ("Salvar alterações", catálogo `agenteAjustes`), amostras em mais de uma linha.
     await page.goto('/bots');
     const id = await createAgent(page, 'Rascunho do celular');
     await page.goto(`/bots/${id}/editar`);
@@ -777,14 +782,16 @@ test.describe('bots no mobile (375 × 812)', () => {
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-375-vazia');
 
-    // Celular: "Voltar" leva ao pai fixo (Início), que lista o bot (nome longo truncado) e cria agentes pelo diálogo "Novo agente".
+    // Celular: "Voltar" leva ao pai fixo (Início), que lista o bot (nome longo truncado); a aba Agentes cria agentes pelo diálogo "Novo agente".
     await backLink(page).click();
     await expect(page).toHaveURL(/\/$/);
     await expect(panelBotLink(contentOf(page), longName)).toBeVisible();
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'inicio-375-bots');
-    // "Novo agente" abre o diálogo da cor (passo 6 do plano), não uma página.
+    // "Novo agente" fica no botão flutuante da aba Agentes da barra inferior (M1 do plano do celular) e abre o diálogo da cor, não uma página.
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: /^Agentes/ }).click();
+    await expect(page).toHaveURL(/\/bots$/);
     await contentOf(page).getByRole('button', { name: 'Novo agente' }).click();
     await expect(page.getByRole('dialog', { name: 'Novo agente' })).toBeVisible();
     await expectNoHorizontalScroll(page);
@@ -894,20 +901,22 @@ test.describe('estado ao vivo no Início do celular (T11, F10; phase 5, T6)', ()
     await page.goto('/');
     const freeLink = panelBotLink(contentOf(page), free.name);
 
-    // Linha de pelo menos 48 px com a Faísca de 32 px e o texto de estado (sem selo, só para o leitor de tela); o nome longo trunca em uma linha (o nome inteiro fica no title) e a página não rola para o lado.
+    // Linha de pelo menos 56 px com a Faísca de 40 px (AgentRow do catálogo do celular) e o texto de estado (sem selo, só para o leitor de tela); o nome longo trunca em uma linha (o nome inteiro fica no title) e a página não rola para o lado.
     await expect(freeLink).toContainText('Livre');
-    expect(await faiscaLook(freeLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', still: true, decorative: true, size: [32, 32] });
-    expect(Math.round((await freeLink.boundingBox())!.height)).toBeGreaterThanOrEqual(48);
+    expect(await faiscaLook(freeLink.locator('svg.faisca'))).toMatchObject({ state: 'idle', still: true, decorative: true, size: [40, 40] });
+    expect(Math.round((await freeLink.boundingBox())!.height)).toBeGreaterThanOrEqual(56);
     const nameLine = freeLink.getByText(free.name, { exact: true }).first();
     expect(await nameLine.evaluate((element) => element.scrollWidth > element.clientWidth), 'o nome longo é truncado com reticências').toBe(true);
-    const toggle = contentOf(page).getByRole('button', { name: /Arquivados/ });
-    await toggle.click();
+    // O arquivado fica na aba Agentes da barra (M1), no filtro "Arquivados": o Início do celular mostra só os ativos.
+    await page.getByRole('navigation', { name: 'Navegação principal' }).getByRole('link', { name: /^Agentes/ }).click();
+    await expect(page).toHaveURL(/\/bots$/);
+    await contentOf(page).getByRole('button', { name: /^Arquivados · \d+$/ }).click();
     const archivedLink = panelBotLink(contentOf(page), archived.name);
     await expect(archivedLink).toContainText('Arquivado');
-    expect(await faiscaLook(archivedLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, size: [32, 32] });
+    expect(await faiscaLook(archivedLink.locator('svg.faisca'))).toMatchObject({ state: 'sleep', still: true, size: [40, 40] });
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
-    await attachShot(page, testInfo, 'inicio-375-estados');
+    await attachShot(page, testInfo, 'agentes-375-arquivados');
 
     // O painel do desktop segue montado por baixo (escondido por CSS abaixo de 768 px), a barra de ícones e a barra inferior assinam a lista de bots (a bolinha de Início) e o Início a mostra: mesmo
     // assim a lista é relida UMA vez por ciclo. Contando desde a navegação: a carga inicial e a releitura de 15 s depois, e nenhuma a mais.

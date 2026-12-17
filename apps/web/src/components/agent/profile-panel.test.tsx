@@ -1,7 +1,8 @@
 // Prova da forma do perfil do agente (plano "agentes com perfil", passo 5): o HTML de `ProfilePanel` no servidor, com o store de bots e o de rotinas trocados por
 // valores fixos. A Faísca do perfil é viva (A4) e fica no halo na cor do agente (A5); o nome e o estado vêm em texto; as quatro abas são só ícone com nome
-// acessível, na ordem Tarefas, Aprovações, Biblioteca e Alma; a aba aberta de início é Tarefas, com as tarefas do próprio agente. As leituras das outras abas, o
-// Aprovar e Recusar e o Desfazer da Alma são do E2E (`e2e/agent-profile.spec.ts`). Renderização no servidor, sem DOM.
+// acessível, na ordem Alma, Tarefas, Aprovações e Biblioteca; a aba aberta de início é a Alma (M3 do plano do celular), e a de Tarefas, aberta pelo `?aba=`, mostra
+// as tarefas do próprio agente. As leituras das outras abas, o
+// "Permitir uma vez" e "Negar" e o Desfazer da Alma são do E2E (`e2e/agent-profile.spec.ts`). Renderização no servidor, sem DOM.
 import type { Bot, BotSummary, RoutineView } from '@aion/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,10 +22,10 @@ const OTHER = '0b4e9c3a-2f1d-4c7e-8a6b-5d3f1e9c7a20';
 const routine = (id: string, name: string, botId: string, status: RoutineView['status']): RoutineView =>
   ({ id, name, status, bot: { id: botId, name: 'x', color: '#000000', archived: false }, nextRunAt: null, timezone: 'America/Sao_Paulo' }) as unknown as RoutineView;
 
-const html = (): string =>
+const html = (initialTab?: 'alma' | 'tarefas'): string =>
   renderToStaticMarkup(
     <TooltipProvider>
-      <ProfilePanel bot={BOT} variant="panel" onClose={() => undefined} artifactHref={({ type, id }) => `?artefato=${type}:${id}`} />
+      <ProfilePanel bot={BOT} variant="panel" onClose={() => undefined} artifactHref={({ type, id }) => `?artefato=${type}:${id}`} initialTab={initialTab} />
     </TooltipProvider>,
   );
 
@@ -46,14 +47,19 @@ describe('perfil do agente', () => {
     expect(out).toContain('aria-label="Fechar perfil"');
   });
 
-  it('quatro abas só com ícone e nome acessível, na ordem do design; Tarefas aberta', () => {
+  it('quatro abas só com ícone e nome acessível, na ordem do design; Alma aberta por padrão (M3)', () => {
     const tabs = [...html().matchAll(/<button[^>]*role="tab"[^>]*>/g)].map((match) => match[0]);
-    expect(tabs.map((tab) => tab.match(/aria-label="([^"]+)"/)?.[1])).toEqual(['Tarefas', 'Aprovações', 'Biblioteca', 'Alma']);
+    expect(tabs.map((tab) => tab.match(/aria-label="([^"]+)"/)?.[1])).toEqual(['Alma', 'Tarefas', 'Aprovações', 'Biblioteca']);
     expect(tabs.map((tab) => tab.includes('aria-selected="true"'))).toEqual([true, false, false, false]);
   });
 
+  it('`initialTab` abre outra aba (a folha do perfil da conversa leva direto a ela)', () => {
+    const tabs = [...html('tarefas').matchAll(/<button[^>]*role="tab"[^>]*>/g)].map((match) => match[0]);
+    expect(tabs.map((tab) => tab.includes('aria-selected="true"'))).toEqual([false, true, false, false]);
+  });
+
   it('a aba Tarefas lista só as tarefas ativas ou pausadas do próprio agente, com o link para cada uma', () => {
-    const out = html();
+    const out = html('tarefas');
     expect(out).toContain('Roteiros da semana');
     expect(out).toContain(`href="/bots/${BOT.id}/tarefas/r1"`);
     expect(out).not.toContain('De outro agente');

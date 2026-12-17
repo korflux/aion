@@ -42,7 +42,7 @@ export function FileRow({ file, selected, pending, now, onSelect, onDelete }: { 
     <Menu><MenuTrigger asChild><Button ref={menuTrigger} variant="ghost" size="icon" className="size-10 shrink-0" aria-label={`Mais ações de ${file.name}`} disabled={pending}><MoreHorizontal className="size-4" aria-hidden /></Button></MenuTrigger><MenuContent>
       {type === 'image' ? <MenuItem onSelect={() => { menuOpenedImage.current = true; setOpen(true); }}>Abrir</MenuItem> : null}
       {type !== 'image' || file.kind === 'generated' ? <MenuItem asChild><a href={url} download>{file.kind === 'spreadsheet' || file.kind === 'generated' ? 'Baixar' : 'Baixar texto'}</a></MenuItem> : null}
-      <MenuItem disabled={pending || file.inUse} className="text-danger" onSelect={() => onDelete(menuTrigger.current)}>Excluir</MenuItem>
+      <MenuItem disabled={pending || file.inUse} danger onSelect={() => onDelete(menuTrigger.current)}>Excluir</MenuItem>
     </MenuContent></Menu>
   </li>;
 }

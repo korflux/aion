@@ -4,11 +4,10 @@
 // O proxy imita o Traefik do Easypanel: `/api/*` vai à API, o resto à web, e o IP do cliente segue em
 // X-Forwarded-For (o teste escolhe esse IP pelo cabeçalho x-e2e-client-ip, para não compartilhar bloqueios).
 //
-// Uso: o Playwright sobe este script como `webServer` e o encerra ao final. Com AION_E2E_SKIP_BUILD=1 pula os builds.
+// Uso: o Playwright sobe este script como `webServer` e o encerra ao final. Com AION_E2E_SKIP_BUILD=1 pula os builds (o runner das pilhas paralelas,
+// `e2e-run.ts`, já buildou em `E2E_BUILD_DIR`).
 import { generateKeyPairSync } from 'node:crypto';
-import { cpSync, existsSync } from 'node:fs';
 import { createServer, request } from 'node:http';
-import { fileURLToPath } from 'node:url';
 import { createPool } from '@aion/core';
 import { createTestDatabase, startFakeUpstreams, startTestPostgres, type FakeSandbox } from '@aion/core/testing';
 import {
@@ -20,13 +19,10 @@ import {
   E2E_PORTS,
   E2E_VAPID_KEY,
 } from './e2e-env';
+import { ROOT, buildE2eStack, standaloneDir } from './e2e-build';
 import { startE2eSandbox } from './e2e-sandbox';
-import { runPnpm, spawnNode, waitUntil, type ManagedProcess } from './processes';
+import { spawnNode, waitUntil, type ManagedProcess } from './processes';
 
-const ROOT = fileURLToPath(new URL('../../', import.meta.url));
-// Mesmo destino no build, rastreamento standalone e cópia de assets; nunca recebe caminho externo.
-const NEXT_BUILD_DIR = '.next-e2e';
-process.env.AION_E2E_ISOLATED_BUILD = '1';
 const children: ManagedProcess[] = [];
 // AION_E2E_VERBOSE=1 espelha a saída de api e web no stdout do stack (o Playwright a mostra com DEBUG=pw:webserver).
 const verbose = process.env.AION_E2E_VERBOSE === '1';
@@ -149,14 +145,8 @@ async function shutdown(code: number): Promise<never> {
 }
 
 async function main(): Promise<void> {
-  if (process.env.AION_E2E_SKIP_BUILD !== '1') {
-    runPnpm(['--filter', '@aion/api', '--filter', '@aion/worker', '--filter', '@aion/web', 'build'], ROOT);
-  }
-
-  // O standalone do Next não copia estáticos: mesmo passo que o Dockerfile da web faz.
-  const standalone = `${ROOT}apps/web/${NEXT_BUILD_DIR}/standalone/apps/web`;
-  cpSync(`${ROOT}apps/web/${NEXT_BUILD_DIR}/static`, `${standalone}/${NEXT_BUILD_DIR}/static`, { recursive: true });
-  if (existsSync(`${ROOT}apps/web/public`)) cpSync(`${ROOT}apps/web/public`, `${standalone}/public`, { recursive: true });
+  if (process.env.AION_E2E_SKIP_BUILD !== '1') buildE2eStack();
+  const standalone = standaloneDir();
 
   const postgres = await startTestPostgres();
   stopPostgres = postgres.stop;

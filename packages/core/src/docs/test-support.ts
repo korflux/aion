@@ -5,8 +5,7 @@ import { inject } from 'vitest';
 import type { Bot } from '@aion/shared';
 import { BotService } from '../bots/service';
 import { createPool } from '../db/pool';
-import { migrateTestDatabase } from '../testing/migrate';
-import { createTestDatabase } from '../testing/postgres';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { DocService, type DocActor, type DocServiceOptions } from './service';
 
 export const owner: DocActor = { kind: 'owner' };
@@ -19,9 +18,8 @@ export const operation = (): string => randomUUID();
 
 /** Isola banco e relógio por arquivo de prova; nenhuma credencial externa participa. */
 export async function createDocsWorld(now?: () => Date) {
-  const database = await createTestDatabase(inject('adminDatabaseUrl'));
+  const database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   const pool = createPool(database.url, { applicationName: 'docs-test', max: 10 });
-  await migrateTestDatabase(pool);
   const docs = new DocService({ pool, ...(now ? { now } : {}) });
   const bots = new BotService({ pool, models: { validateSelection: async () => undefined }, deletesPerMinute: 1000 });
   let sequence = 0;

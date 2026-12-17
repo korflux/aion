@@ -3,7 +3,7 @@
 // recusa subir sem DATABASE_URL. Prova também que a partida tira o agendamento órfão `chat.retention` do Chat geral removido. Prova também o agendador das rotinas (T9): uma rotina vencida no banco vira uma execução na fila do bot, e a limpeza fria (phase 11, T7):
 // o laço do worker marca, sozinho, os resultados antigos da conversa que esfriou e não toca a quente.
 import { DOC_RETENTION_CRON, DOC_RETENTION_QUEUE, MEMORY_RETENTION_CRON, MEMORY_RETENTION_QUEUE, MigrationError, SYSTEM_PING_QUEUE, createBoss, createPool } from '@aion/core';
-import { createTestDatabase, migrateTestDatabase, type TestDatabase } from '@aion/core/testing';
+import { createMigratedTestDatabase, createTestDatabase, type TestDatabase } from '@aion/core/testing';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import { startWorker, type WorkerRuntime } from './bootstrap';
 import { ATTACHMENT_RETENTION_QUEUE, ATTACHMENT_RETENTION_CRON } from '@aion/core';
@@ -14,14 +14,8 @@ let database: TestDatabase;
 let worker: WorkerRuntime;
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
-  // Quem migra o banco é a API; o worker só sobe com o schema pronto.
-  const pool = createPool(database.url, { applicationName: 'worker-test-migrate', max: 1 });
-  try {
-    await migrateTestDatabase(pool);
-  } finally {
-    await pool.end();
-  }
+  // Quem migra o banco é a API; o worker só sobe com o schema pronto (aqui, o clone do template migrado).
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   worker = await startWorker(
     { NODE_ENV: 'test', DATABASE_URL: database.url, AION_MASTER_KEY: MASTER_KEY, LOG_LEVEL: 'silent' },
     { schedulerConfig: { pollMs: 40 }, coldConfig: { pollMs: 40 } },

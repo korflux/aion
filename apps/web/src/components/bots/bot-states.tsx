@@ -21,7 +21,7 @@ export function BotLoading({ label = 'Carregando agente' }: { label?: string }) 
 export function BotNotFound() {
   return (
     <>
-      <header className="flex h-[52px] items-center gap-2 px-4 md:px-6">
+      <header className="flex h-12 md:h-[52px] items-center gap-2 px-4 md:px-6">
         <BackLink />
         <h1 className="text-[18px]/[26px] font-semibold text-fg">Não encontrado</h1>
       </header>
@@ -43,7 +43,7 @@ export function BotNotFound() {
 export function BotLoadError({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
     <>
-      <header className="flex h-[52px] items-center gap-2 px-4 md:px-6">
+      <header className="flex h-12 md:h-[52px] items-center gap-2 px-4 md:px-6">
         <BackLink />
         <h1 className="text-[18px]/[26px] font-semibold text-fg">Não foi possível carregar</h1>
       </header>

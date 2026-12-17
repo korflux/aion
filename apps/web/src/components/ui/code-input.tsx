@@ -40,7 +40,8 @@ export function CodeInput({ value, onChange, onComplete, invalid, disabled, clas
           <span
             key={index}
             className={cn(
-              'grid h-12 min-w-0 flex-1 place-items-center rounded-md border border-line-strong bg-app font-mono text-xl text-fg',
+              // Celular (catálogo, "Código do autenticador"): caixas de 56 com o dígito em 22/600.
+              'grid h-12 min-w-0 flex-1 place-items-center rounded-md border border-line-strong bg-app font-mono text-xl text-fg max-md:h-14 max-md:text-[22px] max-md:font-semibold',
               invalid && 'border-danger',
               disabled && 'opacity-50',
               index === active && 'group-focus-within:border-focus group-focus-within:ring-2 group-focus-within:ring-focus',

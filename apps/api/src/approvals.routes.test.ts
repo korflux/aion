@@ -168,7 +168,7 @@ describe('segurança e contrato', () => {
       ['PUT', '/api/approval-rules', { value: 'permitir' }],
       ['PUT', '/api/approval-rules', {}],
       ['PUT', '/api/approval-rules', { value: 'allow', extra: 1 }],
-      ['PUT', `/api/bots/${botId}/approval-rules`, { value: 'neutral' }], // "Neutro tudo" do bot é o DELETE
+      ['PUT', `/api/bots/${botId}/approval-rules`, { value: 'neutral' }], // "Usar a global em tudo" do bot é o DELETE
       ['PUT', '/api/bots/nao-e-uuid/approval-rules', { value: 'allow' }],
       ['DELETE', '/api/bots/nao-e-uuid/approval-rules'],
     ] as const) {
@@ -316,7 +316,7 @@ describe('o fluxo de aprovação de ponta a ponta', () => {
     expect(audit.rows.map((row) => row.details.value)).toEqual(expect.arrayContaining(['allow', 'ask', 'removed', 'neutral']));
   });
 
-  it('"tudo" (F12): a regra vale para todas as ações conhecidas (o catálogo é registrado antes), "Neutro tudo" remove só as regras do bot, e cada lote fica auditado', async () => {
+  it('"tudo" (F12): a regra vale para todas as ações conhecidas (o catálogo é registrado antes), "Usar a global em tudo" remove só as regras do bot, e cada lote fica auditado', async () => {
     const botId = await createBot();
     const otherId = await createBot();
     type Listed = { actions: { action: string; globalRule: string; botRules: { botId: string; value: string }[] }[] };
@@ -346,7 +346,7 @@ describe('o fluxo de aprovação de ponta a ponta', () => {
       ]),
     );
 
-    // "Neutro tudo" do bot: remove as regras dele (e só as dele) e devolve a lista vazia; repetir é inofensivo.
+    // "Usar a global em tudo" do bot: remove as regras dele (e só as dele) e devolve a lista vazia; repetir é inofensivo.
     expect(json(await call('DELETE', `/api/bots/${botId}/approval-rules`))).toEqual({ rules: [] });
     expect(json(await call('DELETE', `/api/bots/${botId}/approval-rules`))).toEqual({ rules: [] });
     expect(json<{ rules: unknown[] }>(await call('GET', `/api/bots/${otherId}/approval-rules`)).rules).toHaveLength(1);

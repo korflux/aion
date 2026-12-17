@@ -216,25 +216,46 @@ export const backLink = (page: Page): Locator => page.getByRole('link', { name: 
 export const contentOf = (page: Page): Locator => page.locator('#conteudo');
 
 /**
- * Ações do cabeçalho de uma conversa de bot (phase 5, T6): a partir de 768 px são três ícones com nome acessível ("Arquivos do agente", "Memória do agente", "Configurações do agente");
- * abaixo disso o cabeçalho tem só o menu "Mais ações do agente" com os itens "Arquivos", "Memória" e "Editar agente". Os specs que clicam nessas ações num teste que passa pelas duas larguras
- * (as capturas em 375 px deixam a viewport estreita para o resto do teste) usam estes dois ajudantes, que escolhem a porta pela largura atual da viewport.
+ * Ações do cabeçalho de uma conversa de bot: a partir de 768 px ficam no menu "Mais" (WEB-04; "Biblioteca", "Arquivos do agente", "Memória do agente" e "Configurações do agente").
+ * Abaixo disso o cabeçalho tem só o botão da folha do perfil (M2 do plano do celular), e a memória e o editor ficam no perfil, aberto na aba Alma pela linha "Alma e memória"
+ * da folha. Os specs que clicam nessas ações num teste que passa pelas duas larguras (as capturas em 375 px deixam a viewport estreita para o resto do teste) usam estes dois
+ * ajudantes, que escolhem a porta pela largura atual da viewport. No celular os arquivos do agente se abrem pela aba Biblioteca do perfil (linha "Biblioteca" da folha),
+ * no link "Arquivos da conversa".
  */
-export type BotAction = 'arquivos' | 'memoria' | 'editar';
-const BOT_ACTIONS: Record<BotAction, { icon: string; item: string }> = {
-  arquivos: { icon: 'Arquivos do agente', item: 'Arquivos' },
-  memoria: { icon: 'Memória do agente', item: 'Memória' },
-  editar: { icon: 'Configurações do agente', item: 'Editar agente' },
+export type BotAction = 'biblioteca' | 'arquivos' | 'memoria' | 'editar';
+const BOT_ACTIONS: Record<BotAction, { item: string }> = {
+  biblioteca: { item: 'Biblioteca' },
+  arquivos: { item: 'Arquivos do agente' },
+  memoria: { item: 'Memória do agente' },
+  editar: { item: 'Configurações do agente' },
 };
 const isNarrow = (page: Page): boolean => (page.viewportSize()?.width ?? 1280) < 768;
-/** A entrada visível da ação: o ícone no desktop, o botão "Mais ações do agente" no celular. */
-export const botActionEntry = (page: Page, action: BotAction): Locator =>
-  isNarrow(page) ? page.getByRole('button', { name: 'Mais ações do agente' }) : page.getByRole('link', { name: BOT_ACTIONS[action].icon, exact: true });
-/** Abre a ação do cabeçalho do bot: clica no ícone (desktop) ou abre o menu e escolhe o item (celular). */
+/** A entrada visível das ações: o "Mais" do cabeçalho no desktop, o botão da folha do perfil no celular. */
+export const botActionEntry = (page: Page): Locator =>
+  isNarrow(page) ? page.getByRole('button', { name: /^Perfil de .*: Alma, Tarefas, Aprovações e Biblioteca/ }) : page.getByRole('button', { name: 'Mais', exact: true });
+/** O item da ação no menu "Mais" do desktop (o menu precisa estar aberto). */
+export const botActionItem = (page: Page, action: BotAction): Locator => page.getByRole('menuitem', { name: BOT_ACTIONS[action].item, exact: true });
+/** Abre a ação do cabeçalho do bot: abre o "Mais" e escolhe o item (desktop) ou sobe a folha do perfil e segue a porta da ação (celular). */
 export async function openBotAction(page: Page, action: BotAction): Promise<void> {
-  const narrow = isNarrow(page);
-  await botActionEntry(page, action).click();
-  if (narrow) await page.getByRole('menuitem', { name: BOT_ACTIONS[action].item, exact: true }).click();
+  await botActionEntry(page).click();
+  if (!isNarrow(page)) {
+    await botActionItem(page, action).click();
+    return;
+  }
+  if (action === 'biblioteca') {
+    await page.getByRole('dialog', { name: /^Perfil de / }).getByRole('link', { name: /^Biblioteca/ }).click();
+    return;
+  }
+  if (action === 'arquivos') {
+    await page.getByRole('dialog', { name: /^Perfil de / }).getByRole('link', { name: /^Biblioteca/ }).click();
+    await expect(page).toHaveURL(/\/perfil\?aba=biblioteca$/);
+    await page.getByRole('main').getByRole('link', { name: 'Arquivos da conversa', exact: true }).click();
+    return;
+  }
+  await page.getByRole('dialog', { name: /^Perfil de / }).getByRole('link', { name: /^Alma e memória/ }).click();
+  await expect(page).toHaveURL(/\/perfil\?aba=alma$/);
+  if (action === 'memoria') await page.getByRole('main').getByRole('link', { name: /^Memória/ }).click();
+  else await page.getByRole('main').getByRole('link', { name: /^Editar / }).click();
 }
 
 /**
@@ -277,17 +298,55 @@ export async function openSettings(page: Page, section: keyof typeof SETTINGS_LA
 }
 
 /**
- * Abre o Início com as pendências já lidas e, havendo mais de uma, todas à mostra ("Ver todas"). Devolve a seção "Aguardando você", que só existe com pendência
- * (e com algum bot). A espera é pelo resumo abaixo de "Como posso ajudar?", que o Início só desenha depois de ler a lista de bots e as pendências: assim a contagem
- * de linhas não é feita sobre a seção ainda recolhida nem antes da leitura.
+ * Abre o Início com as pendências já lidas e devolve a seção "Aguardando você": o cartão da aprovação que vence primeiro, com "Permitir uma vez", "Negar" e
+ * "Ver na conversa" (W6 do plano do web, M6 do celular), e "Ver todas (N)" levando à tela Aprovações quando há mais de uma. A seção só existe com pendência (e
+ * com algum agente). A espera é pelo resumo abaixo da saudação (o `<h1>`), que o Início só desenha depois de ler os agentes e as pendências: assim a seção não
+ * é conferida antes da leitura. Para ver todas as pendências, `openPendingList`.
  */
 export async function openHomePending(page: Page): Promise<Locator> {
   await page.goto('/');
-  await expect(page.getByText('Como posso ajudar?').locator('xpath=following-sibling::p[1]')).toBeVisible();
-  const section = page.getByRole('region', { name: 'Aguardando você' });
-  const seeAll = section.getByRole('button', { name: /^Ver todas/ });
-  if ((await seeAll.count()) > 0) await seeAll.click();
-  return section;
+  await expect(page.getByRole('heading', { level: 1 }).locator('xpath=following-sibling::p[1]')).toBeVisible();
+  return page.getByRole('region', { name: 'Aguardando você' });
+}
+
+/**
+ * Abre a tela Aprovações (`/pendencias`, W6 do plano do web) já lida e devolve a lista visível de pendências ("Aguardando você"), na ordem em que vencem: de
+ * 1024 px para cima, as linhas que só escolhem o pedido mostrado no detalhe (`pendingDetail`); abaixo disso, os cartões respondíveis com "Ver na conversa".
+ * Sem pendência a lista não existe e a tela mostra o estado vazio, que também encerra a espera.
+ */
+export async function openPendingList(page: Page): Promise<Locator> {
+  await page.goto('/pendencias');
+  const list = page.getByRole('list', { name: 'Aguardando você' });
+  await expect(list.or(page.getByText('Nada aguardando você.', { exact: false }))).toBeVisible();
+  return list;
+}
+
+/** O detalhe do pedido escolhido na tela Aprovações (de 1024 px para cima): o título "<agente> quer: <ação>", a conta, o doc, o prazo e as quatro respostas. */
+export const pendingDetail = (page: Page) => page.getByRole('region', { name: / quer: / });
+
+/** O campo do Início: "Pergunte a <agente>", com o nome do agente escolhido em "Para" (`home-composer.tsx`); sem nome, o campo de qualquer agente. */
+export const homeField = (page: Page, name?: string) =>
+  page.getByRole('textbox', { name: name === undefined ? /^Pergunte a / : `Pergunte a ${name}`, exact: true });
+
+/** O chip "Para" do Início, com o agente escolhido no nome: o mesmo no desktop (abre o menu) e no celular (abre a folha). Sem nome, o chip de qualquer agente. */
+export const homeTargetChip = (page: Page, name?: string) =>
+  page.getByRole('button', { name: name === undefined ? /^Para: .*\. Trocar o agente$/ : `Para: ${name}. Trocar o agente`, exact: true });
+
+/** O menu do chip "Para" no desktop (W7 do plano do web), com um item marcável por agente ativo; o nome acessível é o do chip, que o Radix liga ao menu. */
+export const homeTargetMenu = (page: Page) => page.getByRole('menu', { name: /^Para: .*\. Trocar o agente$/ });
+
+/** Escolhe o destino em "Para": o menu do chip a partir de 768 px (W7 do plano do web) e, abaixo disso, a folha "Para quem?" (M4 do plano do celular). */
+export async function chooseHomeTarget(page: Page, bot: { name: string }): Promise<void> {
+  await homeTargetChip(page).click();
+  if ((page.viewportSize()?.width ?? 1280) >= 768) {
+    await homeTargetMenu(page).getByRole('menuitemradio').filter({ hasText: bot.name }).click();
+    await expect(homeTargetMenu(page)).toBeHidden();
+  } else {
+    const sheet = page.getByRole('dialog', { name: 'Para quem?' });
+    await sheet.getByRole('button').filter({ hasText: bot.name }).click();
+    await expect(sheet).toBeHidden();
+  }
+  await expect(homeTargetChip(page, bot.name)).toBeVisible();
 }
 
 export async function apiHeaders(page: Page): Promise<Record<string, string>> {

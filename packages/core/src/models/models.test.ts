@@ -7,12 +7,12 @@ import { resolveContextWindow } from '@aion/shared';
 import { createAnthropicClient, type AnthropicClient, type AnthropicModel } from '../credentials/anthropic';
 import { createCreditsState } from '../credentials/credits-state';
 import { createOpenCodeGoClient, type ProviderClient } from '../credentials/opencode-go';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { createLogger } from '../logging';
 import { startFakeUpstreams, type FakeUpstreams } from '../testing/fake-upstreams';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { contextEnvelope, MAX_OUTPUT_TOKENS } from '../runs/context-budget';
 import { readModelContextCapacity } from './context-capacity';
 import { CATALOG_TTL_MS, ModelService, createProviderRouter, modelCredentialKind } from './service';
@@ -62,9 +62,8 @@ const storedProfiles = async () =>
 
 beforeAll(async () => {
   upstreams = await startFakeUpstreams();
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'models-test', max: 6 });
-  await migrateTestDatabase(pool);
 });
 
 afterAll(async () => {

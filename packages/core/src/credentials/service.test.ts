@@ -5,9 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'v
 import { DomainError } from '../errors';
 import { createLogger } from '../logging';
 import { openSecret } from '../crypto/secret-box';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { startFakeUpstreams, type FakeUpstreams } from '../testing/fake-upstreams';
 import { createAnthropicClient } from './anthropic';
 import { createComposioClient } from './composio';
@@ -41,9 +41,8 @@ function createService(masterKey = MASTER_KEY): CredentialService {
 }
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'credentials-test', max: 4 });
-  await migrateTestDatabase(pool);
   upstreams = await startFakeUpstreams();
 });
 

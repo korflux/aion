@@ -23,11 +23,11 @@ export interface DrawerContentProps extends Omit<ComponentProps<typeof DialogPri
 export function DrawerContent({ title, size = 'default', className, children, ...props }: DrawerContentProps) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-[60] bg-black/60 data-[state=closed]:animate-[overlay-out_150ms_var(--ease-out)_forwards] data-[state=open]:animate-[overlay-in_200ms_var(--ease-out)]" />
       <DialogPrimitive.Content
         aria-describedby={undefined}
         className={cn(
-          'fixed inset-y-0 z-50 flex max-w-[90vw] bg-panel grad-panel pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]',
+          'fixed inset-y-0 z-[60] flex max-w-[90vw] bg-panel grad-panel pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]',
           'right-0 pr-[env(safe-area-inset-right)] data-[state=closed]:animate-[drawer-out-right_200ms_var(--ease-drawer)_forwards] data-[state=open]:animate-[drawer-in-right_250ms_var(--ease-drawer)]',
           size === 'record' && 'h-dvh w-full max-w-full flex-col md:w-[480px] md:max-w-[90vw]',
           size === 'structure' && 'h-dvh w-full max-w-full flex-col md:w-[560px] md:max-w-[90vw]',

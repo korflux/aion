@@ -124,7 +124,7 @@ export function DocSharing({ doc, onClose, onSaved }: DocSharingProps) {
         <ul className="space-y-3">
           {bots.map((bot) => (
             <li key={bot.id}>
-              <label className="flex cursor-pointer items-start gap-3 rounded border border-line p-3">
+              <label className="flex cursor-pointer items-start gap-3 rounded-md border border-line p-3">
                 <input
                   type="checkbox"
                   className="mt-1 size-4 shrink-0 accent-faisca"

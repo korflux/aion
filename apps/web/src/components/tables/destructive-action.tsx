@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
 import { ApiError, apiErrorMessage, apiFetch } from '@/lib/api-client';
+import { focusOrigin } from '@/lib/focus-origin';
 import { useSession } from '@/lib/session-context';
 import { DestructiveConfirmation } from './destructive-confirmation';
 
@@ -14,7 +15,7 @@ type Target = { kind: 'delete_table' } | { kind: 'delete_column'; columnId: stri
 /** Cada abertura explícita lê a revisão atual e prepara o alvo escolhido, sem aproveitar impacto antigo. */
 export function DestructiveAction({ table, target, verb, onClose, onDone }: { table: DataTable; target: Target; verb: string; onClose: () => void; onDone: () => Promise<void> }) {
   const [fixedTarget] = useState(target);
-  const opener = useRef<HTMLElement | null>(typeof document === "undefined" ? null : document.activeElement as HTMLElement);
+  const opener = useRef<HTMLElement | null>(focusOrigin());
   const { csrfToken } = useSession(); const [preparation, setPreparation] = useState<TablePreparation | null>(null);
   const [error, setError] = useState(''); const [loading, setLoading] = useState(true); const [busy, setBusy] = useState(false); const [dependencies, setDependencies] = useState<TableDependencies | null>(null);
   const operation = useRef<TableDestructive | null>(null); const operationId = useRef(crypto.randomUUID()); const cancel = useRef<HTMLButtonElement>(null); const working = useRef(false);

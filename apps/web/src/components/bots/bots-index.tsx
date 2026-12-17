@@ -1,17 +1,23 @@
 'use client';
 
-// Página /bots: ponto de entrada da seção. Com bots ativos, abre a conversa do último bot aberto neste navegador
-// (ou do primeiro da lista), como o login pede em F1. Sem bots, mostra o estado vazio com a Faísca dormindo e o CTA "Criar agente"
-// (F5: "lista vazia com CTA"; F10 passo 9: a Faísca). O painel da seção, à esquerda, sempre lista os bots.
-import { Bot } from 'lucide-react';
+// Página /bots. No desktop é o ponto de entrada da seção: com bots ativos, abre a conversa do último bot aberto neste navegador (ou do primeiro da lista), como o
+// login pede em F1, e o painel à esquerda lista os bots. No celular é a aba Agentes da barra inferior (M1 do plano do celular): a lista dos agentes com filtros
+// (Todos, Aguardando, Não lidos e Arquivados) e "Novo agente" flutuante, sem redirecionar. A troca é por CSS e o redirecionamento confere a largura no próprio efeito,
+// para o HTML do servidor e a hidratação concordarem. Sem bots, as duas larguras mostram o estado vazio com a Faísca dormindo e o CTA "Criar agente" (F5; F10 passo 9).
+import type { BotSummary } from '@aion/shared';
+import { Bot, Plus } from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Faisca } from '@/components/mascot/faisca';
 import { EmptyState, PageHeader } from '@/components/page';
-import { Button } from '@/components/ui/button';
+import { Button, FLOATING_BUTTON } from '@/components/ui/button';
+import { AgentRow } from './agent-row';
+import { Chip } from '@/components/ui/chip';
+import { Alert } from '@/components/ui/alert';
+import { ListGroup, ListSkeleton } from '@/components/ui/list';
 import { BotLoading } from './bot-states';
 import { NewAgentButton } from './new-agent';
-import { activeBots, readLastBot, refreshBots, useBots } from './bots-store';
+import { activeBots, archivedBots, readLastBot, refreshBots, useBots, useLiveBots } from './bots-store';
 
 const createAction = (
   <NewAgentButton>
@@ -45,14 +51,61 @@ function FirstBotEmpty() {
   );
 }
 
+/** A largura do desktop, onde `/bots` abre a conversa em vez de listar (a mesma quebra de `md:` do Tailwind). */
+const DESKTOP_QUERY = '(min-width: 768px)';
+
+type AgentFilter = 'todos' | 'aguardando' | 'nao-lidos' | 'arquivados';
+const FILTERS: readonly { value: AgentFilter; label: string; pick: (bots: readonly BotSummary[]) => readonly BotSummary[] }[] = [
+  { value: 'todos', label: 'Todos', pick: activeBots },
+  { value: 'aguardando', label: 'Aguardando', pick: (bots) => activeBots(bots).filter((bot) => bot.runState === 'waiting') },
+  { value: 'nao-lidos', label: 'Não lidos', pick: (bots) => activeBots(bots).filter((bot) => bot.unread) },
+  { value: 'arquivados', label: 'Arquivados', pick: archivedBots },
+];
+
+/** A aba Agentes do celular: filtros em chips, a lista (a mesma linha do Início) e "Novo agente" flutuante acima da barra inferior. */
+function AgentsList() {
+  const { bots } = useLiveBots();
+  const [filter, setFilter] = useState<AgentFilter>('todos');
+  const current = FILTERS.find((item) => item.value === filter)!;
+  const shown = current.pick(bots);
+  return (
+    <div className="relative flex min-h-full flex-col px-4 pb-20">
+      <div role="group" aria-label="Filtrar agentes" className="-mx-4 flex gap-2 overflow-x-auto px-4 pt-1 pb-3">
+        {FILTERS.map((item) => (
+          <Chip key={item.value} active={item.value === filter} count={item.pick(bots).length} onClick={() => setFilter(item.value)}>
+            {item.label}
+          </Chip>
+        ))}
+      </div>
+      {shown.length > 0 ? (
+        <ListGroup aria-label={current.value === 'arquivados' ? 'Agentes arquivados' : 'Agentes'}>
+          {shown.map((bot) => (
+            <AgentRow key={bot.id} bot={bot} />
+          ))}
+        </ListGroup>
+      ) : (
+        <p className="px-2 py-6 text-center text-sm text-muted">Nenhum agente neste filtro.</p>
+      )}
+      <NewAgentButton>
+        {(open) => (
+          <Button variant="primary" onClick={open} className={FLOATING_BUTTON}>
+            <Plus className="size-4" strokeWidth={2} aria-hidden />
+            Novo agente
+          </Button>
+        )}
+      </NewAgentButton>
+    </div>
+  );
+}
+
 export function BotsIndex() {
   const { status, bots } = useBots();
   const router = useRouter();
   const hasActive = activeBots(bots).length > 0;
 
-  // Lista pronta com bots ativos: vai para o último aberto, se ainda estiver ativo, senão para o primeiro.
+  // Desktop com a lista pronta e bots ativos: vai para o último aberto, se ainda estiver ativo, senão para o primeiro. No celular a tela é a lista.
   useEffect(() => {
-    if (status !== 'ready') return;
+    if (status !== 'ready' || !window.matchMedia(DESKTOP_QUERY).matches) return;
     const active = activeBots(bots);
     const target = active.find((bot) => bot.id === readLastBot()) ?? active[0];
     if (target) router.replace(`/bots/${target.id}`);
@@ -62,25 +115,56 @@ export function BotsIndex() {
     <>
       <PageHeader title="Agentes" />
       {status === 'error' && bots.length === 0 ? (
-        <EmptyState
-          icon={Bot}
-          action={
-            <Button variant="secondary" onClick={() => void refreshBots()}>
-              Tentar novamente
-            </Button>
-          }
-        >
-          Não foi possível carregar os agentes.
-        </EmptyState>
-      ) : status !== 'ready' || hasActive ? (
-        // Carregando, ou a caminho da conversa do bot: esqueleto em vez de um estado vazio que piscaria.
-        <BotLoading label="Carregando agentes" />
+        <>
+          <div className="hidden md:block">
+            <EmptyState
+              icon={Bot}
+              action={
+                <Button variant="secondary" onClick={() => void refreshBots()}>
+                  Tentar novamente
+                </Button>
+              }
+            >
+              Não foi possível carregar os agentes.
+            </EmptyState>
+          </div>
+          {/* Celular: o aviso de perigo da regra "Estados de tela". */}
+          <Alert
+            tone="danger"
+            title="Não foi possível carregar os agentes."
+            className="mx-4 md:hidden"
+            action={
+              <Button variant="secondary" size="sm" onClick={() => void refreshBots()}>
+                Tentar novamente
+              </Button>
+            }
+          />
+        </>
+      ) : status !== 'ready' ? (
+        <>
+          <div className="hidden md:block">
+            <BotLoading label="Carregando agentes" />
+          </div>
+          <ListSkeleton label="Carregando agentes" className="mx-4 mt-12 md:hidden" />
+        </>
       ) : bots.length === 0 ? (
         <FirstBotEmpty />
       ) : (
-        <EmptyState icon={Bot} action={createAction}>
-          Nenhum agente ativo. Crie um agente ou desarquive um em Arquivados.
-        </EmptyState>
+        <>
+          {/* Desktop: a caminho da conversa do bot, esqueleto em vez de um estado vazio que piscaria; sem agente ativo, o convite. Celular: a lista, também com só arquivados. */}
+          <div className="hidden md:block">
+            {hasActive ? (
+              <BotLoading label="Carregando agentes" />
+            ) : (
+              <EmptyState icon={Bot} action={createAction}>
+                Nenhum agente ativo. Crie um agente ou desarquive um em Arquivados.
+              </EmptyState>
+            )}
+          </div>
+          <div className="md:hidden">
+            <AgentsList />
+          </div>
+        </>
       )}
     </>
   );

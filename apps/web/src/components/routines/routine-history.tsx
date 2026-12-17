@@ -82,7 +82,7 @@ export function RoutineHistoryView({ routineId, agentId }: { routineId: string; 
   const { routine, items, nextCursor } = load;
   return (
     <div className="mx-auto w-full max-w-[920px]">
-      <header className="flex min-h-[52px] items-center gap-2 px-4 md:gap-3 md:px-6">
+      <header className="flex min-h-12 md:min-h-[52px] items-center gap-2 px-4 md:gap-3 md:px-6">
         {/* No celular o "Voltar" é o do pai fixo (a tarefa, `BackLink`); no desktop segue o atalho para o editor da tarefa. */}
         <BackLink />
         <Button asChild variant="ghost" size="icon" className="max-md:hidden">

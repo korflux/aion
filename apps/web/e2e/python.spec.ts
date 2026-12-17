@@ -166,11 +166,22 @@ test('Configurações → Python: disponível, indisponível agora (com Verifica
     await expect(card.getByText('Disponível', { exact: true })).toBeVisible();
     await expect(card).toContainText('sem acesso à internet');
     await evidence(page, info, 'config-disponivel');
+    // No celular a seção é a lista-resumo (catálogo `cfgConexoes`): a linha do Python leva o mesmo selo e abre o cartão sozinho. Daqui em diante a URL fica no
+    // detalhe (`&conexao=python`, ignorado no desktop), então as capturas de 375 px dos outros estados mostram o cartão.
+    await page.setViewportSize({ width: 375, height: 812 });
+    const row = dialog.getByRole('link', { name: /^Python/ });
+    await expect(row).toContainText('Disponível');
+    await row.click();
+    await expect(page).toHaveURL(/\/\?config=conexoes&conexao=python$/);
+    await expect(card.getByText('Disponível', { exact: true })).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await sandboxHealth(503);
     await page.reload();
     await expect(card.getByText('Indisponível agora', { exact: true })).toBeVisible();
     await evidence(page, info, 'config-indisponivel');
+    // Trocar a largura remonta o cartão (lista-resumo no celular, cartões no desktop) e relê o estado: espera a releitura terminar antes de o sandbox voltar.
+    await expect(card.getByText('Indisponível agora', { exact: true })).toBeVisible();
     await sandboxHealth(200);
     await card.getByRole('button', { name: 'Verificar de novo' }).click();
     await expect(card.getByText('Disponível', { exact: true })).toBeVisible();

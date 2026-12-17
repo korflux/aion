@@ -1,10 +1,11 @@
 'use client';
 
-// Início (`/`; phase 5, T5; phase 18, A19 a A21; spec F4, A7 a A9): a tela em que o app abre, em qualquer largura. No celular o cabeçalho com o logotipo e a engrenagem (abre
-// o índice de Configurações; no desktop a marca é a estrela da barra de ícones, que abre esta tela). Depois, centrados na coluna, a Faísca do Aion, a saudação pelo fuso do dono
-// (o `<h1>`), a pergunta "Como posso ajudar?" e o campo "Pergunte ao Aion" (`home-composer.tsx`, grande, no meio da tela, com "Para" escolhendo o agente). Abaixo do campo,
-// linhas discretas: a aprovação que vence primeiro (só quando há pendência, com "Ver todas" ali mesmo) e "Seus agentes" com a prévia da última novidade de cada um. Sem bots, a
-// saudação e a lista dão lugar ao estado vazio com "Criar agente"; sem agente ativo o campo não aparece, porque não há a quem escrever.
+// Início (`/`; phase 5, T5; phase 18, A19 a A21; spec F4, A7 a A9): a tela em que o app abre, em qualquer largura. No celular o cabeçalho só com o logotipo (Configurações é a aba
+// Ajustes da barra inferior; no desktop a marca é a Faísca do trilho, e o Início é o primeiro destino). Depois, centrados na coluna (Início do catálogo do web), a Faísca do
+// Aion, a saudação pelo fuso do dono (o `<h1>`) com o resumo do momento e o campo "Pergunte a <agente>" (`home-composer.tsx`, grande, com o chip "Para" escolhendo o agente).
+// Abaixo do campo: "Aguardando você" com a aprovação que vence primeiro, respondível no próprio cartão, e "Ver todas" levando à tela Aprovações (`/pendencias`), e "Agentes"
+// num grupo de linhas com a prévia da última novidade de cada um. Os arquivados ficam no painel de agentes e em Ajustes → Agentes. Sem bots, a saudação e a lista dão lugar
+// ao estado vazio com "Criar agente"; sem agente ativo o campo não aparece, porque não há a quem escrever.
 //
 // Dados: tudo vem dos stores e das leituras que as outras telas já usam (nada novo no servidor além da prévia de `GET /api/bots`): `useLiveBots` (estado ao vivo, prévia
 // e não lido), `usePendingActivities` (as pendências, na ordem em que vencem) e as preferências do shell (fuso e nome). Nenhuma seção inventa
@@ -13,25 +14,24 @@
 // Saudação: depende da hora do navegador e do fuso configurado, então só é desenhada depois da hidratação e das preferências (senão o HTML do servidor traria a hora do
 // servidor, ou a faixa do navegador piscaria para a do fuso do dono); a linha tem altura reservada, e o nome entra na mesma linha quando chega.
 import { type BotSummary, type PendingActivity } from '@aion/shared';
-import { Plus, Settings } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { PendingRow } from '@/components/activities/activity-rows';
+import { PendingApprovalItem } from '@/components/approvals/pending-approval-item';
 import { usePendingActivities } from '@/components/activities/use-pending-activities';
+import { AgentRow } from '@/components/bots/agent-row';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { NewAgentButton } from '@/components/bots/new-agent';
-import { liveStateLine } from '@/components/bots/bot-display';
 import { activeBots, archivedBots, useLiveBots } from '@/components/bots/bots-store';
 import { Logo } from '@/components/brand/logo';
 import { useAppSettings } from '@/components/settings/settings-provider';
-import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
-import { UNREAD_LABEL, UnreadDot } from '@/components/ui/unread-dot';
+import { cn } from '@/lib/cn';
 import { browserTimeZone } from '@/lib/format';
 import { useNow } from '@/lib/use-now';
 import { HomeComposer } from './home-composer';
-import { countWorking, greetingText, momentSummary, stateBadgeOf } from './home-state';
-import { useSettingsHref } from '@/components/settings/use-settings-href';
+import { countWorking, greetingText, momentSummary } from './home-state';
+import { ListGroup, SectionLabel } from '@/components/ui/list';
 
 /** A hidratação já aconteceu? Falso no servidor e no primeiro quadro do navegador, verdadeiro depois: o que depende de hora ou de fuso só é desenhado então. */
 function useHydrated(): boolean {
@@ -48,24 +48,19 @@ function useHydrated(): boolean {
  */
 let greetingEntered = false;
 
-/** Cabeçalho do celular: o logotipo e a engrenagem de Configurações (abre a lista das seções do modal). Fora do celular a marca é a estrela da barra de ícones. */
+/** Cabeçalho do celular: só o logotipo; Configurações é a aba Ajustes da barra inferior (M1). Fora do celular a marca é a Faísca do trilho. */
 function HomeHeader() {
-  const settingsHref = useSettingsHref();
   return (
-    <header className="flex h-[52px] shrink-0 items-center justify-between px-4 md:hidden">
+    <header className="flex h-12 md:h-[52px] shrink-0 items-center px-4 md:hidden">
       <Logo height={24} />
-      <Button asChild variant="ghost" size="icon">
-        <Link href={settingsHref()} scroll={false} aria-label="Configurações">
-          <Settings className="size-[18px]" strokeWidth={1.5} aria-hidden />
-        </Link>
-      </Button>
     </header>
   );
 }
 
 /**
  * A saudação (Suposição 9), centrada: a Faísca do Aion (64 px, em `--faisca`, com o halo), "Bom dia/Boa tarde/Boa noite" no fuso do dono seguida de ", {nome}" quando ele preencheu
- * "Como te chamar", a pergunta "Como posso ajudar?" (A19) e o resumo do momento (Suposição 10), que só aparece com bots e pendências já lidos. É o `<h1>` da tela, em Fredoka (só aqui e no vazio).
+ * "Como te chamar", e o resumo do momento (Suposição 10), que só aparece com bots e pendências já lidos. É o `<h1>` da tela, em Fredoka (só aqui e no vazio).
+ * No celular (catálogo, "Início") fica compacta e à esquerda: sem a Faísca grande, com o resumo em 15.
  */
 function Greeting({ summary }: { summary: string | null }) {
   const hydrated = useHydrated();
@@ -79,32 +74,32 @@ function Greeting({ summary }: { summary: string | null }) {
   const zone = load.status === 'ready' ? load.saved.timeZone : (browserTimeZone() ?? 'UTC');
   const text = hydrated && load.status !== 'loading' ? greetingText(now, zone, load.status === 'ready' ? load.saved.ownerName : '') : '';
   return (
-    <div className="flex flex-col items-center gap-3 pt-2 text-center">
+    <div className="flex flex-col items-center gap-3 pt-2 text-center max-md:items-start max-md:text-left">
       {/* O halo (`--grad-hero`) é menor aqui (160 % da Faísca, não os 260 % das telas de destaque): a coluna rola por dentro e cortaria um halo largo na borda esquerda e no topo. */}
-      <div className="faisca-halo w-fit shrink-0 [&::before]:w-[160%]!">
+      <div className="faisca-halo w-fit shrink-0 max-md:hidden [&::before]:w-[160%]!">
         <BotAvatar owner={null} size={64} enter={enter} />
       </div>
       <div className="min-w-0">
         <h1 className="min-h-[30px] font-display text-display-sm text-fg">{text}</h1>
-        <p className="mt-1 text-base text-muted">Como posso ajudar?</p>
-        {summary === null ? null : <p className="mt-1 text-xs text-muted">{summary}</p>}
+        {summary === null ? null : <p className="mt-1 text-sm text-muted max-md:text-[15px]/6">{summary}</p>}
       </div>
     </div>
   );
 }
 
-/** Estado vazio (nenhum bot, nem arquivado): a Faísca dormindo de 112 px com o halo, o convite e "Criar agente". É o `<h1>` da tela, em Fredoka. */
+/** Estado vazio (nenhum bot, nem arquivado): a Faísca dormindo de 112 px com o halo (72 no celular, regra "Estados de tela"), o convite e "Criar agente". É o `<h1>` da tela, em Fredoka. */
 function FirstBotEmpty() {
   return (
     <div className="flex flex-col items-center gap-3 px-2 pt-6 text-center">
       <div className="faisca-halo w-fit">
-        <BotAvatar owner={null} size={112} state="sleep" enter />
+        <BotAvatar owner={null} size={112} state="sleep" enter className="max-md:size-[72px]" />
       </div>
       <h1 className="font-display text-display-sm text-fg">Seus agentes começam aqui</h1>
       <p className="max-w-[30ch] text-sm text-muted">Cada agente tem nome, Alma e memória próprios, e trabalha mesmo com o app fechado.</p>
       <NewAgentButton>
         {(open) => (
           <Button variant="primary" className="w-full md:w-auto" onClick={open}>
+            <Plus className="size-4" strokeWidth={2} aria-hidden />
             Criar agente
           </Button>
         )}
@@ -114,115 +109,74 @@ function FirstBotEmpty() {
 }
 
 /**
- * O cartão da aprovação que vence primeiro (Suposição 11): a linha de pendência (`PendingRow`, link para a conversa já no cartão, onde a aprovação é respondida)
- * e, com mais de uma pendência, "Ver todas (N)", que abre as demais aqui mesmo (a tela Aprovações saiu: cada agente tem as dele na aba Aprovações do perfil, e o
- * Início é o único lugar que reúne as de todos). Sem pendência, a seção não existe.
+ * O cartão da aprovação que vence primeiro (Suposição 11), em qualquer largura: a pendência com "Permitir uma vez" e "Negar" no próprio cartão (M6 do plano do celular,
+ * W6 do plano do web) e, com mais de uma, "Ver todas (N)" levando à tela Aprovações (`/pendencias`). Sem pendência, a seção não existe.
  */
-function PendingCard({ pending, now }: { pending: readonly PendingActivity[]; now: number }) {
-  const [expanded, setExpanded] = useState(false);
+function PendingCard({ pending }: { pending: readonly PendingActivity[] }) {
   const first = pending[0];
   if (first === undefined) return null;
-  const shown = expanded ? pending : [first];
   return (
-    <section aria-label="Aguardando você" className="flex flex-col gap-2">
-      <ul id="pendencias-inicio">
-        {shown.map((item) => (
-          <PendingRow key={item.approvalId} item={item} now={now} />
-        ))}
+    <section aria-label="Aguardando você" className="flex flex-col">
+      <SectionLabel
+        action={
+          pending.length > 1 ? (
+            <Link href="/pendencias" className="font-medium text-info underline-offset-4 hover:underline">
+              Ver todas ({pending.length})
+            </Link>
+          ) : null
+        }
+      >
+        Aguardando você
+      </SectionLabel>
+      <ul>
+        <PendingApprovalItem item={first} onDone={() => undefined} showAgent />
       </ul>
-      {pending.length > 1 ? (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls="pendencias-inicio"
-          onClick={() => setExpanded((value) => !value)}
-          className="self-end rounded-sm text-sm font-medium text-fg underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-focus"
-        >
-          {expanded ? 'Mostrar só a primeira' : `Ver todas (${pending.length})`}
-        </button>
-      ) : null}
     </section>
   );
 }
 
-/**
- * Linha de um bot (Suposição 13): Faísca de 32 px no estado ao vivo (só a de um bot trabalhando ou aguardando se mexe), nome e prévia da última novidade (uma linha cada,
- * com reticências), o selo de estado (Trabalhando, Aguardando e Erro; os demais estados ficam sem selo e o texto deles vai para o leitor de tela) e a bolinha de não lido
- * (com "Novidades não lidas" para o leitor de tela). A linha inteira é o link da conversa do bot.
- */
-function BotRow({ bot }: { bot: BotSummary }) {
-  const badge = stateBadgeOf(bot.runState);
-  return (
-    <li>
-      <Link
-        href={`/bots/${bot.id}`}
-        title={bot.name}
-        className="flex min-h-12 items-center gap-3 rounded-md px-2 py-2 transition-colors hover:bg-surface-hover active:bg-selected"
-      >
-        <BotAvatar owner={bot} size={32} state={bot.runState} className="shrink-0" />
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="truncate text-sm/5 font-medium text-fg">{bot.name}</span>
-          <span className="truncate text-xs/4 text-muted">{bot.preview}</span>
-        </span>
-        {badge === null ? <span className="sr-only">{liveStateLine(bot).text}</span> : <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>}
-        {bot.unread ? (
-          <>
-            <span className="sr-only">{UNREAD_LABEL}</span>
-            <UnreadDot />
-          </>
-        ) : null}
-      </Link>
-    </li>
-  );
-}
+/** Quantos agentes o Início mostra no celular; o resto fica na aba Agentes. */
+const MOBILE_AGENTS = 3;
 
-/** "Seus agentes": o título com "Novo agente", os agentes ativos na ordem do painel do desktop e "Arquivados (N)" recolhido no fim (a bolinha de um arquivado só aparece dentro dele). */
+/**
+ * "Agentes": o rótulo com "Novo agente" (desktop) ou "Ver todos os agentes" (celular, M1, que leva à aba Agentes da barra) e os agentes ativos num grupo de linhas, na
+ * ordem do painel; no celular, só os 3 primeiros. Os arquivados não aparecem aqui: ficam no painel de agentes, na aba Agentes do celular e em Ajustes → Agentes.
+ */
 function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
-  const [archivedOpen, setArchivedOpen] = useState(false);
   const active = activeBots(bots);
   const archived = archivedBots(bots);
   return (
-    <section aria-labelledby="inicio-bots" className="flex flex-col gap-1">
-      <div className="flex items-center justify-between">
-        <h2 id="inicio-bots" className="text-sm font-medium text-muted">
-          Seus agentes
-        </h2>
-        <NewAgentButton>
-          {(open) => (
-            <Button variant="ghost" size="sm" onClick={open}>
-              <Plus className="size-4" strokeWidth={1.5} aria-hidden />
-              Novo agente
-            </Button>
-          )}
-        </NewAgentButton>
-      </div>
+    <section aria-labelledby="inicio-bots" className="flex flex-col">
+      <SectionLabel
+        id="inicio-bots"
+        action={
+          <>
+            {active.length > MOBILE_AGENTS || archived.length > 0 ? (
+              <Link href="/bots" className="font-medium text-info md:hidden">
+                Ver todos os agentes
+              </Link>
+            ) : null}
+            <NewAgentButton>
+              {(open) => (
+                <button type="button" onClick={open} className="font-medium text-info underline-offset-4 hover:underline max-md:hidden">
+                  Novo agente
+                </button>
+              )}
+            </NewAgentButton>
+          </>
+        }
+      >
+        Agentes
+      </SectionLabel>
       {active.length > 0 ? (
-        <ul aria-labelledby="inicio-bots" className="flex flex-col">
-          {active.map((bot) => (
-            <BotRow key={bot.id} bot={bot} />
+        <ListGroup aria-labelledby="inicio-bots">
+          {active.map((bot, index) => (
+            <AgentRow key={bot.id} bot={bot} grouped className={index >= MOBILE_AGENTS ? 'max-md:hidden' : undefined} />
           ))}
-        </ul>
+        </ListGroup>
       ) : (
         <p className="px-2 py-2 text-sm text-subtle">Nenhum agente ativo.</p>
       )}
-      {archived.length > 0 ? (
-        <div>
-          <button
-            type="button"
-            aria-expanded={archivedOpen}
-            aria-controls="inicio-arquivados"
-            onClick={() => setArchivedOpen((open) => !open)}
-            className="flex h-10 w-full items-center rounded-md px-2 text-sm font-medium text-muted transition-colors hover:bg-surface-hover"
-          >
-            Arquivados ({archived.length})
-          </button>
-          <ul id="inicio-arquivados" hidden={!archivedOpen} aria-label="Agentes arquivados" className="flex flex-col">
-            {archived.map((bot) => (
-              <BotRow key={bot.id} bot={bot} />
-            ))}
-          </ul>
-        </div>
-      ) : null}
     </section>
   );
 }
@@ -234,7 +188,6 @@ function BotsSection({ bots }: { bots: readonly BotSummary[] }) {
 export function HomeView() {
   const { status, bots } = useLiveBots();
   const { load: pendingLoad } = usePendingActivities();
-  const now = useNow(30_000);
   const pending = pendingLoad.status === 'ready' ? pendingLoad.pending : null;
   // O vazio só vale com a lista lida e sem nenhum bot (nem arquivado): enquanto carrega, nenhuma seção de lista aparece (e nenhum vazio pisca).
   const empty = status === 'ready' && bots.length === 0;
@@ -246,15 +199,16 @@ export function HomeView() {
     <div className="flex h-full min-h-0 flex-col">
       <HomeHeader />
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-6 px-4 pb-6 md:px-6 md:pt-[12vh]">
+        <div className={cn('mx-auto flex min-h-full w-full max-w-[760px] flex-col gap-6 px-4 md:px-6 md:pt-[12vh] md:pb-6', agents.length === 0 && 'pb-6')}>
           {empty ? <FirstBotEmpty /> : <Greeting summary={summary} />}
-          {/* O campo é o `Composer` (uma fonte só, a mesma da conversa): grande, no meio, e escreve a um agente ativo (`home-composer.tsx`); sem agente ativo não há destino. */}
+          {/* O campo é o `Composer` (uma fonte só, a mesma da conversa) e escreve a um agente ativo (`home-composer.tsx`); sem agente ativo não há destino. No desktop fica
+              grande, no meio; no celular (M5) desce para o rodapé, depois das listas, e fica preso embaixo ao rolar (`sticky`, com o fundo da página por baixo). */}
           {agents.length > 0 ? (
-            <div className="-mx-3 md:-mx-6">
+            <div className="-mx-3 max-md:sticky max-md:bottom-0 max-md:order-last max-md:mt-auto max-md:bg-app md:-mx-6">
               <HomeComposer agents={agents} />
             </div>
           ) : null}
-          {empty || pending === null ? null : <PendingCard pending={pending} now={now} />}
+          {empty || pending === null ? null : <PendingCard pending={pending} />}
           {bots.length > 0 ? <BotsSection bots={bots} /> : null}
         </div>
       </div>

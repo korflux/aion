@@ -66,10 +66,10 @@ function ArchivedBanner({ bot, onRestored }: { bot: Bot; onRestored: (bot: Bot) 
  */
 function HeaderSkeleton() {
   return (
-    <div aria-hidden className="flex h-[52px] shrink-0 items-center gap-2 px-4 md:gap-3 md:px-6">
+    <div aria-hidden className="flex h-12 md:h-[52px] shrink-0 items-center gap-2 px-4 md:gap-3 md:px-6">
       <div className="-ml-2 size-10 shrink-0 md:hidden" />
       <div className="size-8 shrink-0 animate-pulse rounded-full bg-surface" />
-      <div className="h-3.5 w-32 animate-pulse rounded-sm bg-surface" />
+      <div className="h-3.5 w-32 animate-pulse rounded-md bg-surface" />
     </div>
   );
 }

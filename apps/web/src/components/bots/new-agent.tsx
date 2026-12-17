@@ -54,7 +54,12 @@ export function NewAgentDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         if (!saving) onOpenChange(next);
       }}
     >
-      <ModalContent title="Novo agente" description="Escolha a cor. O nome você dá na conversa, quando o agente perguntar.">
+      {/* No celular o diálogo vira uma folha presa embaixo, sobre a tela de onde veio (passo 7 do plano do celular); o comportamento do modal (foco, Esc) é o mesmo. */}
+      <ModalContent
+        title="Novo agente"
+        description="Escolha a cor. O nome você dá na conversa, quando o agente perguntar."
+        className="max-md:bottom-0 max-md:top-auto max-md:w-full max-md:max-w-none max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[calc(1.5rem+env(safe-area-inset-bottom))]"
+      >
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -63,7 +68,7 @@ export function NewAgentDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           className="mt-4 flex flex-col gap-4"
         >
           <div className="flex justify-center">
-            <BotAvatar owner={{ name: 'Novo agente', color: valid ? color : BOT_DEFAULT_COLOR }} size={64} />
+            <BotAvatar owner={{ name: 'Novo agente', color: valid ? color : BOT_DEFAULT_COLOR }} size={64} className="max-md:size-[84px]" />
           </div>
           <ColorPicker
             value={color}
@@ -80,10 +85,11 @@ export function NewAgentDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </p>
           ) : null}
           <ModalActions>
-            <Button variant="secondary" disabled={saving} onClick={() => onOpenChange(false)}>
+            {/* No celular a folha tem uma ação só (catálogo, "Novo agente"): fecha pelo toque fora ou pelo Voltar do aparelho. */}
+            <Button variant="secondary" disabled={saving} onClick={() => onOpenChange(false)} className="max-md:hidden">
               Cancelar
             </Button>
-            <Button type="submit" variant="primary" disabled={saving || !valid} aria-busy={saving || undefined}>
+            <Button type="submit" variant="primary" disabled={saving || !valid} aria-busy={saving || undefined} className="max-md:w-full">
               {saving ? 'Criando…' : 'Criar agente'}
             </Button>
           </ModalActions>

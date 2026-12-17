@@ -89,7 +89,8 @@ test('contexto salva presets, preserva falha/retry e reabre herança no editor e
     await attachShot(page, testInfo, `phase8-t1-editor-${width}`);
   }
   await page.getByLabel('Contexto', { exact: true }).selectOption('global');
-  await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+  // A última largura do laço é a do celular (360 px): o Salvar do editor fica no rodapé, como "Salvar alterações" (catálogo `agenteAjustes`).
+  await page.getByRole('button', { name: 'Salvar alterações', exact: true }).click();
   await page.waitForURL(`/bots/${bot.id}`);
   await page.goto(`/bots/${bot.id}/editar`);
   await expect(page.getByLabel('Contexto', { exact: true })).toHaveValue('global');

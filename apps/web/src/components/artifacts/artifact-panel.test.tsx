@@ -14,6 +14,7 @@ import type { SessionInfo } from '@aion/shared';
 import { act, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { SessionProvider } from '@/lib/session-context';
 import { DocView } from '@/components/docs/doc-view';
 import { ArtifactCards } from './artifact-card';
@@ -141,7 +142,7 @@ async function mount(ui: ReactElement) {
   document.body.append(container);
   const root = createRoot(container);
   mounted.push({ root, container });
-  await act(async () => root.render(<SessionProvider session={SESSION}>{ui}</SessionProvider>));
+  await act(async () => root.render(<SessionProvider session={SESSION}><TooltipProvider>{ui}</TooltipProvider></SessionProvider>));
   return container;
 }
 
@@ -153,6 +154,14 @@ const eventually = (check: () => void) =>
 
 const doNow = (action: () => void) => act(async () => action());
 const click = (element: HTMLElement) => doNow(() => element.click());
+
+/** Abre um menu do Radix pelo teclado (o gatilho abre com Enter; o jsdom não tem o `pointerdown` que o mouse usa) e devolve o item pelo texto. */
+async function menuItem(trigger: string, name: string): Promise<HTMLElement> {
+  await doNow(() => button(trigger).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  const found = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === name);
+  if (!found) throw new Error(`Item "${name}" não encontrado no menu "${trigger}".`);
+  return found;
+}
 
 /** O botão pelo nome visível ou acessível, no documento inteiro (o popup abre em portal). */
 function button(name: string): HTMLButtonElement {
@@ -255,7 +264,7 @@ describe('abrir e fechar o painel pela URL (A5 e A6)', () => {
   it('excluir o doc pelo painel fecha o painel, sem sair da conversa (a página do doc levaria ao Início)', async () => {
     await mount(<Harness />);
     await openCard(PLANO);
-    await click(button('Excluir'));
+    await click(await menuItem('Mais ações do doc', 'Excluir doc…'));
     await click(button('Excluir doc'));
     await eventually(() => expect(panelEl()).toBeNull());
     expect(api.deleted).toEqual([PLANO.id]);
@@ -383,35 +392,26 @@ describe('guarda de descarte: texto não salvo no painel nunca se perde em silê
   });
 });
 
-describe('cabeçalho do doc: rótulos e quebra de linha pela largura certa (A30)', () => {
+describe('cabeçalho do doc: ações pela largura certa (A30; W8 do plano do web)', () => {
   // O jsdom não mede layout: aqui vai a REGRA (quem decide e que nenhum controle perde o nome); a geometria real, cada controle dentro do painel em 1280 e 375 px, é do E2E (A30).
-  const ACTIONS = ['Histórico', 'Compartilhar', 'Baixar .md', 'Excluir'];
-  /** O span do rótulo de uma ação do cabeçalho (o texto continua no DOM quando só o ícone aparece: é o nome acessível). */
-  const labelOf = (name: string) => [...button(name).querySelectorAll('span')].find((item) => item.textContent === name)!;
+  const ICONS = ['Histórico de versões', 'Compartilhar com agentes', 'Baixar .md', 'Mais ações do doc'];
 
-  it('embutido no painel, o rótulo e o tamanho dos botões seguem a largura DO PAINEL (container query), não a da janela, e o grupo quebra a linha em vez de passar da borda', async () => {
+  it('embutido no painel, as ações são ícones com nome acessível em qualquer largura (o painel não tem a folha do celular), e o cabeçalho quebra a linha em vez de passar da borda', async () => {
     await mount(<Harness />);
     await openCard(PLANO);
-    for (const name of ACTIONS) {
-      // O rótulo some só de vista (sr-only) abaixo de 42 rem de painel; o nome acessível é o mesmo texto.
-      expect(labelOf(name).className, name).toContain('@max-2xl/panel:sr-only');
-      expect(labelOf(name).className, name).not.toContain('max-md:');
-      expect(button(name).className, name).toContain('@max-2xl/panel:size-10');
-      expect(button(name).className, name).not.toContain('max-md:');
-      expect(button(name).textContent?.trim(), name).toBe(name);
+    for (const name of ICONS) {
+      expect(button(name).getAttribute('aria-label'), name).toBe(name);
+      expect(button(name).parentElement!.className, name).not.toContain('max-md:hidden');
     }
+    expect([...document.body.querySelectorAll('button')].some((item) => item.getAttribute('aria-label') === 'Ações do doc')).toBe(false);
     expect(button('Editar').textContent?.trim()).toBe('Editar');
-    expect(button('Editar').parentElement!.className).toContain('flex-wrap');
+    expect(button('Editar').closest('header')!.className).toContain('flex-wrap');
   });
 
-  it('a página própria do doc não muda: o rótulo e o tamanho seguem a janela (abaixo de 768 px) e o grupo não quebra', async () => {
+  it('na página própria do doc, os ícones somem abaixo de 768 px e a folha "Ações do doc" assume no celular', async () => {
     await mount(<DocView docId={PLANO.id} />);
     await eventually(() => expect(document.body.querySelector('h1')?.textContent).toBe(PLANO.title));
-    for (const name of ACTIONS) {
-      expect(labelOf(name).className, name).toContain('max-md:sr-only');
-      expect(labelOf(name).className, name).not.toContain('@max-2xl/panel');
-      expect(button(name).className, name).toContain('max-md:size-10');
-    }
-    expect(button('Editar').parentElement!.className).not.toContain('flex-wrap');
+    for (const name of ICONS) expect(button(name).parentElement!.className, name).toContain('max-md:hidden');
+    expect(button('Ações do doc').className).toContain('md:hidden');
   });
 });

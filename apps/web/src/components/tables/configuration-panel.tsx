@@ -5,11 +5,12 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Drawer, DrawerContent } from '@/components/ui/drawer';
 import { Modal, ModalActions, ModalContent } from '@/components/ui/modal';
+import { focusOrigin } from '@/lib/focus-origin';
 
 /** Guarda o ponto de abertura e protege fechar/Escape/recarregar quando há alterações locais. */
 export function ConfigurationPanel({ title, dirty, busy, wide, children, footer, onClose }: { title: string; dirty: boolean; busy: boolean; wide?: boolean; children: ReactNode; footer: ReactNode; onClose: () => void }) {
   const [discard, setDiscard] = useState(false);
-  const opener = useRef<HTMLElement | null>(typeof document === 'undefined' ? null : document.activeElement as HTMLElement);
+  const opener = useRef<HTMLElement | null>(focusOrigin());
   useEffect(() => {
     if (!dirty) return;
     /** Saída do documento também respeita o rascunho, além do fechamento do drawer. */

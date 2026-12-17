@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { fetchMemoryVersion, fetchMemoryVersions, restoreMemoryVersion } from '@/components/memory/memory-api';
 import { Button } from '@/components/ui/button';
-import { SwitchTrack } from '@/components/ui/switch-track';
+import { Switch } from '@/components/ui/switch-track';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
@@ -161,7 +161,7 @@ export function SoulAutolearnSwitch({ botName }: { botName?: string }) {
   const enabled = load.status === 'ready' && load.enabled;
   const who = botName ?? 'O agente';
   return (
-    <div className="flex min-h-11 items-center justify-between gap-4">
+    <div className="relative flex min-h-11 items-center justify-between gap-4">
       <span className="flex min-w-0 flex-col">
         <span className="text-sm font-medium text-fg">Aprende sozinha</span>
         <span className="text-xs text-muted">
@@ -169,19 +169,7 @@ export function SoulAutolearnSwitch({ botName }: { botName?: string }) {
           agentes.
         </span>
       </span>
-      {/* `aria-disabled` em vez de `disabled` durante a gravação: o botão desabilitado perderia o foco do teclado no meio de um uso por Espaço. */}
-      <button
-        type="button"
-        role="switch"
-        aria-checked={enabled}
-        aria-label="Aprende sozinha"
-        aria-busy={saving || undefined}
-        aria-disabled={saving || load.status !== 'ready' || undefined}
-        onClick={() => void toggle()}
-        className="-mr-1 flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md aria-disabled:opacity-60"
-      >
-        <SwitchTrack on={enabled} />
-      </button>
+      <Switch checked={enabled} label="Aprende sozinha" busy={saving} disabled={saving || load.status !== 'ready'} onToggle={() => void toggle()} className="-mr-1" />
     </div>
   );
 }

@@ -1,11 +1,11 @@
 // Prova do serviço de autenticação (A1) contra PostgreSQL real e relógio controlado.
 // Cada teste percorre uma jornada completa e confere os efeitos observáveis: respostas, banco e auditoria.
 import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
-import { migrateTestDatabase } from '../testing/migrate';
+import { createMigratedTestDatabase } from '../testing/migrate';
 import { createPool, type Pool } from '../db/pool';
 import { DomainError } from '../errors';
 import { createLogger } from '../logging';
-import { createTestDatabase, type TestDatabase } from '../testing/postgres';
+import type { TestDatabase } from '../testing/postgres';
 import { createCredentialVerifier } from './credentials';
 import {
   AuthService,
@@ -65,9 +65,8 @@ const auditActions = async (): Promise<string[]> =>
   );
 
 beforeAll(async () => {
-  database = await createTestDatabase(inject('adminDatabaseUrl'));
+  database = await createMigratedTestDatabase(inject('adminDatabaseUrl'));
   pool = createPool(database.url, { applicationName: 'auth-test', max: 5 });
-  await migrateTestDatabase(pool);
 });
 
 afterAll(async () => {

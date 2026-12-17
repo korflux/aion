@@ -5,7 +5,7 @@
 //
 // Desde o plano "agentes com perfil" a rotina é uma tarefa DENTRO do agente: não há mais a lista global `/rotinas` (308 para o Início). A criação é em
 // `/bots/:id/tarefas/nova` (o agente vem da URL, sem seletor de bot), a edição em `/bots/:id/tarefas/:routineId`, o histórico em `.../historico` (`taskHref`),
-// e as tarefas do agente aparecem na aba Tarefas do perfil (`/bots/:id/perfil`), com o contador de ativas e o link "Nova tarefa programada". Executar agora,
+// e as tarefas do agente aparecem na aba Tarefas do perfil (`/bots/:id/perfil?aba=tarefas`), com o contador de ativas e o link "Nova tarefa programada". Executar agora,
 // Pausar, Retomar, Histórico e Excluir ficam no menu do cabeçalho do editor. O endereço antigo `/rotinas/:id` continua levando à tarefa (`routine-resolver.tsx`).
 //
 // Cobre: o perfil sem tarefas e a criação pelo editor, o construtor de agenda com a prévia (mensal por posição, intervalo com janela, cron e erro
@@ -79,7 +79,7 @@ const toast = (page: Page, text: string) => page.getByText(text, { exact: true }
 const panel = (page: Page) => page.getByRole('complementary');
 /** O perfil do agente em tela própria (`/bots/:id/perfil`), pelo nome exclusivo do bot. */
 const profileOf = (page: Page, botName: string) => page.getByRole('region', { name: `Perfil de ${botName}` });
-/** A seção "Tarefas programadas" da aba Tarefas (aberta por padrão): as tarefas ativas e pausadas do agente, o contador de ativas e "Nova tarefa programada". */
+/** A seção "Tarefas programadas" da aba Tarefas (aberta pelo `?aba=tarefas`, para onde o editor da tarefa volta): as tarefas ativas e pausadas do agente, o contador de ativas e "Nova tarefa programada". */
 const tasksOf = (page: Page, botName: string) => profileOf(page, botName).getByRole('region', { name: 'Tarefas programadas' });
 /** O gatilho do menu de ações da rotina no cabeçalho do editor (`RoutineMenu`). */
 const routineMenu = (page: Page, name: string) => page.getByRole('button', { name: `Ações da tarefa ${name}` });
@@ -211,8 +211,8 @@ test('perfil sem tarefas e criação pelo editor da tarefa: nome, instrução e 
   const botId = await createBot(page, 'Agendador');
   const botName = uniqueBotName('Agendador');
 
-  // A aba Tarefas do perfil (aberta por padrão) é a lista das tarefas do agente: sem nenhuma, o aviso e o link de criar.
-  await page.goto(`/bots/${botId}/perfil`);
+  // A aba Tarefas do perfil (`?aba=tarefas`) é a lista das tarefas do agente: sem nenhuma, o aviso e o link de criar.
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   const tasks = tasksOf(page, botName);
   await expect(tasks.getByText('Nenhuma tarefa programada.')).toBeVisible();
   await expectNoA11yViolations(page);
@@ -248,7 +248,7 @@ test('perfil sem tarefas e criação pelo editor da tarefa: nome, instrução e 
 
   await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   await expect(toast(page, 'Tarefa salva')).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
 
   // A aba Tarefas mostra a tarefa com a próxima execução e o contador de ativas. A agenda legível ("Todos os dias às 07:00 e 18:00") saiu da lista com
   // a página `/rotinas`; ela é conferida abaixo, ao reabrir o editor.
@@ -275,7 +275,7 @@ test('perfil sem tarefas e criação pelo editor da tarefa: nome, instrução e 
   await attachShot(page, testInfo, 'rotina-editor-diaria-375');
   // "Voltar" leva ao perfil do agente (o pai fixo da tarefa), que lista a tarefa na aba Tarefas.
   await backLink(page).click();
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
   await expect(tasks.getByRole('link', { name: /Resumo da manhã/ })).toBeVisible();
   await expect(tasks.getByRole('link', { name: 'Nova tarefa programada' })).toHaveAttribute('href', taskHref(botId));
   await expectNoHorizontalScroll(page);
@@ -307,7 +307,8 @@ test('o construtor de agenda: mensal por posição, intervalo com janela, cron, 
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-editor-mensal-posicao-1440');
 
-  // Intervalo com janela: a cada 30 minutos entre 09:00 e 18:00.
+  // Intervalo com janela: a cada 30 minutos entre 09:00 e 18:00. Intervalo, Anual e Cron ficam em "Avançado" em todas as larguras (WEB-08).
+  await kind(page, 'Avançado').click();
   await kind(page, 'Intervalo').click();
   await page.getByRole('spinbutton', { name: 'A cada' }).fill('30');
   await page.getByRole('checkbox', { name: 'Somente em uma janela do dia' }).check();
@@ -371,6 +372,10 @@ test('o construtor de agenda: mensal por posição, intervalo com janela, cron, 
   await kind(page, 'Mensal').click();
   await expectNoHorizontalScroll(page);
   await attachShot(page, testInfo, 'rotina-editor-mensal-375');
+  // "Avançado" abre o segundo controle já no Cron; fora dele, Intervalo, Anual e Cron não aparecem.
+  await expect(kind(page, 'Intervalo')).toBeHidden();
+  await kind(page, 'Avançado').click();
+  await expect(page.getByRole('radiogroup', { name: 'Agenda avançada' }).getByRole('radio', { name: 'Cron', exact: true })).toHaveAttribute('aria-checked', 'true');
   await kind(page, 'Intervalo').click();
   await expectNoHorizontalScroll(page);
   await attachShot(page, testInfo, 'rotina-editor-intervalo-375');
@@ -388,6 +393,7 @@ test('uma agenda recusada pelo servidor aparece na seção Agenda ao salvar, com
   await page.goto(taskHref(botId));
   await page.getByRole('textbox', { name: 'Nome', exact: true }).fill('Rápida demais');
   await page.getByRole('textbox', { name: 'Instrução' }).fill('Verificar.');
+  await kind(page, 'Avançado').click();
   await kind(page, 'Intervalo').click();
   await page.getByRole('spinbutton', { name: 'A cada' }).fill('2');
   await previewReady(page);
@@ -400,7 +406,7 @@ test('uma agenda recusada pelo servidor aparece na seção Agenda ao salvar, com
   await previewReady(page);
   await page.getByRole('button', { name: 'Salvar tarefa' }).click();
   await expect(toast(page, 'Tarefa salva')).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
 });
 
 test('Executar agora enfileira no bot, o cartão da rotina chega concluído na conversa e o histórico leva até ele', async ({ page }, testInfo) => {
@@ -508,7 +514,7 @@ test('pausar, retomar e excluir pelo menu do editor da tarefa, com o estado e o 
   const item = tasks.getByRole('link', { name: /Para pausar/ });
 
   // A tarefa ativa no perfil, com a próxima execução e o contador.
-  await page.goto(`/bots/${botId}/perfil`);
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   await expect(item).toContainText(/(hoje|amanhã) 07:00/);
   await expect(tasks).toContainText('1 ativa');
 
@@ -524,7 +530,7 @@ test('pausar, retomar e excluir pelo menu do editor da tarefa, com o estado e o 
   await page.keyboard.press('Escape');
 
   // Pausada continua na aba Tarefas, com o texto de estado, e deixa de contar como ativa (o filtro Ativas/Pausadas saiu com a lista global).
-  await page.goto(`/bots/${botId}/perfil`);
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   await expect(item).toContainText('Pausada');
   await expect(tasks).not.toContainText('ativa');
   await expectNoA11yViolations(page);
@@ -534,7 +540,7 @@ test('pausar, retomar e excluir pelo menu do editor da tarefa, com o estado e o 
   await routineMenu(page, 'Para pausar').click();
   await page.getByRole('menuitem', { name: 'Retomar' }).click();
   await expect(toast(page, 'Tarefa retomada')).toBeVisible();
-  await page.goto(`/bots/${botId}/perfil`);
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   await expect(item).toContainText(/(hoje|amanhã) 07:00/);
   await expect(tasks).toContainText('1 ativa');
 
@@ -554,7 +560,7 @@ test('pausar, retomar e excluir pelo menu do editor da tarefa, com o estado e o 
   await page.getByRole('dialog', { name: /Excluir a tarefa/ }).getByRole('button', { name: 'Excluir tarefa' }).click();
   await expect(toast(page, 'Tarefa excluída')).toBeVisible();
   // Depois de excluir, o editor volta ao perfil, que não lista mais a tarefa.
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
   await expect(item).toHaveCount(0);
   await expect(tasks.getByText('Nenhuma tarefa programada.')).toBeVisible();
 });
@@ -573,7 +579,7 @@ test('arquivar o bot pausa as rotinas dele; retomar ou criar tarefa enquanto arq
   await page.getByRole('dialog', { name: 'Arquivar este agente?' }).getByRole('button', { name: 'Arquivar' }).click();
   await expect(toast(page, 'Agente arquivado')).toBeVisible();
 
-  await page.goto(`/bots/${botId}/perfil`);
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   await expect(tasksOf(page, botName).getByRole('link', { name: /Do arquivável/ })).toContainText('Pausada');
   await page.goto(taskHref(botId, routineId));
   await routineMenu(page, 'Do arquivável').click();
@@ -627,7 +633,7 @@ test('a rotina proposta pelo bot já nasce ativa e rodando na agenda: o cartão 
   // saiu da lista com a página `/rotinas`; ela é conferida pela API (`summary`) e, na tela, no cartão acima.
   const routineId = await routineIdByName(page, headers, botId, 'Resumo diário');
   expect(await routineNow(page, routineId, headers)).toMatchObject({ status: 'active', summary: 'Todos os dias às 07:30' });
-  await page.goto(`/bots/${botId}/perfil`);
+  await page.goto(`/bots/${botId}/perfil?aba=tarefas`);
   const tasks = tasksOf(page, uniqueBotName('Proponente'));
   await expect(tasks.getByRole('link', { name: /Resumo diário/ })).toHaveAttribute('href', taskHref(botId, routineId));
   await expect(tasks.getByRole('link', { name: /Resumo diário/ })).toContainText(/(hoje|amanhã) 07:30/);
@@ -703,7 +709,7 @@ test('Editar no cartão abre o editor da rotina ligado ao cartão e, ao salvar, 
 
   // Cancelar não grava nada e leva ao perfil do agente: a rotina segue como o bot a criou e o cartão continua "Ativa".
   await page.getByRole('link', { name: 'Cancelar' }).click();
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
   await page.goto(`/bots/${botId}`);
   await expect(createdCard(page, 'Para editar').getByText('Ativa', { exact: true })).toBeVisible();
   expect(await routineNow(page, routineId, headers)).toMatchObject({ name: 'Para editar', summary: 'Todos os dias às 07:30' });
@@ -1220,7 +1226,7 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
   await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
   await expect(page.getByLabel('Horário 1')).toHaveValue('06:30');
   await page.getByRole('link', { name: 'Cancelar' }).click();
-  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil$`));
+  await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
   await page.goto(`/bots/${botId}`);
   await expect(proposal.getByRole('button', { name: 'Confirmar' })).toBeVisible();
 
@@ -1282,11 +1288,12 @@ test('os cliques dos cartões ANTIGOS: Editar abre o editor preenchido, Confirma
 });
 
 test('o worker dispara sozinho uma rotina única no horário previsto, sem nenhuma tela aberta, e o resultado já está na conversa', async ({ page }, testInfo) => {
-  test.setTimeout(240_000);
+  test.setTimeout(180_000);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   const botId = await createBot(page, 'Madrugador');
-  // O próximo minuto cheio com folga de um minuto para o cadastro (a agenda única precisa estar no futuro quando é salva).
-  const at = new Date(Math.ceil((Date.now() + 70_000) / 60_000) * 60_000);
+  // O próximo minuto cheio com 10 s de folga para o cadastro, uma chamada à API (a agenda única só aceita horário no futuro). A espera fica entre
+  // 10 e 70 s mais um ciclo do agendador (`pollMs`, 5 s); com um minuto de folga ela chegava a 130 s.
+  const at = new Date(Math.ceil((Date.now() + 10_000) / 60_000) * 60_000);
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       .formatToParts(at)
@@ -1308,7 +1315,7 @@ test('o worker dispara sozinho uma rotina única no horário previsto, sem nenhu
         const history = (await (await page.context().request.get(`${ORIGIN}/api/routines/${routineId}/history`, { headers })).json()) as { items: { state: string; manual: boolean }[] };
         return history.items.map((item) => `${item.state}:${item.manual}`);
       },
-      { timeout: 200_000, intervals: [3_000] },
+      { timeout: 120_000, intervals: [1_000] },
     )
     .toEqual(['completed:false']);
   const routine = (await (await page.context().request.get(`${ORIGIN}/api/routines/${routineId}`, { headers })).json()) as { status: string; runCount: number; nextRunAt: string | null };
@@ -1342,7 +1349,7 @@ test('o editor da tarefa não tem seletor de bot nem Faísca, e o perfil do agen
 
     // O grupo da lista de Rotinas (Faísca de 24 px por bot) saiu com a página `/rotinas`; a tarefa aparece no perfil do agente, que mostra a Faísca do agente
     // na cor dele (a viva do perfil, de 112 px na tela própria), sem marcador de inicial.
-    await page.goto(`/bots/${pillId}/perfil`);
+    await page.goto(`/bots/${pillId}/perfil?aba=tarefas`);
     const profile = profileOf(page, pillName);
     await expect(tasksOf(page, pillName).getByRole('link', { name: /Rotina do seletor/ })).toBeVisible();
     await expect(profile.locator('svg.faisca')).toHaveCount(1);
@@ -1357,10 +1364,10 @@ test('o editor da tarefa não tem seletor de bot nem Faísca, e o perfil do agen
     await expect(page.getByRole('combobox', { name: /^(?:Bot|Agente)$/ })).toHaveCount(0);
     await expect(editorFaisca).toHaveCount(0);
 
-    // 375 px: o perfil mantém a Faísca no mesmo tamanho, sem rolagem horizontal.
+    // 375 px: o topo do perfil fica compacto (passo 5 do plano do celular), com a Faísca de 76 px na cor do agente, sem rolagem horizontal.
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`/bots/${pillId}/perfil`);
-    expect(await faiscaLook(profile.locator('svg.faisca'))).toMatchObject({ size: [112, 112], body: '#F472B6' });
+    await page.goto(`/bots/${pillId}/perfil?aba=tarefas`);
+    expect(await faiscaLook(profile.locator('svg.faisca'))).toMatchObject({ size: [72, 72], body: '#F472B6' });
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'perfil-faisca-375');
