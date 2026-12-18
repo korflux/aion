@@ -39,6 +39,8 @@ export interface ApiRequestOptions {
   timeoutMs?: number;
   /** Mantém a requisição viva se a página for descarregada (término da presença ao fechar a aba); corpo pequeno, como exige o navegador. */
   keepalive?: boolean;
+  /** Cabeçalhos próprios da rota (a `Idempotency-Key` da criação de item do cofre); não substituem o `content-type` nem o CSRF. */
+  headers?: Record<string, string>;
 }
 
 /**
@@ -67,8 +69,8 @@ export function redirectToLogin(): void {
 
 /** Chama a API e devolve o JSON (ou `undefined` em 204). Lança ApiError em qualquer falha. */
 export async function apiFetch<T = undefined>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, csrfToken, redirectOnExpired = true, timeoutMs = API_TIMEOUT_MS, keepalive = false } = options;
-  const headers: Record<string, string> = {};
+  const { method = 'GET', body, csrfToken, redirectOnExpired = true, timeoutMs = API_TIMEOUT_MS, keepalive = false, headers: extra = {} } = options;
+  const headers: Record<string, string> = { ...extra };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (csrfToken) headers[CSRF_HEADER] = csrfToken;
 

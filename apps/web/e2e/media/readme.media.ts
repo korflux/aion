@@ -173,14 +173,20 @@ test('capturas e GIF do README', async ({ page, browser }) => {
 
   await page.goto(`/bots/${finance}`);
   await expect(page.getByRole('region', { name: 'Aprovação pendente' })).toBeVisible();
+  // O perfil ao lado nasce fechado e o navegador lembra a escolha: aberto aqui, segue aberto na conversa do Notícias.
+  const profileToggle = page.getByRole('button', { name: 'Perfil', exact: true });
+  await waitForHydration(profileToggle);
+  await profileToggle.click();
+  await expect(page.getByRole('tab', { name: 'Alma' })).toBeVisible();
+  // O ponteiro sai de cima do botão para a captura não mostrar o estado de hover.
+  await page.mouse.move(0, 0);
   await shot(page, 'aprovacao');
 
   await page.goto(`/bots/${news}`);
   await expect(page.getByText('Notícias do mercado').first()).toBeVisible();
-  // O perfil abre ao lado na Alma; a aba Tarefas mostra a tarefa que o cartão da conversa anuncia.
+  // O perfil segue aberto ao lado, na Alma; a aba Tarefas mostra a tarefa que o cartão da conversa anuncia.
   await page.getByRole('tab', { name: 'Tarefas' }).click();
   await expect(page.getByRole('tab', { name: 'Tarefas' })).toHaveAttribute('aria-selected', 'true');
-  // O ponteiro sai de cima da aba para a captura não mostrar o estado de hover.
   await page.mouse.move(0, 0);
   await shot(page, 'rotina');
 

@@ -85,6 +85,10 @@ export function cardTitleOf(card: SystemCard): string {
       return `Tarefa “${card.routineName}” editada`;
     case 'model_without_tools':
       return 'Modelo sem ferramentas';
+    case 'vault_item':
+      return 'Item do cofre';
+    case 'vault_draft':
+      return 'Item preparado para o cofre';
     default:
       return 'Atualização do sistema';
   }

@@ -22,3 +22,8 @@ b68a9c26aac780a1448d4cb6001d90d9e1095d4b:apps/api/src/credentials.routes.test.ts
 b68a9c26aac780a1448d4cb6001d90d9e1095d4b:packages/core/src/credentials/key-probe.test.ts:generic-api-key:159
 # O teste do passo 7 tinha o valor falso da chave de prova num literal `apiKey:` (corrigido no commit seguinte); o achado fica no histórico do commit f69ffd4, que não se reescreve.
 f69ffd47b8e81f23146e59c0e9655dba445886c4:packages/core/src/credentials/key-probe.test.ts:generic-api-key:186
+#
+# vault-items.routes.test.ts e vault/items.test.ts, commit 4fe980e (cofre, passo 2): UUIDs fixos de idempotência numa variável chamada
+# `key`, que a regra generic-api-key confundiu com segredo. Não há segredo real nestes dois pontos.
+4fe980e706c52eddb4b8884d07a8f960990ba7c6:apps/api/src/vault-items.routes.test.ts:generic-api-key:49
+4fe980e706c52eddb4b8884d07a8f960990ba7c6:packages/core/src/vault/items.test.ts:generic-api-key:253

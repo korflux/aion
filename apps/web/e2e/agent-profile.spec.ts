@@ -17,6 +17,7 @@ import {
   test,
   uniqueBotName,
   watchPage,
+  waitForHydration,
 } from './support/fixtures';
 
 test.describe.configure({ mode: 'serial' });
@@ -67,6 +68,14 @@ test('desktop: o perfil fica ao lado da conversa larga, abre e fecha pelo botão
 
   await page.goto(`/bots/${agent.id}`);
   const profile = profileOf(page, agent.name);
+  // Sem escolha gravada o perfil nasce fechado (WEB-03); o "Perfil" do cabeçalho o abre, e a escolha fica lembrada ao recarregar.
+  const toggle = page.getByRole('button', { name: 'Perfil', exact: true });
+  await waitForHydration(toggle);
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(profile).toHaveCount(0);
+  await toggle.click();
+  await expect(profile).toBeVisible();
+  await page.reload();
   await expect(profile).toBeVisible();
   await expect(profile.getByRole('heading', { level: 2, name: agent.name })).toBeVisible();
   const tabs = tabsOf(page, agent.name).getByRole('tab');
@@ -109,7 +118,6 @@ test('desktop: o perfil fica ao lado da conversa larga, abre e fecha pelo botão
   // Fechar pelo X do painel e reabrir pelo botão "Perfil" do cabeçalho; a escolha fica lembrada ao recarregar.
   await profile.getByRole('button', { name: 'Fechar perfil' }).click();
   await expect(profile).toHaveCount(0);
-  const toggle = page.getByRole('button', { name: 'Perfil', exact: true });
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await page.reload();
   await expect(page.getByRole('heading', { level: 1, name: agent.name })).toBeVisible();

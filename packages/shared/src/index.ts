@@ -30,3 +30,4 @@ export * from './context-status';
 export * from './objectives';
 export * from './usage';
 export * from './library';
+export * from './vault';

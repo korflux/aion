@@ -100,6 +100,11 @@ export interface RunsWorldOptions {
   contextWindow?: ContextWindowTokens | 'product';
   /** Logger do motor e das ferramentas (padrão: silencioso). Os testes de log passam um que captura as linhas. */
   logger?: Logger;
+  /**
+   * Ferramentas do cofre (`RunEngineOptions.vault`, com a chave mestra do mundo). O PADRÃO É LIGADO, como no worker de produção: o agente sem acesso não recebe nada, então os
+   * testes que afirmam a lista exata de ferramentas e o índice da árvore provam também que o cofre não muda o pedido de quem não tem acesso.
+   */
+  vault?: boolean;
 }
 
 /** Linha da conversa reduzida ao que os testes afirmam. */
@@ -122,7 +127,7 @@ const MASTER_KEY = Buffer.alloc(32, 7);
 /** Janela global dos mundos de teste que não pedem outra: a menor opção do produto (ver `RunsWorldOptions.contextWindow`). */
 export const TEST_WORLD_CONTEXT_WINDOW: ContextWindowTokens = 65536;
 
-export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: engineConfig = {}, tools, now, webSearch: withWebSearch = false, python: withPython, coreCatalog = false, contextWindow = TEST_WORLD_CONTEXT_WINDOW, logger: customLogger }: RunsWorldOptions = {}) {
+export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: engineConfig = {}, tools, now, webSearch: withWebSearch = false, python: withPython, coreCatalog = false, contextWindow = TEST_WORLD_CONTEXT_WINDOW, logger: customLogger, vault: withVault = true }: RunsWorldOptions = {}) {
   const database: TestDatabase = await createMigratedTestDatabase(adminDatabaseUrl ?? inject('adminDatabaseUrl'));
   const pool: Pool = createPool(database.url, { applicationName: 'runs-test', max: 20 });
   if (contextWindow !== 'product') await pool.query('UPDATE app_settings SET bot_context_window_tokens = $1', [contextWindow]);
@@ -139,6 +144,7 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
   const credentials = new CredentialService({ pool, masterKey: MASTER_KEY, provider: opencode, anthropic, connector, webSearch, logger });
   // A Parallel só vai ao motor quando o teste a pede (ver `RunsWorldOptions.webSearch`).
   const engineWebSearch = withWebSearch === false ? {} : { webSearch };
+  const engineVault = withVault ? { vault: { masterKey: MASTER_KEY } } : {};
   // Um cliente só (dono das vagas) para todos os motores do mundo, como um processo do worker.
   const python = withPython
     ? { client: new PythonSandboxClient({ url: withPython.url, token: withPython.token, logger, ...(withPython.requestTimeoutMs ? { requestTimeoutMs: withPython.requestTimeoutMs } : {}) }), maxTotalBytes: withPython.maxTotalBytes ?? 1024 * 1024 * 1024 }
@@ -147,7 +153,7 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
   const models = new ModelService({ pool, credentials, provider, anthropic, logger });
   const bots = new BotService({ pool, models });
   const conversations = new ConversationService({ pool, credentials, models, now });
-  const engine = new RunEngine({ pool, credentials, provider, models, logger, tools, coreCatalog, connector, ...engineWebSearch, ...enginePython, now, config: { ...FAST_ENGINE, ...engineConfig } });
+  const engine = new RunEngine({ pool, credentials, provider, models, logger, tools, coreCatalog, connector, ...engineWebSearch, ...engineVault, ...enginePython, now, config: { ...FAST_ENGINE, ...engineConfig } });
   const approvals = new ApprovalService({ pool, now });
   // Serviço das contas do conector (phase 13): o banco do teste nasce sem nenhuma liberação (A15) e quem cria bots precisa liberar a conta que o bot usa (`releaseConnectorAccounts`).
   const accounts = new ConnectorAccountService({ pool, source: credentials, now });
@@ -186,6 +192,8 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
 
   return {
     pool,
+    /** A chave mestra do mundo (a mesma do motor): o teste do cofre a usa para gravar itens que o agente enxerga. */
+    masterKey: MASTER_KEY,
     upstreams,
     credentials,
     accounts,
@@ -204,7 +212,7 @@ export async function createRunsWorld({ adminDatabaseUrl, realModel, engine: eng
 
     /** Outro motor sobre o mesmo mundo (o primeiro, depois de `stop()`, não reinicia): simula outro worker. */
     createEngine(config: Partial<RunEngineConfig> = {}): RunEngine {
-      return new RunEngine({ pool, credentials, provider, models, logger, tools, coreCatalog, connector, ...engineWebSearch, ...enginePython, now, config: { ...FAST_ENGINE, ...engineConfig, ...config } });
+      return new RunEngine({ pool, credentials, provider, models, logger, tools, coreCatalog, connector, ...engineWebSearch, ...engineVault, ...enginePython, now, config: { ...FAST_ENGINE, ...engineConfig, ...config } });
     },
 
     /**

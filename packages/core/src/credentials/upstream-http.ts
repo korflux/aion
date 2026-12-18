@@ -1,4 +1,4 @@
-// Chamada HTTP de saída para os serviços externos fixos (OpenCode Go, Composio e Parallel): um único ponto que aplica
+// Chamada HTTP de saída para os serviços externos fixos (OpenCode Go, Anthropic, Composio, Parallel e o Have I Been Pwned do cofre): um único ponto que aplica
 // timeout, bloqueio de redirecionamento, limite de tamanho da resposta e a classificação dos status.
 //
 // Por que existe: os adaptadores de cada serviço (`opencode-go.ts`, `composio.ts`) só montam a requisição e
@@ -126,6 +126,19 @@ export async function upstreamGetJson({ url, headers, timeoutMs, fetchImpl }: Up
       json = undefined;
     }
     return { status: response.status, json };
+  } catch (error) {
+    throw new UpstreamUnreachable(error);
+  }
+}
+
+/**
+ * GET de texto puro (a API de senhas do Have I Been Pwned responde `text/plain`), com as mesmas garantias do GET de JSON: sem redirecionamento, prazo que
+ * cobre a leitura do corpo e teto de bytes (`maxBytes`, padrão `MAX_RESPONSE_BYTES`). Lança `UpstreamUnreachable`; qualquer status volta com o texto lido.
+ */
+export async function upstreamGetText({ url, headers, timeoutMs, fetchImpl, maxBytes = MAX_RESPONSE_BYTES }: UpstreamGetOptions & { maxBytes?: number }): Promise<{ status: number; text: string }> {
+  try {
+    const response = await fetchImpl(url, { method: 'GET', headers: { accept: 'text/plain', ...headers }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
+    return { status: response.status, text: await readLimitedText(response, maxBytes) };
   } catch (error) {
     throw new UpstreamUnreachable(error);
   }

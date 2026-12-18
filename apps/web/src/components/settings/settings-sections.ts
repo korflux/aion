@@ -1,12 +1,12 @@
-// As 8 seções do modal de Configurações (plano "agentes com perfil", UI-02 revista): FONTE ÚNICA da ordem, do id, do nome, da descrição e do ícone. O modal
+// As 9 seções do modal de Configurações (plano "agentes com perfil", UI-02 revista): FONTE ÚNICA da ordem, do id, do nome, da descrição e do ícone. O modal
 // (`settings-modal.tsx`) desenha a navegação e a lista do celular a partir daqui, e `next.config.ts` (`SETTINGS_REDIRECTS`) leva as rotas antigas de
 // `/configuracoes/*` a `?config=<id>`; `settings-sections.test.ts` confere que todo destino é uma destas seções.
 //
 // O modal abre sobre a tela em que o dono está, pela query `?config=<id>` (o link é compartilhável e o Voltar do navegador fecha). `?config=` vazio é o índice: no
 // celular, a lista das seções; no desktop, a primeira seção (Geral).
-import { Activity, Bell, Bot, Hand, Layers, Lock, Plug, Settings, type LucideIcon } from 'lucide-react';
+import { Activity, Bell, Bot, Hand, KeyRound, Layers, Lock, Plug, Settings, type LucideIcon } from 'lucide-react';
 
-export const SETTINGS_SECTION_IDS = ['geral', 'agentes', 'conexoes', 'permissoes', 'regras', 'notificacoes', 'dados', 'seguranca'] as const;
+export const SETTINGS_SECTION_IDS = ['geral', 'agentes', 'conexoes', 'permissoes', 'regras', 'notificacoes', 'cofre', 'dados', 'seguranca'] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 
 export interface SettingsSectionInfo {
@@ -26,6 +26,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionInfo[] = [
   { id: 'permissoes', label: 'Permissões', description: 'Regras globais de aprovação por ação', icon: Hand, block: 2 },
   { id: 'regras', label: 'Regras globais', description: 'O texto que todos os agentes seguem, com versões', icon: Layers, block: 2 },
   { id: 'notificacoes', label: 'Notificações', description: 'Este aparelho, dispositivos e avisos por agente', icon: Bell, block: 2 },
+  { id: 'cofre', label: 'Cofre', description: 'Logins, senhas, PINs e notas seguras, com a senha só sua', icon: KeyRound, block: 2 },
   { id: 'dados', label: 'Atividade e armazenamento', description: 'Armazenamento, itens sem agente e execuções recentes', icon: Activity, block: 3 },
   { id: 'seguranca', label: 'Conta e segurança', description: 'Autenticador, sessões e sair', icon: Lock, block: 3 },
 ];
@@ -37,8 +38,14 @@ export const AGENT_PARAM = 'agente';
 /** Parâmetro que abre, dentro da seção Conexões no celular, o detalhe de uma conexão (`?config=conexoes&conexao=<id>`); vale só com essa seção. */
 export const CONNECTION_PARAM = 'conexao';
 
-/** O parâmetro do item aberto de cada seção que tem um (o agente em Agentes, a conexão em Conexões). */
-const ITEM_PARAMS: Readonly<Partial<Record<SettingsSectionId, string>>> = { agentes: AGENT_PARAM, conexoes: CONNECTION_PARAM };
+/**
+ * Parâmetro que abre, dentro da seção Cofre, um item ou uma tela dela (`?config=cofre&item=<id>`, `novo-<tipo>`, `ajustes`; plano do cofre, "Telas"). O endereço
+ * só leva ids: nome, usuário e senha nunca entram nele. Quem lê o valor é `vault/vault-route.ts`.
+ */
+export const VAULT_ITEM_PARAM = 'item';
+
+/** O parâmetro do item aberto de cada seção que tem um (o agente em Agentes, a conexão em Conexões, o item no Cofre). */
+const ITEM_PARAMS: Readonly<Partial<Record<SettingsSectionId, string>>> = { agentes: AGENT_PARAM, conexoes: CONNECTION_PARAM, cofre: VAULT_ITEM_PARAM };
 
 /**
  * As conexões que a lista-resumo do celular abre (catálogo `cfgConexoes`): cada id mostra um cartão que já existe na seção Conexões, sozinho. É a fonte única do id
@@ -67,7 +74,7 @@ export function settingsSectionOf(value: string | null): SettingsSectionId | 'in
 /**
  * Endereço que abre o modal sobre o caminho e a query atuais (preserva os outros parâmetros, como `?artefato=`). Sem `section`, o índice. É o `href` dos links de
  * Configurações em qualquer tela: o modal mora na casca e abre onde o dono está. `itemId` abre o item da seção que tem um: o editor do agente em Agentes, o detalhe
- * da conexão em Conexões; em outra seção é ignorado. Trocar de seção (ou voltar à lista da seção) descarta o item aberto.
+ * da conexão em Conexões, o item ou a tela do Cofre; em outra seção é ignorado. Trocar de seção (ou voltar à lista da seção) descarta o item aberto.
  */
 export function settingsHref(pathname: string, search: string, section?: SettingsSectionId, itemId?: string): string {
   const params = new URLSearchParams(search);

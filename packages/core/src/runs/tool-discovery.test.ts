@@ -19,6 +19,7 @@ import { COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL } from './composio-tools';
 import { INTERNAL_TOOLS } from './engine';
 import { attachmentBlock } from './untrusted-content';
 import { RUN_PYTHON_TOOL } from './run-python';
+import { VAULT_TOOLS } from './vault-tools';
 import { WEB_FETCH_TOOL, WEB_SEARCH_TOOL } from './web-tools';
 
 /** Ferramenta de teste volumosa prova economia do catálogo, sem valores reais nem mudança de autorização. */
@@ -394,8 +395,8 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     if (!handler) throw new Error(`ferramenta ${name} não está no catálogo padrão`);
     return handler.definition;
   };
-  /** Os nomes que o catálogo padrão do bot tem de verdade: internas, Python, web, o histórico e as duas portas do conector. */
-  const knownNames = (): Set<string> => new Set([...INTERNAL_TOOLS.map((tool) => tool.definition.name), RUN_PYTHON_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]);
+  /** Os nomes que o catálogo padrão do bot tem de verdade: internas, Python, web, cofre, o histórico e as duas portas do conector. */
+  const knownNames = (): Set<string> => new Set([...INTERNAL_TOOLS.map((tool) => tool.definition.name), RUN_PYTHON_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, ...VAULT_TOOLS, READ_ACTIVITY, ...CONNECTOR_PORTS]);
 
   it('A32: a árvore é a fonte única do caminho: todo handler padrão tem caminho, todo caminho aponta para uma ferramenta do catálogo, um nome pertence a um galho só e a composição é a da decisão 23', () => {
     const grouped = TOOL_TREE.flatMap((group) => group.tools);
@@ -421,6 +422,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
       'ferramentas/historico': ['search_history', 'read_activity', 'read_attachment'],
       'ferramentas/web': ['web_search', 'web_fetch'],
       'ferramentas/python': ['run_python'],
+      'ferramentas/cofre': ['vault_find', 'vault_offer', 'vault_check', 'vault_prepare'],
     });
     // Cada esquema abre íntegro e sem teto (ponytail em groupOpeningResults): enquanto nenhum passar de 12.000 caracteres, o teto de CTX-10 nem seria aplicado a ele.
     for (const tool of INTERNAL_TOOLS) expect(JSON.stringify(tool.definition).length, tool.definition.name).toBeLessThan(RESULT_PROMPT_MAX_CHARS);
@@ -432,7 +434,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     expect(resolveTreePath('artefatos/docs')).toEqual({ kind: 'branch', path: 'artefatos/docs', tools: TOOL_TREE[0]!.tools });
     expect(resolveTreePath('artefatos')!.tools).toEqual(TOOL_TREE.filter((group) => group.path.startsWith('artefatos/')).flatMap((group) => group.tools));
     expect(resolveTreePath('artefatos/tabelas')!.tools).toHaveLength(17);
-    expect(resolveTreePath('ferramentas')!.tools).toHaveLength(12);
+    expect(resolveTreePath('ferramentas')!.tools).toHaveLength(16);
     expect(resolveTreePath('conector')).toMatchObject({ kind: 'branch', path: 'conector', tools: [...CONNECTOR_PORTS] });
     // Folha: o nome da ferramenta e o caminho completo resolvem para a mesma coisa.
     for (const raw of ['doc_read', 'artefatos/docs/doc_read']) expect(resolveTreePath(raw)).toEqual({ kind: 'leaf', path: 'artefatos/docs/doc_read', tools: ['doc_read'] });

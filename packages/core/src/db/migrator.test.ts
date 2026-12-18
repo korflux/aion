@@ -331,6 +331,26 @@ describe('migrations', () => {
     expect((await pool.query("SELECT count(*)::int AS total FROM doc_mutation_receipts WHERE actor = 'migration:0058'")).rows[0]).toEqual({ total: 0 });
   });
 
+  it('0059 recusa o rollback com item no cofre ou cartão do cofre na conversa e, sem eles, apaga o cofre, os acessos, os rascunhos e os ajustes', async () => {
+    const pool = await freshPool();
+    await migrateTestDatabase(pool);
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0059_vault')!;
+    await pool.query(`INSERT INTO vault_items (kind, name, secret_sealed, created_by) VALUES ('note', 'Nota', 'x', 'owner')`);
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/O cofre tem itens/);
+    expect((await pool.query('SELECT count(*)::int AS n FROM vault_items')).rows[0]).toEqual({ n: 1 });
+    await pool.query('DELETE FROM vault_items');
+    const bot = (await pool.query<{ id: string }>("INSERT INTO bots (name, name_key, color, created_at, updated_at) VALUES ('Cofre', 'cofre', '#60A5FA', now(), now()) RETURNING id")).rows[0]!.id;
+    await pool.query('INSERT INTO vault_bot_access (bot_id) VALUES ($1)', [bot]);
+    await pool.query("INSERT INTO vault_drafts (bot_id, kind, name, expires_at) VALUES ($1, 'login', 'Amazon', now() + interval '1 day')", [bot]);
+    const conversation = (await pool.query<{ id: string }>('INSERT INTO conversations (bot_id, created_at) VALUES ($1, now()) RETURNING id', [bot])).rows[0]!.id;
+    const card = (await pool.query<{ id: string }>("INSERT INTO messages (conversation_id, role, kind, status, content, data, created_at) VALUES ($1, 'system', 'card', 'done', '', '{\"type\":\"vault_item\"}', now()) RETURNING id", [conversation])).rows[0]!.id;
+    await expect(pool.query(migration.rollback)).rejects.toThrow(/cartões do cofre/);
+    await pool.query('DELETE FROM messages WHERE id = $1', [card]);
+    await pool.query(migration.rollback);
+    expect((await pool.query("SELECT to_regclass('vault_items') AS items, to_regclass('vault_keys') AS keys, to_regclass('vault_bot_access') AS access, to_regclass('vault_drafts') AS drafts")).rows[0]).toEqual({ items: null, keys: null, access: null, drafts: null });
+    expect((await pool.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'app_settings' AND column_name LIKE 'vault_%'")).rows[0]).toEqual({ n: 0 });
+  });
+
   it('todas têm plano de rollback executável que devolve o banco ao vazio, e o up pode rodar de novo depois', async () => {
     const pool = await freshPool();
     await migrateTestDatabase(pool);

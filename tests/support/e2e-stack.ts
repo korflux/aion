@@ -177,6 +177,8 @@ async function main(): Promise<void> {
       AION_COMPOSIO_BASE_URL: upstreams.composioBaseUrl,
       // Pesquisa na web (phase 1, T8): a API só valida a chave opcional da Parallel falsa ao salvá-la.
       AION_PARALLEL_BASE_URL: upstreams.parallelBaseUrl,
+      // Cofre (plano do cofre, passo 2): a consulta de senhas vazadas vai ao Have I Been Pwned falso, nunca ao real.
+      AION_HIBP_BASE_URL: upstreams.hibpBaseUrl,
       // Web push (T10): a API só entrega ao navegador a configuração PÚBLICA do Firebase e a chave VAPID.
       AION_FCM_WEB_CONFIG: JSON.stringify(E2E_FIREBASE_WEB_CONFIG),
       AION_FCM_VAPID_KEY: E2E_VAPID_KEY,

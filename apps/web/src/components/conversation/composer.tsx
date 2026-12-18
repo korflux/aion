@@ -31,6 +31,9 @@
 //   a conversa sob demanda (só ao anexar ou enviar; ver `use-attachments.ts`), `prompt` troca o nome e o texto de ajuda do campo, `storageKey` guarda o texto
 //   NÃO ENVIADO no `localStorage` do aparelho (volta depois de recarregar; sai quando o envio dá certo ou o campo é esvaziado) e as props de execução e de
 //   rascunho devolvido são opcionais (sem execução, sem rascunho).
+// - Texto que parece senha (V11 do plano do cofre, `password-hint.ts`; catálogo `cofre-chat`): acima do campo, o aviso "Isto parece uma senha" com "Salvar no cofre"
+//   (abre o formulário de senha nova do cofre com ela preenchida, só pela memória da página, `vault-handoff.ts`) e "Enviar assim". Não bloqueia o envio. Enquanto o aviso
+//   está na tela, o texto não é guardado no aparelho e o que já estava guardado sai.
 import { EFFORT_LABELS, LANGUAGES, type DraftView, type EffortLevel, type ModelChoiceView } from '@aion/shared';
 import { ArrowUp, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, Image as ImageIcon, LoaderCircle, Mic, Plus, Square } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
@@ -51,6 +54,10 @@ import { useAttachments } from './use-attachments';
 import { FILE_PICKER_ACCEPT, IMAGE_PICKER_ACCEPT } from './use-attachments';
 import { AttachmentChips } from './attachment-chips';
 import { ContextPanel, contextSummary, type ContextPanelProps } from './context-panel';
+import { useSettingsHref } from '@/components/settings/use-settings-href';
+import { handOffPassword } from '@/components/vault/vault-handoff';
+import Link from 'next/link';
+import { passwordLike } from './password-hint';
 import { useFileDrop } from './use-file-drop';
 import type { ActionResult } from './use-conversation';
 import type { ConversationSource } from './conversation-api';
@@ -160,6 +167,32 @@ function useStoredText(key: string | undefined, text: string, setText: (value: s
   }, [key, setText]);
 }
 
+/**
+ * Aviso "Isto parece uma senha" (catálogo `cofre-chat`). "Salvar no cofre" passa a senha pela memória da página (`handOffPassword`) e abre o formulário de senha nova do
+ * cofre; "Enviar assim" envia como está. Montado só com o aviso na tela, porque lê o endereço atual para abrir Ajustes por cima dele.
+ */
+function PasswordWarning({ secret, onSend, sendDisabled }: { secret: string; onSend: () => void; sendDisabled: boolean }) {
+  const settingsHref = useSettingsHref();
+  return (
+    <div role="status" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning/40 bg-surface px-3 py-2.5">
+      <div className="min-w-0 flex-[1_1_16rem] text-sm">
+        <p className="font-medium text-warning">Isto parece uma senha</p>
+        <p className="text-muted">O que vai no chat fica no histórico e chega ao modelo. Salve no cofre: o agente só acha o item e mostra para você.</p>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        <Button asChild size="sm" variant="primary">
+          <Link href={settingsHref('cofre', 'novo-senha')} scroll={false} onClick={() => handOffPassword(secret)}>
+            Salvar no cofre
+          </Link>
+        </Button>
+        <Button size="sm" variant="ghost" onClick={onSend} disabled={sendDisabled}>
+          Enviar assim
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 /** Campo e controles da conversa, com modelo e effort independentes usando a mesma preferência persistida. */
 export function Composer({ disabled, disabledReason, model, onModelChange, running = false, stopping = false, onSend, onStop = NO_STOP, onSent, source, draft = null, onTakeDraft = NO_DRAFT, prompt, storageKey, context, large = false }: ComposerProps) {
   const attachments = useAttachments(source, model.model);
@@ -170,7 +203,9 @@ export function Composer({ disabled, disabledReason, model, onModelChange, runni
   const dragging = useFileDrop(!disabled, (files) => attachments.add(files));
   const fileRef = useRef<HTMLInputElement>(null);
   const [text, setText] = useState('');
-  useStoredText(storageKey, text, setText);
+  const secret = passwordLike(text);
+  // Com o aviso de senha na tela, o aparelho guarda o campo vazio (apaga o que já estava guardado); o texto continua só na tela.
+  useStoredText(storageKey, secret ? '' : text, setText);
   const [effortOpen, setEffortOpen] = useState(false);
   const effortLabel = model.effort === null ? 'Padrão' : EFFORT_LABELS[model.effort];
   const [sending, setSending] = useState(false);
@@ -344,6 +379,7 @@ export function Composer({ disabled, disabledReason, model, onModelChange, runni
             {error}
           </p>
         ) : null}
+        {secret && !sending ? <PasswordWarning secret={secret} onSend={() => void submit()} sendDisabled={disabled || !attachments.ready} /> : null}
         {dictation.error ? <p role={dictation.error.role} className={`mb-2 text-sm ${dictation.error.role === 'alert' ? 'text-danger' : 'text-muted'}`}>{dictation.error.message}</p> : null}
         <form onSubmit={handleSubmit} className="composer flex flex-col gap-2 rounded-[1.75rem] border border-line bg-surface px-4 py-3 max-md:gap-1 max-md:p-1">
           <input ref={fileRef} type="file" multiple accept={FILE_PICKER_ACCEPT} className="hidden" aria-label="Escolher arquivos" onChange={(event) => { attachments.add(Array.from(event.target.files ?? [])); event.target.value = ''; }} />

@@ -1,7 +1,7 @@
 // Montagem da instância Fastify da API: única composição de plugins, hooks e rotas.
 // Separada do bootstrap (banco, migrations, listen) para que os testes usem `app.inject` sem abrir porta.
 import fastifyCookie from '@fastify/cookie';
-import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService } from '@aion/core';
+import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService, VaultAgentService, VaultItemService, VaultService } from '@aion/core';
 import { AttachmentService, ConnectorAccountService, DocService, BotService, PresenceService, TableService, UsageService, LibraryService } from '@aion/core';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
@@ -27,6 +27,7 @@ import { routineRoutes } from './routes/routines';
 import { settingsRoutes } from './routes/settings';
 import { totpRoutes } from './routes/totp';
 import { tableRoutes } from './routes/tables';
+import { vaultRoutes } from './routes/vault';
 import './types';
 
 /** Corpo máximo aceito por requisição (spec: 256 KB). */
@@ -53,6 +54,14 @@ export interface AppOptions {
    */
   python?: Pick<PythonSandboxClient, 'health'> | null;
   push: PushService;
+  /**
+   * Cofre de senhas: UMA instância por processo, porque a chave do cofre aberta vive na memória dela, por sessão. Também vai às rotas de login, para sair da
+   * conta apagar a chave aberta naquela sessão.
+   */
+  vault: VaultService;
+  /** Itens do cofre: usa a chave aberta por `vault` e a chave mestra (usuário completo). */
+  vaultItems: VaultItemService;
+  vaultAgent: VaultAgentService;
   logger: Logger;
   isProduction: boolean;
   publicOrigin: string;
@@ -86,7 +95,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(
     async (api) => {
       await api.register(healthRoutes, { pool: options.pool });
-      await api.register(authRoutes, { auth: options.auth, secureCookies: options.isProduction });
+      await api.register(authRoutes, { auth: options.auth, secureCookies: options.isProduction, vault: options.vault });
       await api.register(totpRoutes, { auth: options.auth });
       await api.register(credentialsRoutes, { credentials: options.credentials });
       // Contas do conector liberadas por bot (phase 13): o serviço não guarda estado (só o pool e a leitura das contas pelo `CredentialService`, que é quem tem a chave), então esta
@@ -111,6 +120,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       await api.register(pushRoutes, { push: options.push });
       await api.register(presenceRoutes, { presence: new PresenceService({ pool: options.pool }) });
       await api.register(usageRoutes, { usage: new UsageService({ pool: options.pool }) });
+      await api.register(vaultRoutes, { vault: options.vault, items: options.vaultItems, agent: options.vaultAgent });
     },
     { prefix: '/api' },
   );

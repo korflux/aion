@@ -2,7 +2,7 @@
 
 // Tudo que o sistema conta na conversa fora da fala do bot (F6, F7, F9, F11, F12, F13), em DUAS formas (phase 18, A12 a A15; as molduras estão em `card-frame.tsx`):
 //   - CARTÃO neutro (`SystemCard`), só para o que pede uma decisão ou uma retomada do dono: aprovação (`approval-card.tsx`), rotina criada ou alterada e a proposta antiga
-//     (`routine-card.tsx`), falha, limite atingido e a execução de rotina que falhou, estourou o limite ou expirou;
+//     (`routine-card.tsx`), falha, limite atingido, a execução de rotina que falhou, estourou o limite ou expirou e os cartões do cofre (`vault/vault-cards.tsx`);
 //   - LINHA discreta (`SystemLine`), para o que só informa: execução interrompida, modelo sem ferramentas, memória, Alma e objetivo (cartão antigo) atualizados, nome definido,
 //     rotina executada com sucesso (ou iniciada ou interrompida), rotina perdida e os avisos de rotina confirmada, recusada ou editada. Desfazer, aplicar e "Ver rotina" ficam na
 //     própria linha.
@@ -23,6 +23,7 @@ import { AgentNamedLine, AgentNamingCardView } from './agent-naming-card';
 import { ObjectiveCardView } from './objective';
 import { MemoryCardView } from './memory-card';
 import { SoulCardView } from './soul-card';
+import { VaultDraftCardView, VaultItemCardView } from '@/components/vault/vault-cards';
 import {
   RoutineChangeCardView,
   RoutineConfirmedCardView,
@@ -122,6 +123,11 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
       return <RoutineRefusedCardView card={card} />;
     case 'routine_edited':
       return <RoutineEditedCardView card={card} />;
+    // Cofre (plano do cofre, passo 5): o item que o agente mostrou e o rascunho que ele preparou, os dois em cartão (pedem uma ação do dono).
+    case 'vault_item':
+      return <VaultItemCardView card={card} />;
+    case 'vault_draft':
+      return <VaultDraftCardView card={card} bot={bot} />;
     case 'model_without_tools':
       return <ModelWithoutToolsLine model={card.model} />;
     case 'run_failed':

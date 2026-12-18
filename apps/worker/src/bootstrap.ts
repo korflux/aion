@@ -136,7 +136,7 @@ export async function startWorker(
     ? { client: new PythonSandboxClient({ url: config.sandbox.url, token: config.sandbox.token, logger }), maxTotalBytes: config.attachmentsMaxTotalBytes }
     : undefined;
   logger.info({ python: python !== undefined }, 'python no worker');
-  const engine = new RunEngine({ pool, credentials, provider, models, logger, connector, webSearch, ...(python ? { python } : {}), config: engineConfig });
+  const engine = new RunEngine({ pool, credentials, provider, models, logger, connector, webSearch, vault: { masterKey: config.masterKey }, ...(python ? { python } : {}), config: engineConfig });
   engine.start();
   // Rotinas (T9): a cada ciclo dispara, na fila do bot, as execuções cujo horário previsto chegou (e trata as perdidas). Só enfileira;
   // quem executa é o motor acima. Como a fila é uma tabela, uma execução disparada antes de um reinício sobrevive a ele.

@@ -7,7 +7,7 @@
 // Login com TOTP (A2): a senha correta com autenticador ativo não cria sessão; responde `totp_required` e define o
 // cookie do desafio (HttpOnly, SameSite=Strict, restrito a /api/auth, 5 min). O código vai a /auth/totp/verify, que
 // lê o desafio do cookie: o JavaScript da página nunca vê o desafio nem o segredo.
-import { DomainError, type AuthContext, type AuthService } from '@aion/core';
+import { DomainError, type AuthContext, type AuthService, type VaultService } from '@aion/core';
 import {
   SESSION_COOKIE_NAME,
   TOTP_CHALLENGE_COOKIE_NAME,
@@ -26,6 +26,8 @@ import { originOf } from './origin';
 export interface AuthRoutesOptions {
   auth: AuthService;
   secureCookies: boolean;
+  /** Cofre de senhas: sair da conta ou encerrar uma sessão apaga a chave do cofre aberta nela, sem esperar o prazo. */
+  vault?: Pick<VaultService, 'forgetSession'>;
 }
 
 const COOKIE_MAX_AGE_SECONDS = 400 * 24 * 60 * 60;
@@ -36,7 +38,7 @@ export function sessionOf(request: FastifyRequest): AuthContext {
   return request.auth;
 }
 
-export const authRoutes: FastifyPluginAsyncZod<AuthRoutesOptions> = async (app, { auth, secureCookies }) => {
+export const authRoutes: FastifyPluginAsyncZod<AuthRoutesOptions> = async (app, { auth, secureCookies, vault }) => {
   const cookieOptions = { path: '/', httpOnly: true, sameSite: 'lax', secure: secureCookies } as const;
   // Strict: o desafio só acompanha chamadas do próprio site. O caminho restrito impede que ele siga para /api/*.
   const challengeCookieOptions = { path: '/api/auth', httpOnly: true, sameSite: 'strict', secure: secureCookies } as const;
@@ -100,7 +102,9 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRoutesOptions> = async (app, 
 
   // Sair: revoga a sessão atual no servidor e remove o cookie.
   app.post('/auth/logout', async (request, reply) => {
-    await auth.logout(sessionOf(request).sessionId, originOf(request));
+    const { sessionId } = sessionOf(request);
+    await auth.logout(sessionId, originOf(request));
+    vault?.forgetSession(sessionId);
     void reply.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
     return reply.status(204).send();
   });
@@ -109,6 +113,7 @@ export const authRoutes: FastifyPluginAsyncZod<AuthRoutesOptions> = async (app, 
   app.delete('/auth/sessions/:id', { schema: { params: sessionIdParamsSchema } }, async (request, reply) => {
     const current = sessionOf(request);
     await auth.revokeSession(request.params.id, originOf(request));
+    vault?.forgetSession(request.params.id);
     if (request.params.id === current.sessionId) void reply.clearCookie(SESSION_COOKIE_NAME, cookieOptions);
     return reply.status(204).send();
   });

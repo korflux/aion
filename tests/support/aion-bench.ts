@@ -1142,6 +1142,8 @@ export async function measureCatalog(env: BenchEnv): Promise<CatalogMeasure> {
     world.engine.start();
     const bot = await world.createBot({ name: 'Catalogo', model: env.model ?? BENCH_MODEL });
     await world.releaseConnectorAccounts(bot);
+    // O cofre também é liberado ao agente (só o dono libera, nos ajustes do cofre): sem isso o grupo `ferramentas/cofre` ficaria fora do catálogo cheio.
+    await world.pool.query('INSERT INTO vault_bot_access (bot_id) VALUES ($1)', [bot.id]);
     const lastRequest = (): ChatRequest => host.state.requests.at(-1)!;
     const runAndWait = async (send: () => Promise<string>): Promise<void> => { await world.waitForStatus(await send(), 'completed', 30_000); };
 

@@ -50,6 +50,21 @@ export const ERROR_CODES = {
   DOC_VERSION_NOT_FOUND: { status: 404, message: 'Versão do doc não encontrada.' },
   DOC_TEXT_NOT_FOUND: { status: 422, message: 'O trecho a substituir não existe exatamente no doc. Leia o doc de novo e copie o trecho como está.' },
   DOC_TEXT_AMBIGUOUS: { status: 422, message: 'O trecho a substituir aparece mais de uma vez no doc. Inclua mais texto ao redor para ele ser único.' },
+  // Cofre de senhas (plano do cofre, passo 1). `VAULT_LOCKED` (423) é o cofre trancado NESTA sessão: a tela pede a senha do cofre e repete. `VAULT_BLOCKED` são as
+  // 5 falhas seguidas, de qualquer sessão, que bloqueiam o cofre inteiro por 15 minutos (com Retry-After). `VAULT_UNLOCK_FAILED` não é 401 para a web não o
+  // confundir com a sessão do Aion vencida. Nenhuma mensagem leva nome de item, usuário ou senha.
+  VAULT_NOT_SET_UP: { status: 409, message: 'O cofre ainda não foi criado.' },
+  VAULT_ALREADY_SET_UP: { status: 409, message: 'O cofre já foi criado.' },
+  VAULT_LOCKED: { status: 423, message: 'O cofre está trancado. Digite a senha do cofre.' },
+  VAULT_UNLOCK_FAILED: { status: 422, message: 'Senha do cofre incorreta.' },
+  VAULT_RECOVERY_FAILED: { status: 422, message: 'Chave de recuperação incorreta.' },
+  VAULT_BLOCKED: { status: 429, message: 'Muitas tentativas erradas. O cofre fica bloqueado por 15 minutos.' },
+  VAULT_CHANGED: { status: 409, message: 'O cofre mudou em outro aparelho. Tente de novo.' },
+  // Itens do cofre (passo 2). `VAULT_ITEM_NOT_FOUND` é também a resposta para o agente sem acesso (passo 4), para a recusa não revelar se o item existe.
+  VAULT_ITEM_NOT_FOUND: { status: 404, message: 'Item do cofre não encontrado.' },
+  VAULT_CONFLICT: { status: 409, message: 'O item mudou. Recarregue antes de salvar.' },
+  VAULT_LIMIT_REACHED: { status: 409, message: 'O cofre chegou ao limite de 2.000 itens.' },
+  VAULT_PASSWORD_WEAK: { status: 422, message: 'A senha do cofre precisa ter ao menos 10 caracteres e ser forte.' },
   MODEL_NO_IMAGE_SUPPORT: { status: 422, message: 'Este modelo não aceita imagens. Escolha outro modelo.' },
   MODEL_IMAGE_CHECK_FAILED: { status: 503, message: 'Não consegui verificar o modelo agora. Tente de novo.' },
   // Genéricos da borda HTTP

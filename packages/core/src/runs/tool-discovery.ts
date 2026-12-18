@@ -70,6 +70,7 @@ export const TOOL_TREE: readonly ToolGroup[] = [
   { path: 'ferramentas/historico', when: 'recuperar o que saiu do contexto: histórico, atividades e anexos', tools: ['search_history', 'read_activity', 'read_attachment'] },
   { path: 'ferramentas/web', when: 'informação atual ou externa da web', tools: ['web_search', 'web_fetch'] },
   { path: 'ferramentas/python', when: 'cálculos e processamento de dados', tools: ['run_python'] },
+  { path: 'ferramentas/cofre', when: 'logins e senhas do dono: achar, mostrar ao dono e preparar um item novo, sem nunca ver a senha', tools: ['vault_find', 'vault_offer', 'vault_check', 'vault_prepare'] },
 ];
 
 /**

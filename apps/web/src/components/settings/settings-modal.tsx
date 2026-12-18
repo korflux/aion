@@ -1,6 +1,6 @@
 'use client';
 
-// Modal de Configurações (plano "agentes com perfil", UI-02 revista): as 8 seções de `settings-sections.ts` num diálogo sobre a tela em que o dono está, aberto e
+// Modal de Configurações (plano "agentes com perfil", UI-02 revista; 9 seções com o Cofre, V14 do plano do cofre): as seções de `settings-sections.ts` num diálogo sobre a tela em que o dono está, aberto e
 // fechado pela query `?config=<secao>`. A URL é a fonte do estado: o link é compartilhável, o Voltar do navegador fecha o modal e as rotas antigas de
 // `/configuracoes/*` chegam aqui pelos 308 de `next.config.ts`.
 //
@@ -10,6 +10,8 @@
 //   (`&conexao=`) tem o nome dela no cabeçalho e "Voltar" à lista de Conexões; o editor de um agente (`&agente=`) tem cabeçalho próprio (`bot-editor.tsx`, catálogo
 //   `agenteAjustes`), então o do modal some no celular e fica só como nome acessível do diálogo.
 // - Fechar (X, Esc ou toque fora) troca a URL pela mesma sem `config`, com `replace`, mantendo os outros parâmetros (como `?artefato=`).
+// - Uma tela com alteração não salva (o formulário do cofre) pergunta antes de fechar, de trocar de seção e do "Voltar" do celular (`leave-guard.ts`).
+// - No Cofre do celular, o item ou a tela aberta (`&item=`) volta à lista do cofre; o título fica "Cofre", e cada tela do cofre mostra o próprio nome.
 //
 // O conteúdo de cada seção são os componentes que antes formavam as páginas de Configurações, cada um com a própria leitura e o próprio erro.
 import { botIdParamsSchema } from '@aion/shared';
@@ -17,7 +19,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { ArrowLeft, ChevronRight, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent } from 'react';
 import { AccountPanel } from '@/components/account/account-panel';
 import { ActivitiesView } from '@/components/activities/activities-view';
 import { SoulAutolearnSwitch } from '@/components/agent/soul-learnings';
@@ -31,8 +33,10 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/cn';
 import { focusOrigin } from '@/lib/focus-origin';
 import { useMediaQuery } from '@/lib/use-media-query';
+import { VaultSection } from '@/components/vault/vault-section';
 import { AgentsSettings } from './agents-settings';
 import { ConnectionsSettings } from './connections-settings';
+import { leaveGuarded } from './leave-guard';
 import { MonthlySpend } from './monthly-spend';
 import { OrphanItems } from './orphan-items';
 import { OwnerNameSettings } from './owner-name-settings';
@@ -42,6 +46,7 @@ import {
   CONNECTION_PARAM,
   SETTINGS_PARAM,
   SETTINGS_SECTIONS,
+  VAULT_ITEM_PARAM,
   connectionOf,
   settingsHref,
   settingsSectionOf,
@@ -73,6 +78,8 @@ function SectionBody({ id }: { id: SettingsSectionId }) {
       return <GlobalMemory />;
     case 'notificacoes':
       return <NotificationsPanel />;
+    case 'cofre':
+      return <VaultSection />;
     case 'dados':
       return (
         <>
@@ -84,6 +91,13 @@ function SectionBody({ id }: { id: SettingsSectionId }) {
     case 'seguranca':
       return <AccountPanel />;
   }
+}
+
+/** Link que passa pelo guarda de saída: com alteração não salva, o clique espera a confirmação e a navegação sai por `go`. */
+function guardLink(event: MouseEvent, go: () => void) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  leaveGuarded(go);
 }
 
 const sectionInfo = (id: SettingsSectionId) => SETTINGS_SECTIONS.find((section) => section.id === id)!;
@@ -100,6 +114,7 @@ function CloseButton() {
 
 /** Navegação do desktop: um link por seção, com a atual marcada. */
 function SectionNav({ current, hrefFor }: { current: SettingsSectionId; hrefFor: (id: SettingsSectionId) => string }) {
+  const router = useRouter();
   return (
     <nav aria-label="Seções de Configurações" className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line p-3">
       {SETTINGS_SECTIONS.map(({ id, label, icon: Icon }) => (
@@ -108,6 +123,7 @@ function SectionNav({ current, hrefFor }: { current: SettingsSectionId; hrefFor:
           href={hrefFor(id)}
           replace
           scroll={false}
+          onClick={(event) => guardLink(event, () => router.replace(hrefFor(id), { scroll: false }))}
           aria-current={id === current ? 'page' : undefined}
           className={cn(
             'flex min-h-9 items-center gap-2.5 rounded-md px-2.5 text-sm text-muted transition-colors hover:bg-surface-hover hover:text-fg focus-visible:outline-2 focus-visible:outline-focus',
@@ -168,6 +184,8 @@ export function SettingsModal() {
   // Item aberto no celular: a conexão em Conexões e o agente em Agentes (um id que não é UUID cai na lista, como em `agents-settings.tsx`).
   const connection = !desktop && requested === 'conexoes' ? connectionOf(params.get(CONNECTION_PARAM)) : null;
   const editingAgent = !desktop && requested === 'agentes' && botIdParamsSchema.safeParse({ id: params.get(AGENT_PARAM) }).success;
+  // No Cofre do celular, uma tela aberta dentro da seção (item, formulário, ajustes) volta à lista do cofre, não à lista das seções.
+  const vaultInner = !desktop && requested === 'cofre' && Boolean(params.get(VAULT_ITEM_PARAM));
 
   // Quem abriu o modal (o link da engrenagem, de um aviso...) recebe o foco de volta ao fechar: o modal é controlado pela URL, sem `Dialog.Trigger`.
   const opener = useRef<HTMLElement | null>(null);
@@ -178,7 +196,8 @@ export function SettingsModal() {
   if (!open) return null;
   // No desktop não há lista: `?config=` vazio (ou desconhecido) mostra Geral.
   const section: SettingsSectionId | null = requested === 'indice' ? (desktop ? 'geral' : null) : requested;
-  const close = () => router.replace(withoutSettings(pathname, search), { scroll: false });
+  const close = () => leaveGuarded(() => router.replace(withoutSettings(pathname, search), { scroll: false }));
+  const backHref = connection ? hrefFor('conexoes') : vaultInner ? hrefFor('cofre') : hrefFor();
 
   return (
     <DialogPrimitive.Root open onOpenChange={(next) => (next ? undefined : close())}>
@@ -201,7 +220,13 @@ export function SettingsModal() {
           <header className={cn('flex h-12 md:h-[52px] shrink-0 items-center gap-2 border-b border-line px-4 md:px-5', editingAgent && 'max-md:hidden')}>
             {!desktop && section !== null ? (
               <Button asChild variant="ghost" size="icon">
-                <Link href={connection ? hrefFor('conexoes') : hrefFor()} replace scroll={false} aria-label={connection ? 'Voltar às conexões' : 'Voltar às seções'}>
+                <Link
+                  href={backHref}
+                  replace
+                  scroll={false}
+                  onClick={(event) => guardLink(event, () => router.replace(backHref, { scroll: false }))}
+                  aria-label={connection ? 'Voltar às conexões' : vaultInner ? 'Voltar ao cofre' : 'Voltar às seções'}
+                >
                   <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
                 </Link>
               </Button>

@@ -44,7 +44,11 @@ import { docTools } from './doc-tools';
 import { createRunPythonTool } from './run-python';
 import type { ToolHandler } from './tools';
 import { tableTools } from './table-tools';
+import { VaultToolSource } from './vault-tools';
 import { WebToolSource } from './web-tools';
+import { VaultAgentService } from '../vault/agent';
+import { VaultItemService } from '../vault/items';
+import { VaultService } from '../vault/service';
 
 /**
  * As ferramentas internas padrão do motor, fora o Python (que depende do sandbox), a web e o conector (que vêm de fontes próprias por execução). É o REGISTRO dos handlers; o CAMINHO de cada um
@@ -83,6 +87,11 @@ export interface RunEngineOptions {
    * sem ele a ferramenta não existe e o contexto é o de antes. `maxTotalBytes` é o espaço global de anexos, onde os arquivos gerados contam.
    */
   python?: { client: PythonSandboxClient; maxTotalBytes: number };
+  /**
+   * Cofre (passo 4 do plano do cofre): com a chave mestra do ambiente, as ferramentas do cofre entram para os agentes com acesso. O worker nunca tem a chave do cofre
+   * (DEK), que só existe na memória da API: aqui só se leem metadados e se gravam rascunhos. Sem esta opção, nenhum agente tem o cofre.
+   */
+  vault?: { masterKey: Buffer };
   now?: () => Date;
   config?: Partial<RunEngineConfig>;
 }
@@ -101,7 +110,7 @@ export class RunEngine {
   /** Quando a varredura de expiração rodou pela última vez (ms desde a época). */
   private lastSweepAt = 0;
 
-  constructor({ pool, credentials, provider, models, logger, tools, coreCatalog = true, connector, webSearch, python, now = () => new Date(), config = {} }: RunEngineOptions) {
+  constructor({ pool, credentials, provider, models, logger, tools, coreCatalog = true, connector, webSearch, python, vault, now = () => new Date(), config = {} }: RunEngineOptions) {
     // Os padrões de produção precisam de um caminho na árvore de grupos (`TOOL_TREE`), senão `abrir_grupo` não os alcançaria: a partida falha, e não a primeira conversa do bot.
     if (tools === undefined) assertToolTree(INTERNAL_TOOLS);
     const withPython = python ? [...(tools ?? INTERNAL_TOOLS), createRunPythonTool({ client: python.client, logger, maxTotalBytes: python.maxTotalBytes })] : (tools ?? INTERNAL_TOOLS);
@@ -127,6 +136,14 @@ export class RunEngine {
           }
         : {}),
       ...(webSearch ? { web: new WebToolSource({ pool, credentials, parallel: webSearch, logger }) } : {}),
+      // O agente só lê metadados e grava rascunhos: nenhuma dessas leituras pede a DEK nem confere vazamento, por isso o serviço de itens recebe um conferidor que nunca é chamado.
+      ...(vault
+        ? {
+            vault: new VaultToolSource(
+              new VaultAgentService({ pool, masterKey: vault.masterKey, now, items: new VaultItemService({ pool, keys: new VaultService({ pool, now }), masterKey: vault.masterKey, now, breaches: { count: async () => null } }) }),
+            ),
+          }
+        : {}),
       logger,
       now,
       // As "mais usadas" do bot são calculadas por conversa pelo executor (`RunExecutor.refreshMostUsed`). Sem o catálogo core, o bot publica só as portas.

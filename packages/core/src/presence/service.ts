@@ -57,9 +57,9 @@ export async function readThroughOf(db: Queryable, conversationId: string): Prom
  * editar uma rotina do bot) e existem para o bot saber disso. Já o cartão de rotina criada ou alterada pelo bot (`routine_proposal`, `routine_change`) é novidade.
  * `soul_updated` (Alma atualizada ou proposta, migration 0056) também não é novidade: o aprendizado aparece na conversa como uma linha discreta, sem bolinha nem
  * aviso (plano "agentes com perfil", A16). `agent_naming` e `agent_named` (a pergunta do nome e a resposta, AGENT-01) registram o que o próprio dono
- * acabou de fazer ao criar o agente.
+ * acabou de fazer ao criar o agente. `vault_item` e `vault_draft` (cofre, passo 4) acompanham a resposta do agente, que já é a novidade.
  */
-export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'soul_updated', 'agent_naming', 'agent_named', 'routine_confirmed', 'routine_refused', 'routine_edited')))";
+export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'soul_updated', 'agent_naming', 'agent_named', 'routine_confirmed', 'routine_refused', 'routine_edited', 'vault_item', 'vault_draft')))";
 
 /**
  * Expressão SQL (booleana) "esta conversa tem novidade não lida" (T5; F4/A7; Suposição 5 da spec): FONTE ÚNICA da regra, usada pela lista de agentes,

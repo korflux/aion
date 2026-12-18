@@ -28,6 +28,7 @@ type Project = NonNullable<PlaywrightTestConfig['projects']>[number];
  * - context e context-maintenance (com a rolagem única da conversa, que cria bot e grava a chave do provedor falso): globais e bots.
  * - home: lista todos os bots e pendências, zera os bots pelo controle da pilha no primeiro teste e troca o provedor; depois de quem cria esse estado.
  * - settings-keys: cria bots, nomeia e libera contas do Composio e troca as chaves do provedor e do conector; depois do Início, que zera os bots.
+ * - vault: cria o cofre, que é um só por banco, e os itens que a lista mostra; os outros grupos não leem o cofre.
  * - totp: muda o login do dono (com ele ativo, o login de outro teste pediria código); sempre o último da sua pilha.
  */
 const GROUPS = {
@@ -47,6 +48,7 @@ const GROUPS = {
   'context-maintenance': /(context-maintenance|conversation-scroll)\.spec\.ts$/,
   home: /home\.spec\.ts$/,
   'settings-keys': /settings-keys\.spec\.ts$/,
+  vault: /vault\.spec\.ts$/,
   totp: /totp\.spec\.ts$/,
 } as const;
 type Group = keyof typeof GROUPS;
@@ -60,7 +62,7 @@ const PARALLEL = 'chromium';
  * pilha começa com o banco vazio, então a ordem só importa dentro dela. Grupo novo entra na pilha mais leve, respeitando as regras de `GROUPS`.
  */
 const STACKS: Record<string, readonly (Group | typeof PARALLEL)[]> = {
-  '1': [PARALLEL, 'bots', 'models'],
+  '1': [PARALLEL, 'bots', 'models', 'vault'],
   '2': ['conversation'],
   '3': ['approvals', 'memory', 'routines', 'notifications'],
   '4': ['activities', 'attachments', 'files', 'python', 'context', 'context-maintenance'],

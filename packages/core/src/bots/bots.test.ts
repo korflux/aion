@@ -383,6 +383,8 @@ const BOT_TABLES = [
   'routines',
   'runs',
   'table_bot_access',
+  'vault_bot_access',
+  'vault_drafts',
 ];
 
 /** Uma linha de tabela como o banco a descreve (`to_jsonb`): a base de toda comparação de conteúdo. */
@@ -849,6 +851,12 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
       "INSERT INTO connector_accounts (id, app_slug, app_name, name, name_key) VALUES ('ca_compartilhada', 'gmail', 'Gmail', 'Pessoal', 'pessoal'), ('ca_so_alfa', 'gmail', 'Gmail', NULL, NULL), ('ca_sem_bot', 'github', 'Github', NULL, NULL)",
     );
     await world.pool.query("INSERT INTO connector_account_bots (account_id, bot_id) VALUES ('ca_compartilhada', $1), ('ca_compartilhada', $2), ('ca_so_alfa', $1)", [alpha.id, beta.id]);
+    // Cofre (plano do cofre, passo 4, migration 0059): o acesso e os rascunhos do agente saem com ele; os itens do cofre são do dono e não dependem de bot.
+    await world.pool.query('INSERT INTO vault_bot_access (bot_id) VALUES ($1), ($2)', [alpha.id, beta.id]);
+    await world.pool.query(
+      "INSERT INTO vault_drafts (id, bot_id, kind, name, expires_at) VALUES ($1, $2, 'login', 'Rascunho do alfa', now() + interval '1 day'), ($3, $4, 'password', 'Rascunho do beta', now() + interval '1 day')",
+      [randomUUID(), alpha.id, randomUUID(), beta.id],
+    );
     // Docs (phase 14, migration 0051): o doc é do dono e fica; só a associação depende do bot e sai com ele (a revisão de acesso do doc sobe). Um doc compartilhado com os dois bots, outro só com o alfa
     // (fica sem bot) e um sem nenhum bot (intacto). As versões não apontam para bot (o autor é "dono" ou "bot") e os recibos não apontam para o doc nem para o bot: tudo isso sobrevive à exclusão.
     const [sharedDoc, alphaDoc, looseDoc] = [randomUUID(), randomUUID(), randomUUID()];

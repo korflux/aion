@@ -3,7 +3,7 @@
 // por cima. No celular a barra inferior fica só nas abas (UI-01) e toda tela fora delas tem o "Voltar" para o pai fixo (também aberta direto pela URL). O perfil do agente tem prova própria em `agent-profile.spec.ts`.
 // Passo 8 do plano: o Chat geral saiu; as telas antigas dele (`/chat`, `/chat/:id`, `/chats`) redirecionam (308) ao Início e a API não tem mais `/api/chat/*`.
 // Os screenshots ficam anexados ao relatório como evidência visual.
-// Passo 7 do plano: Configurações é o modal `?config=` com 8 seções (navegação à esquerda no desktop, lista e telas no celular), aberto sobre a tela atual e fechado
+// Passo 7 do plano: Configurações é o modal `?config=` com 9 seções (navegação à esquerda no desktop, lista e telas no celular), aberto sobre a tela atual e fechado
 // pelo X, pelo Esc e pelo Voltar do navegador, e o redirecionamento permanente das rotas antigas de `/configuracoes/*` para ele, com a query string.
 import type { Page, TestInfo } from '@playwright/test';
 import {
@@ -25,8 +25,8 @@ const AGENTS_NAME = /^Agentes(, há novidades não lidas)?$/;
 /** Nome acessível do ícone Aprovações: o número de pendentes depende do que os outros specs deixaram. */
 const APPROVALS_NAME = /^Aprovações(, \d+ pendentes?)?$/;
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });
-/** As 8 seções do modal de Configurações, na ordem da navegação e da lista do celular. */
-const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
+/** As 9 seções do modal de Configurações, na ordem da navegação e da lista do celular (o Cofre logo depois de Notificações, V14 do plano do cofre). */
+const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Cofre', 'Atividade e armazenamento', 'Conta e segurança'];
 /** Rota antiga de Configurações → seção do modal (`next.config.ts`); a chave vazia é o antigo índice `/configuracoes`. */
 const OLD_ROUTES: Record<string, string> = {
   '': '',
@@ -194,7 +194,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await expect(panel).toHaveCount(0);
   });
 
-  test('o ícone Ajustes abre o modal com as 8 seções, trocar de seção não empilha histórico e o Voltar do navegador fecha; o login também passa no axe', async ({ page }, testInfo) => {
+  test('o ícone Ajustes abre o modal com as 9 seções, trocar de seção não empilha histórico e o Voltar do navegador fecha; o login também passa no axe', async ({ page }, testInfo) => {
     await apiLogin(page.context());
     await page.goto('/bots');
     await rail(page).getByRole('link', { name: 'Ajustes' }).click();
@@ -207,7 +207,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await expect(dialog.getByRole('heading', { level: 2, name: 'Geral', exact: true })).toBeVisible();
     await expect(dialog.getByRole('region', { name: 'Gasto deste mês' })).toBeVisible();
     await expect(dialog.getByRole('switch', { name: 'Aprende sozinha' })).toBeVisible();
-    // A33: as 8 seções da navegação (e o que vem antes delas no modal) mostram o anel de foco, e o foco fica preso no modal.
+    // A33: as 9 seções da navegação (e o que vem antes delas no modal) mostram o anel de foco, e o foco fica preso no modal.
     const stops = await expectVisibleFocusOnTab(page, 10);
     for (const section of SETTINGS) expect(stops.join(' | '), section).toContain(section);
     await expectNoA11yViolations(page);
@@ -373,7 +373,7 @@ test.describe('shell no mobile (375 × 812)', () => {
     const dialog = settingsDialog(page);
     await expect(dialog).toBeVisible();
     const list = dialog.getByRole('list');
-    await expect(list.getByRole('listitem')).toHaveCount(8);
+    await expect(list.getByRole('listitem')).toHaveCount(SETTINGS.length);
     for (const [index, name] of SETTINGS.entries()) await expect(list.getByRole('listitem').nth(index)).toContainText(name);
     await expect(list.getByRole('listitem').nth(2)).toContainText('OpenCode Go, Anthropic, Composio, pesquisa na web e Python');
     await expectNoHorizontalScroll(page);
@@ -386,7 +386,7 @@ test.describe('shell no mobile (375 × 812)', () => {
     await expectNoHorizontalScroll(page);
     await page.getByRole('link', { name: 'Voltar às seções' }).click();
     await expect(page).toHaveURL(/\/\?config=$/);
-    await expect(settingsDialog(page).getByRole('list').getByRole('listitem')).toHaveCount(8);
+    await expect(settingsDialog(page).getByRole('list').getByRole('listitem')).toHaveCount(SETTINGS.length);
     // Sem X no celular (catálogo, "Ajustes"): a barra inferior, dentro do modal, com Ajustes ativa, leva às outras abas e fecha o modal.
     await expect(page.getByRole('button', { name: 'Fechar Configurações' })).toBeHidden();
     const bar = dialog.getByRole('navigation', { name: 'Navegação principal' });

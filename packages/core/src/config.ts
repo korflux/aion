@@ -41,6 +41,7 @@ const HINTS: Record<string, string> = {
   AION_ANTHROPIC_BASE_URL: 'URL https sem credenciais (http só em loopback), ex.: https://api.anthropic.com/v1',
   AION_COMPOSIO_BASE_URL: 'URL https sem credenciais (http só em loopback), ex.: https://backend.composio.dev/api/v3',
   AION_PARALLEL_BASE_URL: 'URL https sem credenciais (http só em loopback), ex.: https://search.parallel.ai/mcp',
+  AION_HIBP_BASE_URL: 'URL https sem credenciais (http só em loopback), ex.: https://api.pwnedpasswords.com',
   AION_TOTP_RESET: 'true ou false',
   AION_ATTACHMENTS_MAX_TOTAL_MB: 'inteiro positivo em MB, até 1048576',
   AION_FCM_SERVICE_ACCOUNT: 'JSON da conta de serviço do Firebase (ou esse JSON em base64)',
@@ -278,6 +279,7 @@ const apiEnvSchema = z.object({
   AION_ANTHROPIC_BASE_URL: upstreamBaseUrl(ANTHROPIC_DEFAULT_URL),
   AION_COMPOSIO_BASE_URL: upstreamBaseUrl('https://backend.composio.dev/api/v3'),
   AION_PARALLEL_BASE_URL: upstreamBaseUrl(PARALLEL_DEFAULT_URL),
+  AION_HIBP_BASE_URL: upstreamBaseUrl('https://api.pwnedpasswords.com'),
   AION_TOTP_RESET: z.preprocess(emptyToUndefined, z.enum(['true', 'false']).default('false')),
 });
 
@@ -311,6 +313,8 @@ export interface ApiConfig {
   composioBaseUrl: string;
   /** Endpoint MCP da Parallel (pesquisa na web). Fixo no servidor, sem barra final; a chave opcional entra pela tela de Configurações. */
   parallelBaseUrl: string;
+  /** Base da API de senhas do Have I Been Pwned (vazamento no cofre, só o prefixo do SHA-1 sai). Fixa no servidor, sem barra final; nos testes aponta para um servidor falso. */
+  hibpBaseUrl: string;
   /** Recuperação: desativa o autenticador TOTP na inicialização (perda do celular). Remover após o uso. */
   totpReset: boolean;
   /** Web push (T10): o que a API entrega ao navegador para obter o token do FCM. `enabled: false` sem o Firebase configurado ou com ele inválido. */
@@ -367,6 +371,7 @@ export function loadApiConfig(env: Env): ApiConfig {
     anthropicBaseUrl: parsed.AION_ANTHROPIC_BASE_URL,
     composioBaseUrl: parsed.AION_COMPOSIO_BASE_URL,
     parallelBaseUrl: parsed.AION_PARALLEL_BASE_URL,
+    hibpBaseUrl: parsed.AION_HIBP_BASE_URL,
     totpReset: parsed.AION_TOTP_RESET === 'true',
     push: pushReady ? { enabled: true, firebase: webConfig, vapidKey } : { enabled: false },
     sandbox: readSandboxConfig(env, warnings),

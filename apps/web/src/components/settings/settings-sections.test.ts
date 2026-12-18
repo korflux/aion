@@ -1,13 +1,13 @@
-// Prova de que as 8 seções do modal de Configurações e os redirecionamentos das rotas antigas formam um conjunto consistente: ids únicos na ordem do design, a
+// Prova de que as 9 seções do modal de Configurações e os redirecionamentos das rotas antigas formam um conjunto consistente: ids únicos na ordem do design, a
 // leitura de `?config=` (fechado, índice, seção), os endereços que abrem e fecham o modal preservando os outros parâmetros (o agente aberto só na seção Agentes e a
-// conexão aberta só em Conexões),
+// conexão aberta só em Conexões, o item do cofre só no Cofre),
 // e cada rota antiga de `/configuracoes/*` (e o editor antigo do agente) levando, de forma permanente, a uma seção que existe. O 308 em si (status e query string) é provado no E2E contra o servidor de produção.
 import { describe, expect, it } from 'vitest';
 import config from '../../../next.config';
 import { SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, connectionOf, settingsHref, settingsSectionOf, withoutSettings } from './settings-sections';
 
 describe('seções de Configurações', () => {
-  it('são 8, com id único e a ordem do design', () => {
+  it('são 9, com id único e a ordem do design (o Cofre logo depois de Notificações, V14)', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.label)).toEqual([
       'Geral',
       'Agentes',
@@ -15,6 +15,7 @@ describe('seções de Configurações', () => {
       'Permissões',
       'Regras globais',
       'Notificações',
+      'Cofre',
       'Atividade e armazenamento',
       'Conta e segurança',
     ]);
@@ -34,6 +35,13 @@ describe('seções de Configurações', () => {
     expect(settingsHref('/', 'config=geral', 'dados')).toBe('/?config=dados');
     expect(withoutSettings('/bots/b1', 'artefato=doc%3Ax&config=conexoes')).toBe('/bots/b1?artefato=doc%3Ax');
     expect(withoutSettings('/', 'config=')).toBe('/');
+  });
+
+  it('o item do cofre vale só na seção Cofre e não sobrevive à troca de seção', () => {
+    expect(settingsHref('/', '', 'cofre', 'novo-login')).toBe('/?config=cofre&item=novo-login');
+    expect(settingsHref('/', 'config=cofre&item=novo-login', 'cofre')).toBe('/?config=cofre');
+    expect(settingsHref('/', 'config=cofre&item=ajustes', 'geral')).toBe('/?config=geral');
+    expect(withoutSettings('/', 'config=cofre&item=ajustes')).toBe('/');
   });
 
   it('o agente aberto vale só na seção Agentes: trocar de seção, voltar à lista ou fechar o descarta', () => {

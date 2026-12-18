@@ -15,7 +15,7 @@
 // na fila, trabalhando, sem provedor, arquivado.
 //
 // Perfil do agente (plano "agentes com perfil", passo 5; W4 do plano do web): na conversa larga (65,5 rem ou mais, a mesma régua do painel do artefato) o perfil
-// (`agent/profile-panel.tsx`) fica à direita com 380 px, aberto e fechado pelo "Perfil" e pelo X, com a escolha no navegador (`localStorage`); na conversa média o
+// (`agent/profile-panel.tsx`) fica à direita com 380 px, fechado de início (W3), aberto e fechado pelo "Perfil" e pelo X, com a escolha no navegador (`localStorage`); na conversa média o
 // "Perfil" o abre por cima, sem lembrar. No celular a Faísca do cabeçalho (viva, com o selo de aprovação pendente, A10) abre o perfil em tela própria
 // (`/bots/[id]/perfil`) e o botão do cabeçalho sobe a folha do perfil. Com um artefato aberto, o painel do artefato ocupa o lugar do perfil.
 //
@@ -79,26 +79,26 @@ function useBotHeaderState(bot: Bot) {
 // colunas do catálogo do web). Daí para cima o lateral (perfil de 380 px, artefato de 520 px) fica ao lado; abaixo, abre por cima. A classe vai escrita por inteiro em cada
 // lugar porque o Tailwind só gera o que encontra literal no código; a mesma régua está em `artifacts/artifact-panel.tsx`.
 
-/** Chave do `localStorage` com a escolha do dono de deixar o perfil aberto ao lado da conversa (desktop). Sem escolha, o perfil abre. */
+/** Chave do `localStorage` com a escolha do dono de deixar o perfil aberto ao lado da conversa (desktop). Sem escolha, o perfil fica fechado (W3). */
 const PROFILE_OPEN_KEY = 'aion.perfil.aberto';
 
 const profileListeners = new Set<() => void>();
 /** A escolha feita nesta página, que vale mesmo quando o navegador recusa gravar (então vive só até recarregar). */
 let profileChoice: boolean | null = null;
 
-/** A escolha desta página ou a gravada (fechado só com "0"); sem nenhuma, o perfil fica aberto. */
+/** A escolha desta página ou a gravada (aberto só com "1"); sem nenhuma, o perfil fica fechado. */
 function readProfileOpen(): boolean {
   if (profileChoice !== null) return profileChoice;
   try {
-    return window.localStorage.getItem(PROFILE_OPEN_KEY) !== '0';
+    return window.localStorage.getItem(PROFILE_OPEN_KEY) === '1';
   } catch {
-    return true;
+    return false;
   }
 }
 
 /**
- * O perfil aberto ao lado da conversa larga? Lido do navegador como store externo (o HTML do servidor sai aberto, e o cliente corrige depois de hidratar),
- * compartilhado entre conversas: fechar numa vale nas outras. Se o navegador recusa gravar, a escolha vale até recarregar a página.
+ * O perfil aberto ao lado da conversa larga? Lido do navegador como store externo (o HTML do servidor sai fechado, e o cliente corrige depois de hidratar),
+ * compartilhado entre conversas: abrir ou fechar numa vale nas outras. Se o navegador recusa gravar, a escolha vale até recarregar a página.
  */
 function useProfileOpen(): [boolean, (open: boolean) => void] {
   const open = useSyncExternalStore(
@@ -107,7 +107,7 @@ function useProfileOpen(): [boolean, (open: boolean) => void] {
       return () => profileListeners.delete(listener);
     },
     readProfileOpen,
-    () => true,
+    () => false,
   );
   const choose = (next: boolean) => {
     profileChoice = next;

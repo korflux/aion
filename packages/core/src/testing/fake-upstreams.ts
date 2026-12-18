@@ -109,10 +109,11 @@
 // Cada mensagem aceita ou recusada fica em `fcmMessages` e `GET /fcm/__messages` a devolve em JSON (o E2E roda os servidores noutro
 // processo e a lê por HTTP).
 // Import de `@aion/core/testing`; nunca entra em bundle de produção.
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
-export type FakeService = 'opencode-go' | 'composio' | 'parallel' | 'anthropic';
+export type FakeService = 'opencode-go' | 'composio' | 'parallel' | 'anthropic' | 'hibp';
 
 export interface RecordedUpstreamRequest {
   service: FakeService;
@@ -158,6 +159,8 @@ export interface FakeUpstreams {
   anthropicBaseUrl: string;
   composioBaseUrl: string;
   parallelBaseUrl: string;
+  /** Valor para AION_HIBP_BASE_URL: a consulta de senhas vazadas do cofre, por prefixo (`/range/<5 hex>`). */
+  hibpBaseUrl: string;
   /** Valores para AION_FCM_BASE_URL e AION_FCM_TOKEN_URL (T10). */
   fcmBaseUrl: string;
   fcmTokenUrl: string;
@@ -183,6 +186,9 @@ const OPENCODE_PREFIX = '/opencode-go/v1';
 const ANTHROPIC_PREFIX = '/anthropic/v1';
 const COMPOSIO_PREFIX = '/composio/api/v3';
 const PARALLEL_PATH = '/parallel/mcp';
+const HIBP_PREFIX = '/hibp';
+/** Senha que o Have I Been Pwned falso dá como vazada (7 vezes); qualquer outra volta com contagem zero. Só o prefixo do SHA-1 chega aqui, como no real. */
+export const FAKE_LEAKED_PASSWORD = 'vazada-senha-123!X';
 const FCM_PREFIX = '/fcm';
 const OAUTH_TOKEN_PATH = '/oauth/token';
 /** Token de acesso que o OAuth falso emite e o FCM falso exige. */
@@ -1424,6 +1430,14 @@ export async function startFakeUpstreams({ port: fixedPort, realisticUsage = fal
       return;
     }
 
+    if (url.pathname.startsWith(`${HIBP_PREFIX}/range/`) && request.method === 'GET') {
+      const prefix = url.pathname.slice(`${HIBP_PREFIX}/range/`.length).toUpperCase();
+      requests.push({ service: 'hibp', method: 'GET', path: url.pathname, key: null });
+      const leaked = createHash('sha1').update(FAKE_LEAKED_PASSWORD).digest('hex').toUpperCase();
+      response.writeHead(200, { 'content-type': 'text/plain' });
+      response.end(`${'0'.repeat(35)}:0\r\n${leaked.startsWith(prefix) ? `${leaked.slice(5)}:7\r\n` : ''}`);
+      return;
+    }
     if (url.pathname === PARALLEL_PATH) {
       const key = keyOf('parallel', request);
       const recorded: RecordedUpstreamRequest = { service: 'parallel', method: request.method ?? 'GET', path: url.pathname, key };
@@ -1531,6 +1545,7 @@ export async function startFakeUpstreams({ port: fixedPort, realisticUsage = fal
     anthropicBaseUrl: `${origin}${ANTHROPIC_PREFIX}`,
     composioBaseUrl: `${origin}${COMPOSIO_PREFIX}`,
     parallelBaseUrl: `${origin}${PARALLEL_PATH}`,
+    hibpBaseUrl: `${origin}${HIBP_PREFIX}`,
     fcmBaseUrl: `${origin}${FCM_PREFIX}`,
     fcmTokenUrl: `${origin}${OAUTH_TOKEN_PATH}`,
     requests,

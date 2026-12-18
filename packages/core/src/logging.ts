@@ -26,6 +26,13 @@ export const LOG_REDACT_PATHS = [
   'enrollmentToken',
   '*.secret',
   '*.enrollmentToken',
+  // Cofre de senhas: a senha do cofre e a chave de recuperação só entram no corpo de um POST ou PUT, que não é logado; isto é a 2ª barreira.
+  'currentPassword',
+  'newPassword',
+  'recoveryKey',
+  '*.currentPassword',
+  '*.newPassword',
+  '*.recoveryKey',
 ];
 
 export interface LoggerOptions {

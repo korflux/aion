@@ -27,6 +27,10 @@ import {
   PythonSandboxClient,
   RoutineService,
   SettingsService,
+  VaultService,
+  VaultAgentService,
+  VaultItemService,
+  createHibpClient,
   loadApiConfig,
   runMigrations,
   assertUtf8Database,
@@ -51,6 +55,9 @@ export interface ApiRuntime {
   memory: MemoryService;
   routines: RoutineService;
   push: PushService;
+  vault: VaultService;
+  vaultItems: VaultItemService;
+  vaultAgent: VaultAgentService;
   logger: Logger;
   port: number;
   /** Encerra servidor e pool de forma ordenada. */
@@ -113,6 +120,9 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
     const routines = new RoutineService({ pool, credentials });
     // Preferências gerais (T28): idioma das respostas dos bots e fuso horário do dono; o worker as lê a cada etapa direto do banco.
     const settings = new SettingsService({ pool });
+    const vault = new VaultService({ pool });
+    const vaultItems = new VaultItemService({ pool, keys: vault, masterKey, breaches: createHibpClient({ baseUrl: config.hibpBaseUrl }) });
+    const vaultAgent = new VaultAgentService({ pool, items: vaultItems, masterKey });
     // Web push (T10): a API registra os dispositivos e entrega a configuração pública do Firebase; quem envia os avisos é o worker.
     const push = new PushService({ pool, config: config.push });
 
@@ -128,6 +138,9 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
       memory,
       routines,
       settings,
+      vault,
+      vaultItems,
+      vaultAgent,
       // Python (phase 4, F11): a API só confere a saúde do sandbox para Configurações → Python; quem executa é o worker.
       python: config.sandbox ? new PythonSandboxClient({ url: config.sandbox.url, token: config.sandbox.token, logger }) : null,
       push,
@@ -150,6 +163,9 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
       memory,
       routines,
       push,
+      vault,
+      vaultItems,
+      vaultAgent,
       logger,
       port: config.port,
       async close() {

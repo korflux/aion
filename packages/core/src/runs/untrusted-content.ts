@@ -6,7 +6,7 @@ import type { DocPage } from '@aion/shared';
 export const neutralize = (text: string): string => text.replaceAll('<', '‹').replaceAll('>', '›');
 
 /** Marca imprevisível para cada bloco; o conteúdo neutralizado não consegue imitá-la. */
-export const untrustedTag = (source: 'web' | 'anexo' | 'python' | 'atividade' | 'conector'): string => `conteudo_${source}_nao_confiavel_${randomBytes(4).toString('hex')}`;
+export const untrustedTag = (source: 'web' | 'anexo' | 'python' | 'atividade' | 'conector' | 'cofre'): string => `conteudo_${source}_nao_confiavel_${randomBytes(4).toString('hex')}`;
 
 /** JSON reversível impede que dados externos fechem o envelope sem modificar os valores ao decodificar. */
 export const encodedUntrustedJson = (value: unknown): string => JSON.stringify(value).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e');

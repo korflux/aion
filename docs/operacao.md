@@ -68,6 +68,7 @@ pelo Easypanel.
 | `AION_ANTHROPIC_BASE_URL` | opcional | opcional | | Base da API da Anthropic (segundo provedor de modelos, phase 17). Padrão `https://api.anthropic.com/v1`. Mesmas regras do OpenCode Go (só https, http apenas em loopback, sem credenciais, consulta nem fragmento). A **chave** da Anthropic não é variável de ambiente: entra em Configurações → Conexões e fica cifrada no banco. |
 | `AION_COMPOSIO_BASE_URL` | opcional | opcional | | Base da API v3 do Composio. Padrão `https://backend.composio.dev/api/v3`. Mesmas regras. |
 | `AION_PARALLEL_BASE_URL` | opcional | opcional | | Endpoint MCP da Parallel (pesquisa na web). Padrão `https://search.parallel.ai/mcp`. Mesmas regras (só https, http apenas em loopback; sem credenciais, consulta nem fragmento). A chave opcional da Parallel **não** é variável: entra em Configurações → Conexões → Pesquisa na web. |
+| `AION_HIBP_BASE_URL` | opcional | | | Base da API de senhas do Have I Been Pwned, usada pelo cofre ao salvar ou trocar uma senha (só os 5 primeiros caracteres do SHA-1 saem). Padrão `https://api.pwnedpasswords.com`. Mesmas regras (só https, http apenas em loopback). Fora do ar, o item fica "não conferido" e salva normalmente. |
 | `AION_FCM_WEB_CONFIG` | opcional (par) | | | JSON do **app web** do Firebase com `apiKey`, `projectId`, `messagingSenderId` e `appId`, **ou esse JSON em base64** (use base64 no Easypanel: o painel pode estragar as aspas do JSON). Ver *Notificações push*. Configuração **pública**, entregue ao navegador. Junto com `AION_FCM_VAPID_KEY` liga o aviso "Ativar notificações". |
 | `AION_FCM_VAPID_KEY` | opcional (par) | | | Chave VAPID pública (Firebase, Cloud Messaging, Web Push). Uma das duas sozinha, ou qualquer uma inválida, **desliga o push** (a `api` sobe normalmente e o log registra o nome da variável). |
 | `AION_FCM_SERVICE_ACCOUNT` | | opcional | | JSON da **conta de serviço** do Firebase (ou esse JSON em base64, para colar numa linha só). **Segredo**: só o `worker` o recebe, e só ele envia push. Sem ele, os avisos são descartados com um aviso no log. |
@@ -830,6 +831,21 @@ GRANT SELECT (id, kind, bot_id, status, drop_reason, attempts, created_at, finis
 GRANT SELECT (event_id, device_id, attempt, http_status, outcome, created_at) ON push_deliveries TO aion_relatorio;
 GRANT SELECT (event_id, device_id, state, reason, created_at) ON push_receipts TO aion_relatorio;
 ```
+
+### Cofre: senha perdida, backup e restauração
+
+O cofre (Ajustes → Cofre) tem senha própria, separada do login do Aion. Dela sai, por Argon2id, a chave que abre a chave do cofre;
+a chave de recuperação (8 grupos de 6 caracteres, mostrada uma vez ao criar) abre a mesma chave. As senhas, notas e campos secretos
+ficam cifrados com essa chave, que só existe aberta na memória da `api`, por sessão, e some ao trancar, ao sair da conta ou ao reiniciar.
+O usuário de cada login fica cifrado com a `AION_MASTER_KEY`, para o agente com acesso poder achar o item sem destrancar o cofre.
+
+- **Esqueceu a senha do cofre:** em Ajustes → Cofre, "Esqueci a senha", com a chave de recuperação e uma senha nova; os itens não mudam, os outros
+  aparelhos trancam e uma chave de recuperação nova é gerada.
+- **Perdeu a senha e a chave de recuperação:** não há reset pelo ambiente nem pelo banco. Os segredos dos itens não podem ser lidos
+  por ninguém; guarde a chave de recuperação fora do Aion (gerenciador de senhas ou papel).
+- **Bloqueio:** 5 tentativas erradas seguidas bloqueiam o cofre inteiro por 15 minutos, em qualquer aparelho, também depois de reiniciar a `api`.
+- **Backup e restauração:** o backup do PostgreSQL leva o cofre. Restaurar exige a mesma `AION_MASTER_KEY` (para o usuário dos logins e a busca do agente)
+  e a senha do cofre ou a chave de recuperação (para os segredos). Não há exportação do cofre na v1.
 
 ### Recuperar o acesso sem o autenticador
 

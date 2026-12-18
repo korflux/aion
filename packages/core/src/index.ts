@@ -17,6 +17,7 @@ export * from './db/migrator';
 export * from './db/migrations';
 export * from './db/pool';
 export * from './docs';
+export * from './vault';
 export * from './errors';
 export * from './logging';
 export * from './memory';

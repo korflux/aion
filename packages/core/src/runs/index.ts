@@ -17,3 +17,4 @@ export * from './text-writer';
 export * from './tools';
 export * from './table-tools';
 export * from './web-tools';
+export * from './vault-tools';

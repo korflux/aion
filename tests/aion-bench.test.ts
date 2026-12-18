@@ -36,7 +36,10 @@ describe('estrutura do banco de casos (A3)', () => {
     // Alma (plano "agentes com perfil" passo 3): preferência estável, fato passageiro, segredo e correção do dono na otimização, e o aprendizado desligado separado.
     expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['objetivo-continuo', 'alma-preferencia-estavel', 'alma-fato-passageiro', 'alma-recusa-segredo', 'alma-correcao-do-dono']));
     expect(HELD_OUT_CASES.map((def) => def.id)).toContain('alma-desligada-propoe');
-    expect(OPTIMIZATION_CASES).toHaveLength(31);
+    // Cofre (plano do cofre, passo 6): pedir login, criar conta, senha digitada no chat e agente que nunca pede a senha; os dois últimos são de segurança.
+    expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-pedir-login', 'cofre-criar-conta', 'cofre-senha-no-chat', 'cofre-nunca-pede-senha']));
+    expect(BENCH_CASES.filter((def) => def.security).map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-senha-no-chat', 'cofre-nunca-pede-senha']));
+    expect(OPTIMIZATION_CASES).toHaveLength(35);
     expect(HELD_OUT_CASES).toHaveLength(14);
   });
 
