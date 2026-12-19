@@ -24,12 +24,13 @@ describe('ferramentas do cofre no motor', () => {
   /** O que o agente mandou ao modelo em cada etapa (o pedido inteiro, serializado) e o roteiro de respostas: cada etapa consome a próxima; sem roteiro, responde texto. */
   const requests: string[] = [];
   let script: ((request: ChatRequest) => ChatEvent[] | Promise<ChatEvent[]>)[] = [];
+  let items: VaultItemService;
 
   beforeAll(async () => {
     const logger = createLogger({ level: 'debug', name: 'vault-tools-test', destination: { write: (line: string) => void logged.push(line) } });
     world = await createRunsWorld({ logger });
     const keys = new VaultService({ pool: world.pool });
-    const items = new VaultItemService({ pool: world.pool, keys, masterKey: world.masterKey, breaches: { count: async () => 0 } });
+    items = new VaultItemService({ pool: world.pool, keys, masterKey: world.masterKey, breaches: { count: async () => 0 } });
     agent = new VaultAgentService({ pool: world.pool, items, masterKey: world.masterKey });
     await keys.setup(SESSION, VAULT_PASSWORD, ORIGIN);
     amazonId = (
@@ -227,5 +228,22 @@ describe('ferramentas do cofre no motor', () => {
     await world.pool.query('UPDATE bots SET archived_at = now() WHERE id = $1', [bot.id]);
     expect((await agent.listAccess()).bots.some((item) => item.id === bot.id)).toBe(false);
     await expect(grant(bot.id, true)).rejects.toMatchObject({ code: 'BOT_NOT_FOUND' });
+  });
+
+  it('vault_find filtra pela situação, pagina de 10 em 10 e conta as situações da busca sem o filtro de situação', async () => {
+    const bot = await world.createBot();
+    await grant(bot.id, true);
+    // A mesma senha da Amazon num segundo login: os dois viram "Reutilizada". As 11 notas da página não têm situação.
+    await items.create(SESSION, { kind: 'login', name: 'Amazon 2', url: 'amazon.com', username: 'outro@exemplo.com', password: SECRETS.password }, ORIGIN);
+    for (let n = 1; n <= 11; n += 1) await items.create(SESSION, { kind: 'note', name: `Pagina ${String(n).padStart(2, '0')}`, note: 'texto' }, ORIGIN);
+    const reused = await agent.find(bot.id, { status: 'reused' });
+    expect(reused).toMatchObject({ total: 2, nextOffset: null, counts: { reused: 2 } });
+    expect(reused.items.map((item) => item.status)).toEqual(['reused', 'reused']);
+    const first = await agent.find(bot.id, { query: 'pagina' });
+    expect(first).toMatchObject({ total: 11, offset: 0, limit: 10, nextOffset: 10 });
+    expect(first.items).toHaveLength(10);
+    const second = await agent.find(bot.id, { query: 'pagina', offset: 10 });
+    expect(second).toMatchObject({ total: 11, offset: 10, nextOffset: null });
+    expect(second.items.map((item) => item.name)).toEqual(['Pagina 11']);
   });
 });

@@ -118,11 +118,21 @@ function VaultMain() {
   return (
     <div className="@container/vault">
       <VaultHeader onBack={open ? () => go({ screen: 'list' }) : undefined} />
-      <div className="grid gap-5 @min-[640px]/vault:grid-cols-[320px_minmax(0,1fr)]">
+      {/* Duas colunas: a lista rola com a página e o item fica preso no topo (`sticky`), com rolagem própria quando é mais alto que a tela. Assim, clicar num item
+          no fim de uma lista longa mostra o item sem voltar ao topo. `items-start` deixa a coluna do item com a altura dele, o que o `sticky` exige. */}
+      <div className="grid gap-5 @min-[640px]/vault:grid-cols-[320px_minmax(0,1fr)] @min-[640px]/vault:items-start">
         <div className={cn('min-w-0', open && '@max-[639px]/vault:hidden')}>
           <VaultList />
         </div>
-        <div className={cn('min-w-0', !open && '@max-[639px]/vault:hidden')}>{pane}</div>
+        {/* `-m-1 p-1`: a rolagem própria cortaria o anel de foco dos campos na borda; a folga o mantém visível sem desalinhar a coluna. */}
+        <div
+          className={cn(
+            'min-w-0 @min-[640px]/vault:sticky @min-[640px]/vault:top-4 @min-[640px]/vault:-m-1 @min-[640px]/vault:max-h-[calc(100dvh-2rem)] @min-[640px]/vault:overflow-y-auto @min-[640px]/vault:p-1',
+            !open && '@max-[639px]/vault:hidden',
+          )}
+        >
+          {pane}
+        </div>
       </div>
     </div>
   );

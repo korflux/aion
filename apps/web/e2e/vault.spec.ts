@@ -389,3 +389,21 @@ test('destino próprio (V16): Cofre no pé do trilho, fora de Ajustes, e o ender
   await expect(page).toHaveURL(/\/cofre\?item=ajustes$/);
   await expect(page.getByTestId('settings-dialog')).toHaveCount(0);
 });
+
+test('lista longa no desktop: o item escolhido no fim da lista aparece sem voltar ao topo (1440)', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+  const headers = await unlockByApi(page);
+  // 30 notas com prefixo próprio: a lista passa da altura da tela, e a última fica lá embaixo.
+  const prefix = `Rolagem ${Date.now().toString(36)}`;
+  for (let n = 1; n <= 30; n += 1) await createByApi(page, headers, { kind: 'note', name: `${prefix} ${String(n).padStart(2, '0')}`, note: 'nota de teste' });
+  await page.goto('/cofre');
+  const vault = page.locator('#conteudo');
+  await vault.getByRole('searchbox', { name: 'Buscar no cofre' }).fill(prefix);
+  const last = vault.getByRole('button', { name: new RegExp(`${prefix} 30`) });
+  await last.scrollIntoViewIfNeeded();
+  await last.click();
+  const heading = vault.getByRole('heading', { level: 3, name: `${prefix} 30` });
+  await expect(heading).toBeInViewport();
+  await shot(page, testInfo, 'cofre-lista-longa-1440');
+});

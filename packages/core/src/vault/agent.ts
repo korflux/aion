@@ -15,7 +15,7 @@
 //   ao criar o item com `draftId` (apagado na mesma transação, em `items.ts`) ou o descarta pelo cartão (`discardDraft`, auditado com o id do rascunho e do agente).
 //
 // ponytail: sem limite de rascunhos vivos por agente; o freio é o limite de etapas da execução. Acrescentar um teto se um agente passar a criar rascunhos em laço.
-import { VAULT_DRAFT_HOURS, vaultAccessRequestCardSchema, vaultSiteRuleSchema, type VaultAccess, type VaultAccessDecision, type VaultAccessRequestCard, type VaultAccessUpdate, type VaultDraft, type VaultItem, type VaultItemKind, type VaultSiteRule } from '@aion/shared';
+import { VAULT_DRAFT_HOURS, vaultAccessRequestCardSchema, vaultSiteRuleSchema, type VaultAccess, type VaultAccessDecision, type VaultAccessRequestCard, type VaultAccessUpdate, type VaultDraft, type VaultItem, type VaultItemKind, type VaultItemStatus, type VaultSiteRule } from '@aion/shared';
 import { recordAudit } from '../audit';
 import type { RequestOrigin } from '../auth/service';
 import { openSecret, sealSecret } from '../crypto/secret-box';
@@ -200,10 +200,20 @@ export class VaultAgentService {
   // ---- Ferramentas ----
 
   /** Busca por nome, endereço, rótulo ou usuário mascarado (sem acento e sem caixa), com filtro de tipo opcional. */
-  async find(botId: string, filter: { query?: string; kind?: VaultItemKind }): Promise<{ total: number; items: VaultAgentItem[] }> {
+  /**
+   * Busca do agente, com os mesmos filtros da lista do dono (texto, tipo e situação) e páginas de `VAULT_FIND_LIMIT` (ERR-01). `counts` traz quantos itens há em
+   * cada situação dentro da busca e do tipo, sem o filtro de situação: com ele o agente responde "quantas senhas pedem atenção" sem paginar o cofre inteiro.
+   */
+  async find(
+    botId: string,
+    filter: { query?: string; kind?: VaultItemKind; status?: VaultItemStatus; offset?: number },
+  ): Promise<{ total: number; offset: number; limit: number; nextOffset: number | null; counts: Record<VaultItemStatus, number>; items: VaultAgentItem[] }> {
     await this.requireAccess(botId);
-    const list = await this.items.list({ ...(filter.query ? { q: filter.query } : {}), ...(filter.kind ? { kind: filter.kind } : {}) });
-    return { total: list.items.length, items: list.items.slice(0, VAULT_FIND_LIMIT).map(toAgentItem) };
+    const list = await this.items.list({ ...(filter.query ? { q: filter.query } : {}), ...(filter.kind ? { kind: filter.kind } : {}), ...(filter.status ? { status: filter.status } : {}) });
+    const offset = filter.offset ?? 0;
+    const page = list.items.slice(offset, offset + VAULT_FIND_LIMIT);
+    const nextOffset = offset + page.length < list.items.length ? offset + page.length : null;
+    return { total: list.items.length, offset, limit: VAULT_FIND_LIMIT, nextOffset, counts: list.counts.status, items: page.map(toAgentItem) };
   }
 
   /** O item que o agente vai mostrar ao dono num cartão. */
