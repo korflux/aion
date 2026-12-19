@@ -18,15 +18,15 @@ import {
   waitForHydration,
 } from './support/fixtures';
 
-/** Os destinos do trilho do desktop, na ordem (WEB-01). */
-const DESTINATIONS = ['Início', 'Agentes', 'Aprovações', 'Ajustes'];
+/** Os destinos do trilho do desktop, na ordem (WEB-01; o Cofre no pé, acima de Ajustes, V16 do plano do cofre). */
+const DESTINATIONS = ['Início', 'Agentes', 'Aprovações', 'Cofre', 'Ajustes'];
 /** Nome acessível do ícone Agentes: a bolinha de não lido depende do que os outros specs deixaram. */
 const AGENTS_NAME = /^Agentes(, há novidades não lidas)?$/;
 /** Nome acessível do ícone Aprovações: o número de pendentes depende do que os outros specs deixaram. */
 const APPROVALS_NAME = /^Aprovações(, \d+ pendentes?)?$/;
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });
-/** As 9 seções do modal de Configurações, na ordem da navegação e da lista do celular (o Cofre logo depois de Notificações, V14 do plano do cofre). */
-const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Cofre', 'Atividade e armazenamento', 'Conta e segurança'];
+/** As 8 seções do modal de Configurações, na ordem da navegação e da lista do celular (o Cofre saiu para a página `/cofre`, V16 do plano do cofre). */
+const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
 /** Rota antiga de Configurações → seção do modal (`next.config.ts`); a chave vazia é o antigo índice `/configuracoes`. */
 const OLD_ROUTES: Record<string, string> = {
   '': '',
@@ -116,7 +116,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
     await page.goto('/bots');
 
     const focusOrder: string[] = [];
-    for (let step = 0; step < 7; step += 1) {
+    for (let step = 0; step < 8; step += 1) {
       await page.keyboard.press('Tab');
       const focused = await focusedElement(page);
       expect(focused?.outlineVisible, `foco visível em "${focused?.name}"`).toBe(true);
@@ -127,6 +127,7 @@ test.describe('shell no desktop (1440 × 900)', () => {
       'Início',
       expect.stringMatching(AGENTS_NAME),
       expect.stringMatching(APPROVALS_NAME),
+      'Cofre',
       'Ajustes',
       'Novo agente',
       'Recolher painel',
@@ -242,7 +243,7 @@ const UNKNOWN_DOC = '2c9d1a3e-6f1b-4d5a-9a53-0a6f0a1b2c3d';
 const UNKNOWN_TABLE = '9d2c4f6a-1b3e-4d5f-8a7c-6e0b2d4f8a13';
 /** Telas que eram abas da barra inferior e as demais telas soltas: nenhuma tem barra inferior (A15). Rotinas e Aprovações não têm mais tela (vivem no agente). */
 /** As abas da barra inferior (M1 do plano do celular) e telas que ficam sem ela, com "Voltar". */
-const ABAS = ['/', '/bots', '/pendencias'];
+const ABAS = ['/', '/bots', '/pendencias', '/cofre'];
 /** Telas de tarefa (UI-01 revista em 2026-12-13): a conversa e os editores ficam sem a barra. */
 const SEM_BARRA = [`/bots/${UNKNOWN_BOT}`, `/bots/${UNKNOWN_BOT}/tarefas/nova`];
 /** Leituras fora das abas: têm a barra, com a aba do pai ativa, e também o "Voltar". */
@@ -272,14 +273,14 @@ for (const viewport of [
   test.describe(`celular com barra inferior só nas abas (${viewport.width} × ${viewport.height})`, () => {
     test.use({ viewport });
 
-    test('Início, Agentes e Aprovações têm a barra e nenhum "Voltar"; as leituras têm a barra com a aba do pai e "Voltar"; as telas de tarefa ficam sem barra; nenhuma tem menu sanduíche', async ({ page }, testInfo) => {
+    test('Início, Agentes, Aprovações e Cofre têm a barra e nenhum "Voltar"; as leituras têm a barra com a aba do pai e "Voltar"; as telas de tarefa ficam sem barra; nenhuma tem menu sanduíche', async ({ page }, testInfo) => {
       await apiLogin(page.context());
       for (const path of ABAS) {
         await page.goto(path);
         const bar = page.getByRole('navigation', { name: 'Navegação principal' });
         await expect(bar, path).toBeVisible();
-        await expect(bar.getByRole('link'), path).toHaveCount(4);
-        await expect(bar.getByRole('link', { name: /^(Início|Agentes|Aprovações)/ }).and(page.locator('[aria-current="page"]')), path).toHaveCount(1);
+        await expect(bar.getByRole('link'), path).toHaveCount(5);
+        await expect(bar.getByRole('link', { name: /^(Início|Agentes|Aprovações|Cofre)/ }).and(page.locator('[aria-current="page"]')), path).toHaveCount(1);
         await expect(backLink(page), path).toHaveCount(0);
         // O trilho do desktop tem o mesmo nome e fica escondido: só a barra inferior é visível.
         await expect(page.getByRole('navigation', { name: 'Navegação principal' }), path).toHaveCount(1);

@@ -1,7 +1,7 @@
 // Prova das regras puras da tela do cofre: o parâmetro `item` da URL abre só o que deve (id, tipo novo, ajustes) e volta ao mesmo valor; selos e medidor
 // usam as faixas do servidor; a inicial e os grupos da chave de recuperação.
 import { describe, expect, it } from 'vitest';
-import { initialOf, recoveryGroups, strengthLabel, vaultRouteOf, vaultRouteParam } from './vault-model';
+import { initialOf, recoveryGroups, strengthLabel, vaultHref, vaultRouteOf, vaultRouteParam } from './vault-model';
 
 describe('vaultRouteOf', () => {
   it('lê lista, item, tipo novo e ajustes, e cai na lista com valor desconhecido', () => {
@@ -18,6 +18,13 @@ describe('vaultRouteOf', () => {
   it('volta ao mesmo valor da URL', () => {
     for (const value of ['ajustes', 'novo-login', 'novo-senha', 'novo-pin', 'novo-nota', '6f1c2a54-7a3e-4c55-9a9e-0b7e2f6d8c11', 'rascunho-6f1c2a54-7a3e-4c55-9a9e-0b7e2f6d8c11']) expect(vaultRouteParam(vaultRouteOf(value))).toBe(value);
     expect(vaultRouteParam({ screen: 'list' })).toBeNull();
+  });
+
+  it('monta o endereço da página do cofre (V16), com a lista sem query', () => {
+    expect(vaultHref()).toBe('/cofre');
+    expect(vaultHref(null)).toBe('/cofre');
+    expect(vaultHref('novo-senha')).toBe('/cofre?item=novo-senha');
+    expect(vaultHref(vaultRouteParam({ screen: 'settings' }))).toBe('/cofre?item=ajustes');
   });
 });
 

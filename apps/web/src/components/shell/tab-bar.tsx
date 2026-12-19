@@ -1,19 +1,21 @@
 'use client';
 
-// Barra inferior do celular (UI-01; TabBar do catálogo `docs/identidade/telas/12-celular-e-app.html`): Início, Agentes, Aprovações e Ajustes (`nav-destinations.ts`). Só existe abaixo de
+// Barra inferior do celular (UI-01; TabBar do catálogo `docs/identidade/telas/12-celular-e-app.html`): Início, Agentes, Aprovações, Cofre e Ajustes (`nav-destinations.ts`). Só existe abaixo de
 // 768 px. Aparece nas telas de navegação, com a aba do pai ativa, e some nas de tarefa, em edição e com o teclado aberto (`useTabBar`, fonte única da regra).
 // Cápsula flutuante de 60 px a 12 px das laterais e acima da área segura (`--tabbar-bottom`), com `shadow-float`; o conteúdo reserva o espaço dela
 // (`TAB_BAR_RESERVE`). Só ícones: a aba ativa vira uma pílula clara (`action` com `action-fg`) com o nome; as inativas mostram só o ícone em `text-tabbar`
 // (contraste provado em `tokens-contrast.test.ts`), e o nome de todas fica no nome acessível. Fica acima do conteúdo (z 55) e abaixo das folhas e diálogos (z 60).
 // Ajustes não é rota: abre o modal `?config=` sobre a aba atual (UI-02) e fica marcada enquanto ele está aberto. Aprovações leva o número de pendentes e Agentes, a
-// bolinha de não lido, os dois com anel na cor da barra e dentro do nome acessível, como no trilho do desktop (`icon-rail.tsx`).
+// bolinha de não lido, os dois com anel na cor da barra e dentro do nome acessível, como no trilho do desktop (`icon-rail.tsx`). Com uma alteração não salva na
+// tela, o toque pergunta antes de sair (`guardLinkClick`).
 import type { LucideIcon } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { NAV_DESTINATIONS, SETTINGS_DESTINATION } from './nav-destinations';
 import { useTabBar } from './tab-bar-visibility';
 import { badgeText } from '@/components/approvals/approvals-state';
 import { usePendingApprovals } from '@/components/approvals/pending-approvals';
+import { guardLinkClick } from '@/components/settings/leave-guard';
 import { SETTINGS_PARAM, settingsHref } from '@/components/settings/settings-sections';
 import { UNREAD_NAV_SUFFIX, UnreadDot } from '@/components/ui/unread-dot';
 import { cn } from '@/lib/cn';
@@ -32,12 +34,14 @@ interface TabProps {
 }
 
 function Tab({ href, label, icon: Icon, active, badge = 0, unread = false, keepScroll = false }: TabProps) {
+  const router = useRouter();
   const badgeLabel = badgeText(badge);
   const name = `${label}${badgeLabel ? `, ${badge} ${badge === 1 ? 'pendente' : 'pendentes'}` : ''}${unread ? UNREAD_NAV_SUFFIX : ''}`;
   return (
     <Link
       href={href}
       scroll={keepScroll ? false : undefined}
+      onClick={(event) => guardLinkClick(event, () => router.push(href, { scroll: !keepScroll }))}
       aria-label={name}
       aria-current={active ? 'page' : undefined}
       className={cn(

@@ -6,6 +6,7 @@
 // - Copiar pede o valor com `purpose: copy`, põe na área de transferência e, com "Apagar a cópia depois de" ligado, a esvazia depois do prazo. A web não consegue
 //   saber se o dono copiou outra coisa no meio sem pedir permissão de leitura, então esvazia de qualquer jeito, como fazem os gerenciadores de senha.
 // - Cofre trancado: `withUnlock` abre o "Destrancar" e repete o pedido.
+// - `layout`: `box` (padrão) é o campo com borda das telas do cofre; `row` é a linha sem borda, com o nome à esquerda, das listas agrupadas (cartão na conversa).
 import type { VaultReveal } from '@aion/shared';
 import { Copy, Eye, EyeOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
@@ -44,9 +45,10 @@ export interface SecretValueProps {
   multiline?: boolean;
   /** Sem "Revelar" (usuário de login: copiar basta e a máscara já identifica). */
   copyOnly?: boolean;
+  layout?: 'box' | 'row';
 }
 
-export function SecretValue({ itemId, target, fieldId, versionId, masked, name, multiline = false, copyOnly = false }: SecretValueProps) {
+export function SecretValue({ itemId, target, fieldId, versionId, masked, name, multiline = false, copyOnly = false, layout = 'box' }: SecretValueProps) {
   const { csrfToken, withUnlock, status } = useVault();
   const [value, setValue] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -93,7 +95,8 @@ export function SecretValue({ itemId, target, fieldId, versionId, masked, name, 
   }
 
   return (
-    <div className="flex min-h-10 items-center gap-1 rounded-md border border-line bg-panel pl-3 pr-1">
+    <div className={cn('flex items-center gap-1 pr-1', layout === 'box' ? 'min-h-10 rounded-md border border-line bg-panel pl-3' : 'min-h-11 pl-3')}>
+      {layout === 'row' ? <span className="w-16 shrink-0 text-[13px]/[18px] text-muted">{name}</span> : null}
       <span
         className={cn('min-w-0 flex-1 py-2 text-sm text-fg', multiline ? 'whitespace-pre-wrap break-words' : 'truncate', target !== 'note' && 'font-mono')}
         aria-live="polite"

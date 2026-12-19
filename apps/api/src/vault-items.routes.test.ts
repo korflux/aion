@@ -131,4 +131,69 @@ describe('cofre: itens pela API', () => {
     await call('POST', '/api/vault/unlock', { password: VAULT_PASSWORD });
     expect((await call('POST', '/api/vault/items', { kind: 'login', name: 'X', url: 'javascript:alert(1)', password: STRONG })).json()).toMatchObject({ code: 'VALIDATION_FAILED' });
   });
+
+  it('exportar .txt (V19): sessão, CSRF, senha de novo, arquivo sem cache e nada do conteúdo em log ou auditoria', async () => {
+    const call = await client();
+    await call('POST', '/api/vault/unlock', { password: VAULT_PASSWORD });
+    const secret = 'Exporta#Rota-9z!';
+    expect((await call('POST', '/api/vault/items', { kind: 'login', name: 'Exportado', url: 'exporta.exemplo.com', username: 'dono.export', password: secret })).statusCode).toBe(201);
+    expect((await call('POST', '/api/vault/export', { password: VAULT_PASSWORD }, { cookie: '' })).statusCode).toBe(401);
+    expect((await call('POST', '/api/vault/export', { password: VAULT_PASSWORD }, { 'x-csrf-token': '' })).json()).toMatchObject({ code: 'CSRF_TOKEN_INVALID' });
+    expect((await call('POST', '/api/vault/export', { password: VAULT_PASSWORD, format: 'csv' })).json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((await call('POST', '/api/vault/export', { password: 'senha errada' })).json()).toMatchObject({ code: 'VAULT_UNLOCK_FAILED' });
+
+    const before = api.logs.length;
+    const file = await call('POST', '/api/vault/export', { password: VAULT_PASSWORD });
+    expect(file.statusCode).toBe(200);
+    expect(file.headers['content-type']).toBe('text/plain; charset=utf-8');
+    expect(file.headers['content-disposition']).toMatch(/^attachment; filename="aion-cofre-\d{4}-\d{2}-\d{2}\.txt"$/);
+    expect(file.headers['cache-control']).toBe('no-store');
+    expect(file.body.startsWith('Websites\r\n')).toBe(true);
+    expect(file.body).toContain(`Website name: Exportado\r\nWebsite URL: exporta.exemplo.com\r\nLogin name: \r\nLogin: dono.export\r\nPassword: ${secret}`);
+    // O conteúdo só existe na resposta.
+    const audit = JSON.stringify((await api.pool.query('SELECT * FROM audit_log')).rows);
+    for (const place of [api.logs.slice(before).join('\n'), audit]) {
+      expect(place).not.toContain(secret);
+      expect(place).not.toContain('dono.export');
+      expect(place).not.toContain(VAULT_PASSWORD);
+    }
+  });
+
+  it('importar .txt (V20): sessão, CSRF, trancado, allowlist, arquivo que não é do Kaspersky, prévia sem gravar, 201 idempotente e nada do conteúdo em log ou auditoria', async () => {
+    const call = await client();
+    const secret = 'Importa#Rota-7q!';
+    const text = 'Websites\r\n\r\nWebsite name: Importado\r\nWebsite URL: https://importa.exemplo.com\r\nLogin name: \r\nLogin: dono.import\r\nPassword: ' + secret + '\r\nComment: \r\n\r\n---\r\n\r\n';
+    expect((await call('POST', '/api/vault/import/preview', { text }, { cookie: '' })).statusCode).toBe(401);
+    expect((await call('POST', '/api/vault/import', { text, includeDuplicates: [] }, { 'x-csrf-token': '' })).json()).toMatchObject({ code: 'CSRF_TOKEN_INVALID' });
+    expect((await call('POST', '/api/vault/import/preview', { text })).statusCode).toBe(423);
+    await call('POST', '/api/vault/unlock', { password: VAULT_PASSWORD });
+    expect((await call('POST', '/api/vault/import/preview', { text, extra: 1 })).json()).toMatchObject({ code: 'VALIDATION_FAILED' });
+    expect((await call('POST', '/api/vault/import/preview', { text: 'nome;senha\nx;y' })).json()).toMatchObject({ code: 'VALIDATION_FAILED', fields: [{ field: 'text' }] });
+
+    const before = api.logs.length;
+    const preview = await call('POST', '/api/vault/import/preview', { text });
+    expect(preview.statusCode).toBe(200);
+    expect(preview.headers['cache-control']).toBe('no-store');
+    expect(preview.json()).toMatchObject({ total: 1, counts: { websites: 1 }, duplicates: [] });
+    expect(preview.body).not.toContain(secret);
+    expect(preview.body).not.toContain('dono.import');
+
+    const key = crypto.randomUUID();
+    const first = await call('POST', '/api/vault/import', { text, includeDuplicates: [] }, { 'idempotency-key': key });
+    expect(first.statusCode).toBe(201);
+    expect(first.json()).toEqual({ created: 1, counts: { websites: 1, applications: 0, password: 0, pin: 0, note: 0 } });
+    expect((await call('POST', '/api/vault/import', { text, includeDuplicates: [] }, { 'idempotency-key': key })).json()).toMatchObject({ created: 1 });
+    const listed = (await call('GET', '/api/vault/items?q=Importado')).json<VaultList>();
+    expect(listed.items).toHaveLength(1);
+    expect(listed.items[0]).toMatchObject({ host: 'importa.exemplo.com', usernameMasked: 'do•••t' });
+
+    const audit = JSON.stringify((await api.pool.query("SELECT * FROM audit_log WHERE action = 'vault.imported'")).rows);
+    expect(audit).toContain('kaspersky_txt');
+    for (const place of [api.logs.slice(before).join('\n'), JSON.stringify((await api.pool.query('SELECT * FROM audit_log')).rows)]) {
+      expect(place).not.toContain(secret);
+      expect(place).not.toContain('dono.import');
+      expect(place).not.toContain('importa.exemplo.com');
+    }
+  });
 });
+

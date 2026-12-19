@@ -43,6 +43,7 @@ import { DocService } from '../../packages/core/src/docs/service';
 import { ColdMaintenance } from '../../packages/core/src/runs/cold-maintenance';
 import { ABRIR_GRUPO, CONNECTOR_PORTS, READ_ACTIVITY, TOOL_TREE, USE_TOOL } from '../../packages/core/src/runs/tool-discovery';
 import { ORIGIN, REAL_MODEL_ENGINE, createRunsWorld, waitFor, type RunsWorld } from '../../packages/core/src/runs/test-support';
+import { VaultService } from '../../packages/core/src/vault/service';
 import { TableService } from '../../packages/core/src/tables/service';
 import { BENCH_CASES } from './aion-bench-cases';
 
@@ -141,8 +142,8 @@ export interface CaseContext {
 export const PHASE_CAP_USD = 17;
 /** Teto desta rodada da linha de base (pedido do líder). */
 export const BASELINE_RUN_CAP_USD = 2;
-/** Teto de gasto dos testes reais na Anthropic (dono, 2026-11-12), somando todas as rodadas do livro dela. */
-export const ANTHROPIC_CAP_USD = 3;
+/** Teto de gasto dos testes reais na Anthropic, somando todas as rodadas do livro dela: US$ 3 desde 2026-11-12, US$ 5 desde 2026-12-18 (o dono ampliou para testar o cofre). */
+export const ANTHROPIC_CAP_USD = 5;
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** Livro de gasto: JSON por linha, fora do Git (`.aion-bench/` está no `.gitignore`). */
@@ -1142,7 +1143,9 @@ export async function measureCatalog(env: BenchEnv): Promise<CatalogMeasure> {
     world.engine.start();
     const bot = await world.createBot({ name: 'Catalogo', model: env.model ?? BENCH_MODEL });
     await world.releaseConnectorAccounts(bot);
-    // O cofre também é liberado ao agente (só o dono libera, nos ajustes do cofre): sem isso o grupo `ferramentas/cofre` ficaria fora do catálogo cheio.
+    // O cofre é criado e liberado ao agente (só o dono libera, nos ajustes do cofre): sem cofre nada do cofre entra, e sem acesso o agente recebe só o pedido de acesso
+    // (`vault_request_access`), que nunca convive com as quatro do grupo `ferramentas/cofre`.
+    await new VaultService({ pool: world.pool }).setup('catalogo', 'correto cavalo bateria grampo 42', ORIGIN);
     await world.pool.query('INSERT INTO vault_bot_access (bot_id) VALUES ($1)', [bot.id]);
     const lastRequest = (): ChatRequest => host.state.requests.at(-1)!;
     const runAndWait = async (send: () => Promise<string>): Promise<void> => { await world.waitForStatus(await send(), 'completed', 30_000); };

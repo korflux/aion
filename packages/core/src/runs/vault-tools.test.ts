@@ -1,7 +1,7 @@
-// Prova das ferramentas do cofre no motor (plano do cofre, passo 4), com PostgreSQL real e o modelo roteirizado: com o cofre cheio, o agente com acesso roda as quatro
-// ferramentas e a senha, a nota, o valor secreto e o usuário completo não aparecem em nenhum resultado, pedido ao modelo, mensagem, evento, auditoria nem log; o
-// agente sem acesso tem o pedido sem nada do cofre e a chamada direta falha como ferramenta desconhecida; a revogação no meio da execução vale na chamada seguinte;
-// os cartões só do dono passam pelo contrato e não chegam ao modelo.
+// Prova das ferramentas do cofre no motor (plano do cofre, passos 4 e 9), com PostgreSQL real e o modelo roteirizado: com o cofre cheio, o agente com acesso roda as
+// quatro ferramentas e a senha, a nota, o valor secreto e o usuário completo não aparecem em nenhum resultado, pedido ao modelo, mensagem, evento, auditoria nem
+// log; o agente sem acesso recebe só o pedido de acesso (num grupo à parte) e a chamada direta às outras falha como ferramenta desconhecida; o pedido vira um cartão
+// só por conversa, e só o dono libera; a revogação no meio da execução vale na chamada seguinte; os cartões só do dono passam pelo contrato e não chegam ao modelo.
 import { conversationSnapshotSchema } from '@aion/shared';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createLogger } from '../logging';
@@ -10,7 +10,7 @@ import { VaultAgentService } from '../vault/agent';
 import { VaultItemService } from '../vault/items';
 import { VaultService } from '../vault/service';
 import { ORIGIN, createRunsWorld, type RunsWorld } from './test-support';
-import { VAULT_CHECK_TOOL, VAULT_FIND_TOOL, VAULT_OFFER_TOOL, VAULT_PREPARE_TOOL } from './vault-tools';
+import { VAULT_CHECK_TOOL, VAULT_FIND_TOOL, VAULT_OFFER_TOOL, VAULT_PREPARE_TOOL, VAULT_REQUEST_ACCESS_TOOL } from './vault-tools';
 
 const SESSION = 'sessao-cofre';
 const VAULT_PASSWORD = 'correto cavalo bateria grampo 42';
@@ -62,7 +62,7 @@ describe('ferramentas do cofre no motor', () => {
     (await world.pool.query<{ status: string; content: string; tool: string }>("SELECT status, content, data->>'tool' AS tool FROM messages WHERE run_id = $1 AND kind = 'activity' ORDER BY id", [runId])).rows;
   const grant = (botId: string, allowed: boolean) => agent.setAccess({ botId, allowed }, ORIGIN);
 
-  it('sem acesso: nada do cofre no pedido, e a chamada direta falha como ferramenta desconhecida', async () => {
+  it('sem acesso: só o pedido de acesso no pedido, e a chamada direta às outras falha como ferramenta desconhecida', async () => {
     const bot = await world.createBot();
     const before = requests.length;
     script = [call(VAULT_FIND_TOOL, { query: 'amazon' })];
@@ -70,10 +70,73 @@ describe('ferramentas do cofre no motor', () => {
     await world.waitForStatus(run, 'completed');
     const sent = requests.slice(before);
     expect(sent.length).toBeGreaterThan(0);
-    // A primeira etapa é o pedido de quem não tem acesso: sem grupo, sem ferramenta e sem descrição do cofre. As seguintes trazem só a chamada que o próprio modelo inventou.
-    expect(sent[0]).not.toContain('vault_');
+    // A primeira etapa é o pedido de quem não tem acesso: o galho do pedido, sem o grupo das quatro nem as descrições delas. As seguintes trazem também a chamada que o
+    // próprio modelo inventou.
+    expect(sent[0]).toMatch(/- ferramentas\/acesso-cofre: [^\n"]*\(vault_request_access\)/);
+    for (const name of [VAULT_FIND_TOOL, VAULT_OFFER_TOOL, VAULT_CHECK_TOOL, VAULT_PREPARE_TOOL]) expect(sent[0]).not.toContain(name);
     for (const request of sent) expect(request).not.toContain('ferramentas/cofre');
     expect(await activitiesOf(run)).toMatchObject([{ status: 'failed', tool: VAULT_FIND_TOOL, content: expect.stringContaining('"code":"TOOL_NOT_FOUND"') }]);
+  });
+
+  it('pedido de acesso: um cartão pendente por conversa, só do dono; Liberar dá as ferramentas na execução seguinte e Agora não só fecha', async () => {
+    const bot = await world.createBot();
+    const before = requests.length;
+    script = [call(VAULT_REQUEST_ACCESS_TOOL, {}, 'a'), call(VAULT_REQUEST_ACCESS_TOOL, {}, 'b')];
+    const run = await world.send(bot, 'qual meu login da amazon?');
+    await world.waitForStatus(run, 'completed');
+    const activities = await activitiesOf(run);
+    expect(activities.map((row) => [row.tool, row.status])).toEqual([[VAULT_REQUEST_ACCESS_TOOL, 'completed'], [VAULT_REQUEST_ACCESS_TOOL, 'completed']]);
+    expect(activities[0]!.content).toContain('"status":"requested"');
+    expect(activities[1]!.content).toContain('"status":"pending"');
+    const cards = async () =>
+      (await world.pool.query<{ id: string; state: string }>("SELECT m.id::text AS id, m.data->>'state' AS state FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.bot_id = $1 AND m.kind = 'card' AND m.data->>'type' = 'vault_access_request' ORDER BY m.id", [bot.id])).rows;
+    const [first] = await cards();
+    expect(await cards()).toEqual([{ id: first!.id, state: 'pending' }]);
+    // O cartão passa pelo contrato da tela e não chega ao modelo.
+    const snapshot = conversationSnapshotSchema.parse(await world.conversations.snapshot(bot.id));
+    expect(snapshot.items.flatMap((item) => (item.kind === 'card' ? [item.card] : []))).toContainEqual({ type: 'vault_access_request', state: 'pending' });
+    for (const request of requests.slice(before)) expect(request).not.toContain('"type":"vault_access_request"');
+
+    // Agora não: fecha sem liberar, e repetir devolve o estado gravado sem mudar nada.
+    expect(await agent.decideAccessRequest(first!.id, 'dismiss', ORIGIN)).toBe('dismissed');
+    expect(await agent.decideAccessRequest(first!.id, 'allow', ORIGIN)).toBe('dismissed');
+    expect(await agent.toolState(bot.id)).toBe('denied');
+
+    // Novo pedido depois da recusa abre outro cartão; Liberar grava o acesso com a auditoria dos ajustes, e a execução seguinte recebe as quatro.
+    script = [call(VAULT_REQUEST_ACCESS_TOOL, {})];
+    await world.waitForStatus(await world.send(bot, 'pode pedir de novo'), 'completed');
+    const second = (await cards())[1]!;
+    expect(second.state).toBe('pending');
+    expect(await agent.decideAccessRequest(second.id, 'allow', ORIGIN)).toBe('allowed');
+    expect(await agent.decideAccessRequest(second.id, 'allow', ORIGIN)).toBe('allowed');
+    const audit = await world.pool.query<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE action = 'vault.access_changed' AND target = $1", [bot.id]);
+    expect(audit.rows.map((row) => row.details)).toEqual([{ allowed: true, source: 'card' }]);
+    const after = requests.length;
+    await world.waitForStatus(await world.send(bot, 'e agora?'), 'completed');
+    expect(requests[after]).toMatch(/- ferramentas\/cofre: [^\n"]*\(vault_find, vault_offer, vault_check, vault_prepare\)/);
+    expect(requests[after]).not.toContain('ferramentas/acesso-cofre');
+
+    // O id de uma mensagem que não é pedido de acesso é recusado sem mudar nada.
+    const other = (await world.pool.query<{ id: string }>("SELECT id::text AS id FROM messages WHERE run_id = $1 AND kind = 'activity' LIMIT 1", [run])).rows[0]!;
+    await expect(agent.decideAccessRequest(other.id, 'allow', ORIGIN)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('sem cofre criado, nada do cofre entra, nem o pedido de acesso', async () => {
+    const bot = await world.createBot();
+    const conversation = (await world.pool.query<{ id: string }>('SELECT id::text AS id FROM conversations WHERE bot_id = $1', [bot.id])).rows[0]!;
+    const run = (await world.pool.query<{ id: string }>('SELECT id::text AS id FROM runs ORDER BY created_at DESC LIMIT 1')).rows[0]!;
+    // O cofre "some" só dentro de uma transação desfeita no fim: a mesma conexão vê a ausência, e o cofre dos outros testes fica intacto.
+    const client = await world.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('TRUNCATE vault_keys');
+      expect(await agent.toolState(bot.id, client)).toBe('none');
+      expect(await agent.requestAccess({ botId: bot.id, conversationId: conversation.id, runId: run.id }, client)).toBe('unavailable');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+    expect(await agent.toolState(bot.id)).toBe('denied');
   });
 
   it('com acesso: acha, mostra, confere e prepara sem que nenhum segredo saia do cofre', async () => {

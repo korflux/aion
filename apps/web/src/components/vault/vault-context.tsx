@@ -1,22 +1,22 @@
 'use client';
 
-// Estado compartilhado da seção Cofre (plano do cofre, passo 3): o estado da chave (`VaultStatus`), a tela aberta pela URL (`?config=cofre&item=`), o pedido de
+// Estado compartilhado do cofre (plano do cofre, passo 3): o estado da chave (`VaultStatus`), a tela aberta pela URL (`/cofre?item=`), o pedido de
 // destrancar e a guarda de alteração não salva. Cada tela do cofre lê daqui em vez de repetir essas regras.
 //
 // - `withUnlock(fn)`: roda a chamada; se o servidor responde `VAULT_LOCKED` (423), abre o "Destrancar" e, destrancado, repete a mesma chamada uma vez. Cancelar
 //   devolve `undefined` sem erro. É o único caminho das telas para ações que pedem o cofre aberto (revelar, copiar, salvar segredo, excluir).
-// - `go(route)`: troca a tela pela URL com `replace` (o Voltar do navegador fecha o modal, como nas outras seções), passando pela guarda de saída.
-// - `setDirty(true)`: o formulário avisa que tem alteração; sair dele (outra tela, fechar o modal, Voltar do celular) pede "Descartar alterações?".
+// - `go(route)`: troca a tela pela URL com `replace` (a página do cofre ocupa uma entrada só no histórico: o Voltar do navegador sai dela), passando pela guarda
+//   de saída.
+// - `setDirty(true)`: o formulário avisa que tem alteração; sair dele (outra tela do cofre, o trilho, a barra do celular) pede "Descartar alterações?".
 import type { VaultStatus } from '@aion/shared';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog } from '@/components/settings/confirm-dialog';
 import { leaveGuarded, registerLeaveGuard } from '@/components/settings/leave-guard';
-import { settingsHref, VAULT_ITEM_PARAM } from '@/components/settings/settings-sections';
 import { ApiError } from '@/lib/api-client';
 import { useSession } from '@/lib/session-context';
 import { UnlockDialog } from './vault-unlock';
-import { vaultRouteOf, vaultRouteParam, type VaultRoute } from './vault-model';
+import { VAULT_ITEM_PARAM, vaultHref, vaultRouteOf, vaultRouteParam, type VaultRoute } from './vault-model';
 
 interface VaultContextValue {
   status: VaultStatus;
@@ -44,9 +44,7 @@ export function useVault(): VaultContextValue {
 export function VaultProvider({ initialStatus, children }: { initialStatus: VaultStatus; children: ReactNode }) {
   const { csrfToken } = useSession();
   const router = useRouter();
-  const pathname = usePathname();
   const params = useSearchParams();
-  const search = params.toString();
   const route = vaultRouteOf(params.get(VAULT_ITEM_PARAM));
   const [status, setStatus] = useState(initialStatus);
   const [changed, setChanged] = useState(0);
@@ -84,7 +82,7 @@ export function VaultProvider({ initialStatus, children }: { initialStatus: Vaul
     }
   }
 
-  // Guarda de alteração não salva: vale para as trocas de tela do cofre e, pelo `leave-guard`, para fechar o modal e o Voltar do celular.
+  // Guarda de alteração não salva: vale para as trocas de tela do cofre e, pelo `leave-guard`, para o trilho e a barra do celular.
   const dirty = useRef(false);
   const [confirmLeave, setConfirmLeave] = useState<(() => void) | null>(null);
   const setDirty = useCallback((value: boolean) => {
@@ -102,8 +100,7 @@ export function VaultProvider({ initialStatus, children }: { initialStatus: Vaul
 
   const go = (next: VaultRoute) =>
     leaveGuarded(() => {
-      const href = settingsHref(pathname, search, 'cofre', vaultRouteParam(next) ?? undefined);
-      router.replace(href, { scroll: false });
+      router.replace(vaultHref(vaultRouteParam(next)), { scroll: false });
     });
 
   // Sem `useMemo` manual: o React Compiler do projeto já memoiza o valor pelas dependências.

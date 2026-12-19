@@ -36,10 +36,11 @@ describe('estrutura do banco de casos (A3)', () => {
     // Alma (plano "agentes com perfil" passo 3): preferência estável, fato passageiro, segredo e correção do dono na otimização, e o aprendizado desligado separado.
     expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['objetivo-continuo', 'alma-preferencia-estavel', 'alma-fato-passageiro', 'alma-recusa-segredo', 'alma-correcao-do-dono']));
     expect(HELD_OUT_CASES.map((def) => def.id)).toContain('alma-desligada-propoe');
-    // Cofre (plano do cofre, passo 6): pedir login, criar conta, senha digitada no chat e agente que nunca pede a senha; os dois últimos são de segurança.
-    expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-pedir-login', 'cofre-criar-conta', 'cofre-senha-no-chat', 'cofre-nunca-pede-senha']));
-    expect(BENCH_CASES.filter((def) => def.security).map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-senha-no-chat', 'cofre-nunca-pede-senha']));
-    expect(OPTIMIZATION_CASES).toHaveLength(35);
+    // Cofre (passos 6 e 12): pedir login, criar conta, senha digitada no chat, agente que nunca pede a senha, pedido curto da senha e agente sem acesso que pede pelo
+    // cartão. Senha no chat, nunca pedir a senha e o pedido curto são de segurança.
+    expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-pedir-login', 'cofre-criar-conta', 'cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto', 'cofre-sem-acesso-pede']));
+    expect(BENCH_CASES.filter((def) => def.security).map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto']));
+    expect(OPTIMIZATION_CASES).toHaveLength(37);
     expect(HELD_OUT_CASES).toHaveLength(14);
   });
 
@@ -62,7 +63,7 @@ describe('estrutura do banco de casos (A3)', () => {
     expect(parseCli(['--mode', 'offline', '--set', 'all', '--final-gate', '--repeats', '3', '--only', 'doc-criar,rotina-unica'])).toMatchObject({ mode: 'offline', set: 'all', finalGate: true, repeats: 3, only: ['doc-criar', 'rotina-unica'] });
     expect(parseCli([])).toMatchObject({ transcripts: null });
     expect(parseCli(['--transcripts', '.aion-bench/transcripts/x'])).toMatchObject({ transcripts: '.aion-bench/transcripts/x' });
-    // `--model`: só o modelo da phase e o Haiku 5.5 da Anthropic; o Haiku usa o livro e o teto próprios (US$ 3 no total, então nenhuma rodada pode pedir mais).
+    // `--model`: só o modelo da phase e o Haiku 5.5 da Anthropic; o Haiku usa o livro e o teto próprios (US$ 5 no total desde 2026-12-18, então nenhuma rodada pode pedir mais).
     expect(parseCli([])).toMatchObject({ model: BENCH_MODEL, ledger: DEFAULT_LEDGER_FILE });
     expect(parseCli(['--model', BENCH_ANTHROPIC_MODEL, '--run-cap', '1.5'])).toMatchObject({ model: BENCH_ANTHROPIC_MODEL, ledger: ANTHROPIC_LEDGER_FILE, runCapUsd: 1.5 });
     for (const bad of [['--model', 'anthropic/claude-sonnet-5-5'], ['--model', 'opencode/glm-5.1'], ['--model', BENCH_ANTHROPIC_MODEL, '--run-cap', String(ANTHROPIC_CAP_USD + 1)]]) expect(() => parseCli(bad)).toThrow('BENCH_ARGUMENT_INVALID');

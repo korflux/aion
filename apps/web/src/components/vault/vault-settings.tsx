@@ -2,22 +2,27 @@
 
 // Ajustes do cofre (telas `cofre-ajustes`, `cofre-senha` e a parte "Gerar outra chave" de `cofre-recuperacao`): os tempos (trancar sozinho, esconder a senha
 // revelada, apagar a cópia), a conferência de vazamento ao salvar, os agentes com acesso (`vault-access.tsx`), trocar a senha do cofre e gerar outra chave de recuperação.
+// "Exportar .txt" (passo 10, V19; tela `cofre-exportar`): aviso de que o arquivo sai sem proteção, a contagem por tipo e a senha do cofre de novo; o servidor
+// monta o `.txt` do Kaspersky e a página só o baixa (`downloadFile`), sem guardar. "Importar .txt" (passo 11, V20) fica em `vault-import.tsx`.
 //
 // Os tempos gravam ao mudar, sem botão, e o servidor devolve o estado como ficou. Trocar a senha tranca os outros aparelhos; gerar outra chave invalida a
 // atual e mostra a nova uma vez.
-import { VAULT_CLIPBOARD_SECONDS, VAULT_HIDE_SECONDS, VAULT_LOCK_MINUTES, type VaultSettings, type VaultStatus } from '@aion/shared';
-import { ArrowLeft } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
+import { VAULT_CLIPBOARD_SECONDS, VAULT_HIDE_SECONDS, VAULT_LOCK_MINUTES, type VaultList, type VaultSettings, type VaultStatus } from '@aion/shared';
+import { ArrowLeft, Download } from 'lucide-react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input, Label } from '@/components/ui/input';
 import { Select } from '@/components/ui/select';
+import { Alert } from '@/components/ui/alert';
 import { Switch } from '@/components/ui/switch-track';
 import { ApiError, apiErrorMessage } from '@/lib/api-client';
+import { downloadFile } from '@/lib/download-file';
 import { VaultAgentAccess } from './vault-access';
-import { changeVaultPassword, newVaultRecoveryKey, saveVaultSettings } from './vault-api';
+import { changeVaultPassword, exportVault, fetchVaultItems, newVaultRecoveryKey, saveVaultSettings } from './vault-api';
 import { useVault } from './vault-context';
 import { VaultDialog } from './vault-dialog';
+import { ImportDialog } from './vault-import';
 import { shortDate } from './vault-model';
 import { NewVaultPassword, RecoveryKeyPanel, type NewPasswordValue } from './vault-password';
 
@@ -27,6 +32,8 @@ export function VaultSettingsPanel() {
   const [saving, setSaving] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [keyOpen, setKeyOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const settings = status.settings;
 
   async function save(next: Partial<VaultSettings>) {
@@ -142,7 +149,33 @@ export function VaultSettingsPanel() {
         </div>
       </div>
 
+      <div className="flex flex-col gap-2">
+        <p className="text-xs font-medium uppercase tracking-wide text-subtle">Importar e exportar</p>
+        <div className="rounded-md border border-line">
+          <div className={row}>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-fg">Exportar .txt</p>
+              <p className="text-[13px]/[18px] text-muted">No formato do Kaspersky Password Manager, sem proteção.</p>
+            </div>
+            <Button size="sm" onClick={() => setExportOpen(true)}>
+              Exportar
+            </Button>
+          </div>
+          <div className={`${row} border-t border-line`}>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm text-fg">Importar .txt</p>
+              <p className="text-[13px]/[18px] text-muted">Do Kaspersky Password Manager, com prévia antes de salvar.</p>
+            </div>
+            <Button size="sm" onClick={() => setImportOpen(true)}>
+              Importar
+            </Button>
+          </div>
+        </div>
+      </div>
+
       <ChangePasswordDialog open={passwordOpen} onOpenChange={setPasswordOpen} onDone={setStatus} />
+      <ExportDialog open={exportOpen} onOpenChange={setExportOpen} />
+      <ImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <NewRecoveryKeyDialog open={keyOpen} onOpenChange={setKeyOpen} onDone={setStatus} />
     </section>
   );
@@ -264,6 +297,107 @@ function NewRecoveryKeyDialog({ open, onOpenChange, onDone }: { open: boolean; o
           </div>
         </form>
       )}
+    </VaultDialog>
+  );
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/** Exportar .txt (ver o cabeçalho): a contagem vem da lista do cofre, lida ao abrir; o texto exportado vive só até virar o download. */
+function ExportDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const id = useId();
+  const { csrfToken } = useVault();
+  const [counts, setCounts] = useState<VaultList['counts'] | null>(null);
+  const [password, setPassword] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetchVaultItems({}).then(
+      (list) => !cancelled && setCounts(list.counts),
+      () => !cancelled && setCounts(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const close = (next: boolean) => {
+    if (pending) return;
+    if (!next) {
+      setPassword('');
+      setError(null);
+    }
+    onOpenChange(next);
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!password || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const text = await exportVault(password, csrfToken);
+      const day = new Date().toLocaleDateString('sv-SE');
+      downloadFile(new File([text], `aion-cofre-${day}.txt`, { type: 'text/plain;charset=utf-8' }));
+      setPassword('');
+      onOpenChange(false);
+      toast.success('Cofre exportado. Apague o arquivo depois de usar.');
+    } catch (failure) {
+      setError(passwordError(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const total = counts?.total ?? null;
+  return (
+    <VaultDialog open={open} onOpenChange={close} title="Exportar .txt">
+      <form onSubmit={submit} className="flex flex-col gap-4">
+        <Alert tone="warning" title="O arquivo sai sem proteção">
+          Todas as senhas ficam em texto aberto. Quem abrir o arquivo lê tudo. Apague depois de usar.
+        </Alert>
+        {counts ? (
+          <ul aria-label="Itens que vão no arquivo" className="divide-y divide-line rounded-md border border-line text-sm">
+            <li className="flex justify-between px-3 py-2">
+              <span>Logins</span>
+              <span className="tabular-nums text-muted">{counts.kind.login}</span>
+            </li>
+            <li className="flex justify-between px-3 py-2">
+              <span>Senhas e PINs</span>
+              <span className="tabular-nums text-muted">{counts.kind.password + counts.kind.pin}</span>
+            </li>
+            <li className="flex justify-between px-3 py-2">
+              <span>Notas seguras</span>
+              <span className="tabular-nums text-muted">{counts.kind.note}</span>
+            </li>
+          </ul>
+        ) : null}
+        <div>
+          <Label htmlFor={`${id}-senha`}>Senha do cofre</Label>
+          <Input id={`${id}-senha`} type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" autoFocus aria-describedby={`${id}-ajuda`} />
+          <p id={`${id}-ajuda`} className="mt-1 text-[13px]/[18px] text-muted">
+            Pedida de novo mesmo com o cofre destrancado.
+          </p>
+        </div>
+        <p className="text-[13px]/[18px] text-muted">Formato do Kaspersky Password Manager. PIN e senha sem site saem como aplicativo; campos extras vão no comentário.</p>
+        {error ? (
+          <p role="alert" className="text-sm text-danger">
+            {error}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => close(false)} disabled={pending}>
+            Cancelar
+          </Button>
+          <Button type="submit" variant="primary" disabled={!password || pending || total === 0}>
+            <Download className="size-4" strokeWidth={1.5} aria-hidden />
+            {total === null ? 'Exportar' : `Exportar ${plural(total, 'item', 'itens')}`}
+          </Button>
+        </div>
+      </form>
     </VaultDialog>
   );
 }

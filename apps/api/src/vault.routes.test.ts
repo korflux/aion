@@ -113,6 +113,41 @@ describe('cofre: borda HTTP', () => {
     expect(expired.json()).toMatchObject({ code: 'VAULT_ITEM_NOT_FOUND' });
   });
 
+  it('pedido de acesso do agente: só o dono responde, com CSRF, contrato estrito e o agente da conversa, nunca um vindo do navegador', async () => {
+    const { call } = await client();
+    const bot = (await call('POST', '/api/bots', { name: 'Agente que pede', color: '#60A5FA' })).json<{ id: string }>().id;
+    const decoy = (await call('POST', '/api/bots', { name: 'Outro agente', color: '#F472B6' })).json<{ id: string }>().id;
+    // O cartão como a ferramenta o grava: mensagem de sistema na conversa do agente, só com o estado.
+    const card = (
+      await api.pool.query<{ id: string }>(
+        "INSERT INTO messages (conversation_id, role, kind, status, content, data, created_at) SELECT id, 'system', 'card', 'done', '', '{\"type\":\"vault_access_request\",\"state\":\"pending\"}'::jsonb, now() FROM conversations WHERE bot_id = $1 RETURNING id::text AS id",
+        [bot],
+      )
+    ).rows[0]!.id;
+    const url = `/api/vault/access-requests/${card}`;
+    expect((await call('POST', url, { decision: 'allow' }, { cookie: '' })).statusCode).toBe(401);
+    expect((await call('POST', url, { decision: 'allow' }, { 'x-csrf-token': '' })).json()).toMatchObject({ code: 'CSRF_TOKEN_INVALID' });
+    // O agente não vem do corpo: campo a mais é recusado sem tocar em nada.
+    expect((await call('POST', url, { decision: 'allow', botId: decoy })).statusCode).toBe(422);
+    expect((await call('POST', '/api/vault/access-requests/abc', { decision: 'allow' })).statusCode).toBe(422);
+    const access = async () => (await call('GET', '/api/vault/access')).json<{ bots: { id: string; allowed: boolean }[] }>().bots;
+    const mine = async () => (await access()).filter((item) => item.id === bot || item.id === decoy).map((item) => [item.id, item.allowed]);
+    expect(await mine()).toEqual(expect.arrayContaining([[bot, false], [decoy, false]]));
+
+    const allowed = await call('POST', url, { decision: 'allow' });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toEqual({ state: 'allowed' });
+    expect(await mine()).toEqual(expect.arrayContaining([[bot, true], [decoy, false]]));
+    expect((await call('POST', url, { decision: 'dismiss' })).json()).toEqual({ state: 'allowed' });
+    const audit = (await api.pool.query("SELECT target, details FROM audit_log WHERE action = 'vault.access_changed' AND target IN ($1, $2)", [bot, decoy])).rows;
+    expect(audit).toEqual([{ target: bot, details: { allowed: true, source: 'card' } }]);
+
+    // Uma mensagem que não é pedido de acesso não serve de atalho para liberar.
+    const plain = (await api.pool.query<{ id: string }>("INSERT INTO messages (conversation_id, role, kind, status, content, created_at) SELECT id, 'user', 'text', 'done', 'oi', now() FROM conversations WHERE bot_id = $1 RETURNING id::text AS id", [decoy])).rows[0]!.id;
+    expect((await call('POST', `/api/vault/access-requests/${plain}`, { decision: 'allow' })).statusCode).toBe(404);
+    expect((await access()).find((item) => item.id === decoy)).toMatchObject({ allowed: false });
+  });
+
   it('jornada do dono: cria, tranca, erra, destranca, troca a senha, gera outra chave e recupera', async () => {
     const a = await client();
     const b = await client();

@@ -4,7 +4,13 @@
 import { VAULT_ITEM_KINDS, type VaultItemKind, type VaultItemStatus } from '@aion/shared';
 import type { BadgeTone } from '@/components/settings/status-badge';
 
-/** O que `?config=cofre&item=<valor>` abre: a lista (sem valor), um item pelo id, o formulário de um tipo novo ou os ajustes. Valor desconhecido cai na lista. */
+/** Endereço da página do cofre (V16 do plano do cofre: destino próprio no trilho e na barra, fora de Ajustes). */
+export const VAULT_PATH = '/cofre';
+/** Parâmetro que abre um item ou uma tela do cofre (`/cofre?item=<id>`, `novo-<tipo>`, `rascunho-<id>`, `ajustes`). O endereço só leva ids: nome, usuário e senha
+ * nunca entram nele. */
+export const VAULT_ITEM_PARAM = 'item';
+
+/** O que `/cofre?item=<valor>` abre: a lista (sem valor), um item pelo id, o formulário de um tipo novo ou os ajustes. Valor desconhecido cai na lista. */
 export type VaultRoute = { screen: 'list' } | { screen: 'item'; id: string } | { screen: 'new'; kind: VaultItemKind } | { screen: 'draft'; id: string } | { screen: 'settings' };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -19,6 +25,12 @@ export function vaultRouteOf(value: string | null): VaultRoute {
   if (value.startsWith('rascunho-') && UUID.test(value.slice('rascunho-'.length))) return { screen: 'draft', id: value.slice('rascunho-'.length).toLowerCase() };
   const kind = VAULT_ITEM_KINDS.find((candidate) => value === `novo-${NEW_SLUGS[candidate]}`);
   return kind ? { screen: 'new', kind } : { screen: 'list' };
+}
+
+/** Endereço de uma tela do cofre pelo valor do parâmetro `item` (`null` ou vazio é a lista). Os links de fora (cartões da conversa, "Salvar no cofre", o
+ * endereço antigo `?config=cofre`) e a troca de tela dentro do cofre saem daqui. */
+export function vaultHref(item?: string | null): string {
+  return item ? `${VAULT_PATH}?${new URLSearchParams({ [VAULT_ITEM_PARAM]: item }).toString()}` : VAULT_PATH;
 }
 
 /** O valor do parâmetro `item` para uma tela; `null` é a lista. */

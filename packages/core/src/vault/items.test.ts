@@ -10,6 +10,7 @@ import { createMigratedTestDatabase } from '../testing/migrate';
 import { createHibpClient, type BreachChecker } from './breaches';
 import { fitsSiteRuleAtMax, generatePassword } from './generator';
 import { VaultItemService, maskUsername, parseItemUrl } from './items';
+import { formatKasperskyTxt } from './kaspersky';
 import { VaultService } from './service';
 
 const ORIGIN = { ip: '203.0.113.91', userAgent: 'vault-items-test' };
@@ -276,4 +277,92 @@ describe('VaultItemService', () => {
     expect(weakLogins.counts.status).toMatchObject({ reused: 1, strong: 1 });
     expect((await items.list({ q: 'credito' })).items.map((item) => item.name)).toEqual(['Crédito Banco']);
   });
+
+  it('exportar (V19): cofre destrancado e a senha de novo; senha errada conta no bloqueio; o arquivo leva os segredos e a auditoria só a contagem', async () => {
+    await create(login({ label: 'Pessoal', fields: [{ label: 'Pergunta', secret: true, value: 'segredo-do-campo' }, { label: 'Loja', secret: false, value: 'Brasil' }] }));
+    await create({ kind: 'pin', name: 'Cartão', password: '4321' });
+    await create({ kind: 'note', name: 'Códigos', note: 'nota-secreta' });
+
+    // Senha errada: nada sai, e a tentativa conta no bloqueio global.
+    expect(await codeOf(items.exportKaspersky('s1', 'senha errada', ORIGIN))).toBe('VAULT_UNLOCK_FAILED');
+    expect((await pool.query<{ failed_attempts: number }>('SELECT failed_attempts FROM vault_keys')).rows[0]!.failed_attempts).toBe(1);
+    // Outra sessão, com o cofre trancado nela, não exporta mesmo com a senha certa.
+    expect(await codeOf(items.exportKaspersky('s2', VAULT_PASSWORD, ORIGIN))).toBe('VAULT_LOCKED');
+
+    const { text, counts } = await items.exportKaspersky('s1', VAULT_PASSWORD, ORIGIN);
+    expect(counts).toEqual({ login: 1, password: 0, pin: 1, note: 1 });
+    expect(text).toContain('Website name: Amazon\r\nWebsite URL: amazon.com.br\r\nLogin name: Pessoal\r\nLogin: marco@exemplo.com\r\nPassword: ' + STRONG + '\r\nComment: Pergunta: segredo-do-campo\r\nLoja: Brasil');
+    expect(text).toContain('Application: Cartão\r\nLogin name: \r\nLogin: \r\nPassword: 4321\r\nComment: Tipo: PIN');
+    expect(text).toContain('Name: Códigos\r\nText: nota-secreta');
+    expect((await pool.query<{ failed_attempts: number }>('SELECT failed_attempts FROM vault_keys')).rows[0]!.failed_attempts).toBe(0);
+
+    const audit = (await pool.query<{ action: string; details: Record<string, unknown> }>("SELECT action, details FROM audit_log WHERE action LIKE 'vault.export%' ORDER BY id")).rows;
+    expect(audit).toEqual([
+      { action: 'vault.export_confirmed', details: {} },
+      { action: 'vault.exported', details: { format: 'kaspersky_txt', total: 3, login: 1, password: 0, pin: 1, note: 1 } },
+    ]);
+    const everything = JSON.stringify((await pool.query('SELECT * FROM audit_log')).rows);
+    for (const secret of [STRONG, '4321', 'nota-secreta', 'segredo-do-campo', 'marco@exemplo.com', 'Amazon']) expect(everything).not.toContain(secret);
+  });
+
+  it('importar (V20): prévia sem gravar, duplicatas de fora por padrão, ida e volta da exportação, idempotência, vazamento item a item e auditoria só com a contagem', async () => {
+    await create(login({ name: 'Amazon', url: 'amazon.com.br', username: 'marco@exemplo.com' }));
+    const file = formatKasperskyTxt([
+      { kind: 'login', name: 'Amazon de novo', url: 'https://www.amazon.com.br/', label: null, username: 'marco@exemplo.com', password: 'Outra#Senha-91', note: null, fields: [] },
+      { kind: 'login', name: 'Loja', url: 'https://loja.exemplo.com', label: null, username: 'cliente', password: 'vazada-senha-123!X', note: null, fields: [{ label: 'Pergunta', value: 'azul' }] },
+      { kind: 'login', name: 'Loja repetida', url: 'loja.exemplo.com', label: null, username: 'cliente', password: 'Rep3tida!Loja', note: null, fields: [] },
+      { kind: 'login', name: 'Endereço ruim', url: 'ftp://arquivos.exemplo.com', label: null, username: 'u', password: 'Ftp#Senha-2024', note: null, fields: [] },
+      { kind: 'pin', name: 'Cartão', url: null, label: null, username: null, password: '4321', note: null, fields: [] },
+      { kind: 'note', name: 'Códigos', url: null, label: null, username: null, password: null, note: 'abc-123', fields: [] },
+    ]) + 'Websites\r\n\r\nWebsite name: Sem senha\r\nWebsite URL: https://x.exemplo.com\r\nLogin name: \r\nLogin: u\r\nPassword: \r\nComment: \r\n\r\n---\r\n\r\n';
+
+    const preview = await items.previewImport('s1', file);
+    expect(preview).toEqual({
+      total: 6,
+      counts: { websites: 1, applications: 1, password: 0, pin: 1, note: 1 },
+      duplicates: [
+        { index: 0, name: 'Amazon de novo', host: 'amazon.com.br', username: 'ma•••@exemplo.com', of: 'vault' },
+        { index: 2, name: 'Loja repetida', host: 'loja.exemplo.com', username: 'cl•••e', of: 'file' },
+      ],
+      skipped: { noPassword: 1, empty: 0, tooLong: 0 },
+      room: 1999,
+    });
+    expect((await items.list()).counts.total).toBe(1);
+    // Trancado nesta sessão: nada de prévia nem importação.
+    expect(await codeOf(items.previewImport('s2', file))).toBe('VAULT_LOCKED');
+    expect(await codeOf(items.importKaspersky('s2', { text: file, includeDuplicates: [] }, ORIGIN))).toBe('VAULT_LOCKED');
+    expect(await codeOf(items.previewImport('s1', 'nome,usuario,senha'))).toBe('VALIDATION_FAILED');
+
+    const key = '7d0f3c1e-5a2b-4c8d-9e6f-1a2b3c4d5e6f';
+    const result = await items.importKaspersky('s1', { text: file, includeDuplicates: [2] }, ORIGIN, key);
+    expect(result).toEqual({ created: 5, counts: { websites: 2, applications: 1, password: 0, pin: 1, note: 1 } });
+    const all = (await items.list()).items;
+    expect(all.map((item) => item.name).sort()).toEqual(['Amazon', 'Cartão', 'Códigos', 'Endereço ruim', 'Loja', 'Loja repetida']);
+    const loja = all.find((item) => item.name === 'Loja')!;
+    expect(loja).toMatchObject({ kind: 'login', host: 'loja.exemplo.com', status: 'leaked', fields: [{ label: 'Pergunta', secret: true, value: null }] });
+    expect(await items.reveal('s1', loja.id, { target: 'password', purpose: 'show' }, ORIGIN)).toBe('vazada-senha-123!X');
+    // Endereço que o cofre não aceita: login sem endereço, com o texto original num campo não secreto.
+    expect(all.find((item) => item.name === 'Endereço ruim')).toMatchObject({ url: null, fields: [{ label: 'Endereço', secret: false, value: 'ftp://arquivos.exemplo.com' }] });
+
+    // A mesma chave de novo (rede caiu, clique duplo) não duplica nada.
+    expect(await items.importKaspersky('s1', { text: file, includeDuplicates: [2] }, ORIGIN, key)).toMatchObject({ created: 5 });
+    expect((await items.list()).counts.total).toBe(6);
+
+    const audit = (await pool.query<{ details: Record<string, unknown> }>("SELECT details FROM audit_log WHERE action = 'vault.imported'")).rows;
+    expect(audit).toEqual([{ details: { format: 'kaspersky_txt', created: 5, websites: 2, applications: 1, password: 0, pin: 1, note: 1 } }]);
+    const everything = JSON.stringify((await pool.query('SELECT * FROM audit_log')).rows);
+    for (const secret of ['vazada-senha-123!X', 'Rep3tida!Loja', '4321', 'abc-123', 'cliente', 'loja.exemplo.com', 'Pergunta']) expect(everything).not.toContain(secret);
+  });
+
+  it('importar sem vaga recusa a importação inteira, sem gravar nada', async () => {
+    await pool.query(`INSERT INTO vault_items (kind, name, secret_sealed, created_by) SELECT 'note', 'n' || g, 'x', 'owner' FROM generate_series(1, 1999) g`);
+    const file = formatKasperskyTxt([
+      { kind: 'note', name: 'A', url: null, label: null, username: null, password: null, note: 'a', fields: [] },
+      { kind: 'note', name: 'B', url: null, label: null, username: null, password: null, note: 'b', fields: [] },
+    ]);
+    expect((await items.previewImport('s1', file)).room).toBe(1);
+    expect(await codeOf(items.importKaspersky('s1', { text: file, includeDuplicates: [] }, ORIGIN))).toBe('VAULT_LIMIT_REACHED');
+    expect((await pool.query<{ n: number }>('SELECT count(*)::int AS n FROM vault_items')).rows[0]!.n).toBe(1999);
+  });
 });
+

@@ -1,12 +1,12 @@
 // Mapa da navegação do celular (phase 5, T6; spec F3, Suposição 6; A15 do plano "agentes com perfil"; M1 do plano do celular): FONTE ÚNICA de quais telas são abas da barra
 // inferior e para onde "Voltar" leva em cada rota abaixo de 768 px, sem React e sem leitura de estado, para a prova unitária cobrir cada rota do app.
-// As abas (Início, Agentes e Aprovações; Ajustes é o modal `?config=` sobre a aba atual) não têm pai. Toda outra tela volta ao PAI FIXO
+// As abas (Início, Agentes, Aprovações e Cofre; Ajustes é o modal `?config=` sobre a aba atual) não têm pai. Toda outra tela volta ao PAI FIXO
 // da hierarquia, nunca ao histórico do navegador: a tela aberta por push, atalho ou link digitado não tem histórico do app atrás, e o botão tem de funcionar igual nos dois casos.
 // Hierarquia do agente: Início ← conversa ← perfil (`/bots/:id/perfil`) ← páginas do perfil (Alma, memória, Biblioteca, arquivos e tarefas) ← histórico da tarefa.
 // Quem consome: `back-link.tsx` (botão Voltar dos cabeçalhos), `app-shell.tsx` e `tab-bar.tsx` (barra inferior pela `tabBarFor`).
 
 /** Caminhos das abas da barra inferior, na ordem da barra (Ajustes não tem rota). `/pendencias` é nova porque `/aprovacoes` ficou com um 308 permanente ao Início (M8). */
-export const TAB_PATHS = ['/', '/bots', '/pendencias'] as const;
+export const TAB_PATHS = ['/', '/bots', '/pendencias', '/cofre'] as const;
 
 /** A tela é uma aba da barra inferior (sem "Voltar", com a barra)? */
 export function isTabPath(pathname: string): boolean {
@@ -14,7 +14,7 @@ export function isTabPath(pathname: string): boolean {
 }
 
 /** Abas da barra inferior. Ajustes não tem rota: fica ativa com o modal `?config=` aberto (decidido em `tab-bar.tsx`). */
-export type TabId = 'inicio' | 'agentes' | 'aprovacoes';
+export type TabId = 'inicio' | 'agentes' | 'aprovacoes' | 'cofre';
 
 /**
  * Barra inferior por rota (UI-01 revista em 2026-12-13, regra "Barra inferior" do catálogo do celular): a barra aparece nas telas de NAVEGAÇÃO (abas, listas e
@@ -27,6 +27,8 @@ const TAB_ROUTES: readonly (readonly [RegExp, TabId | 'ajustes'])[] = [
   [/^\/$/, 'inicio'],
   [/^\/bots$/, 'agentes'],
   [/^\/pendencias$/, 'aprovacoes'],
+  // O cofre é uma aba só (V16): a lista, o item e os ajustes dele são a mesma rota, pela query; o formulário esconde a barra por conta própria.
+  [/^\/cofre$/, 'cofre'],
   [/^\/bots\/[^/]+\/(?:perfil|alma|memoria|biblioteca|arquivos)$/, 'agentes'],
   [/^\/bots\/[^/]+\/tarefas\/[^/]+\/historico$/, 'agentes'],
   [/^\/(?:docs|tabelas)\/[^/]+$/, 'agentes'],

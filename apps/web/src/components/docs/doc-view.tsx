@@ -50,6 +50,7 @@ import { formatRelativeTime } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
 import { deleteDoc, fetchDoc, updateDoc } from './api';
 import { DocEditor, type DocEditorHandle } from './doc-editor';
+import { downloadFile } from '@/lib/download-file';
 import { DocHistory } from './doc-history';
 import { DocSharing } from './doc-sharing';
 import {
@@ -299,16 +300,7 @@ export function DocView({ docId, embedded }: { docId: string; embedded?: Embedde
   /** Baixa o texto GRAVADO (não o rascunho) como `.md`, no navegador: nenhuma rota, e o arquivo é byte a byte o que o servidor guarda. */
   function download() {
     if (!doc) return;
-    const file = markdownFile(doc);
-    const url = URL.createObjectURL(file);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = file.name;
-    document.body.append(link);
-    link.click();
-    link.remove();
-    // Revogar na hora cancelaria o download em alguns navegadores.
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    downloadFile(markdownFile(doc));
   }
 
   /** "Copiar texto" do "Mais": o Markdown GRAVADO, o mesmo que "Baixar .md" entrega. */

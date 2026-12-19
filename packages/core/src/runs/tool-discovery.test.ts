@@ -423,6 +423,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
       'ferramentas/web': ['web_search', 'web_fetch'],
       'ferramentas/python': ['run_python'],
       'ferramentas/cofre': ['vault_find', 'vault_offer', 'vault_check', 'vault_prepare'],
+      'ferramentas/acesso-cofre': ['vault_request_access'],
     });
     // Cada esquema abre íntegro e sem teto (ponytail em groupOpeningResults): enquanto nenhum passar de 12.000 caracteres, o teto de CTX-10 nem seria aplicado a ele.
     for (const tool of INTERNAL_TOOLS) expect(JSON.stringify(tool.definition).length, tool.definition.name).toBeLessThan(RESULT_PROMPT_MAX_CHARS);
@@ -434,7 +435,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
     expect(resolveTreePath('artefatos/docs')).toEqual({ kind: 'branch', path: 'artefatos/docs', tools: TOOL_TREE[0]!.tools });
     expect(resolveTreePath('artefatos')!.tools).toEqual(TOOL_TREE.filter((group) => group.path.startsWith('artefatos/')).flatMap((group) => group.tools));
     expect(resolveTreePath('artefatos/tabelas')!.tools).toHaveLength(17);
-    expect(resolveTreePath('ferramentas')!.tools).toHaveLength(16);
+    expect(resolveTreePath('ferramentas')!.tools).toHaveLength(17);
     expect(resolveTreePath('conector')).toMatchObject({ kind: 'branch', path: 'conector', tools: [...CONNECTOR_PORTS] });
     // Folha: o nome da ferramenta e o caminho completo resolvem para a mesma coisa.
     for (const raw of ['doc_read', 'artefatos/docs/doc_read']) expect(resolveTreePath(raw)).toEqual({ kind: 'leaf', path: 'artefatos/docs/doc_read', tools: ['doc_read'] });

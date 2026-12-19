@@ -23,7 +23,7 @@ import { AgentNamedLine, AgentNamingCardView } from './agent-naming-card';
 import { ObjectiveCardView } from './objective';
 import { MemoryCardView } from './memory-card';
 import { SoulCardView } from './soul-card';
-import { VaultDraftCardView, VaultItemCardView } from '@/components/vault/vault-cards';
+import { VaultAccessRequestCardView, VaultDraftCardView, VaultItemCardView } from '@/components/vault/vault-cards';
 import {
   RoutineChangeCardView,
   RoutineConfirmedCardView,
@@ -128,6 +128,9 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
       return <VaultItemCardView card={card} />;
     case 'vault_draft':
       return <VaultDraftCardView card={card} bot={bot} />;
+    // Pedido de acesso do agente (passo 9): só o dono libera, aqui ou nos ajustes do cofre.
+    case 'vault_access_request':
+      return <VaultAccessRequestCardView card={card} messageId={message.id} bot={bot} />;
     case 'model_without_tools':
       return <ModelWithoutToolsLine model={card.model} />;
     case 'run_failed':

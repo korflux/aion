@@ -20,7 +20,7 @@
 //
 // Aditiva: tabelas novas e colunas com padrão.
 //
-// Rollback: recusa se o cofre tiver item (apagar as tabelas perderia as senhas) ou se a conversa tiver cartão do cofre (`vault_item`, `vault_draft`), que a versão
+// Rollback: recusa se o cofre tiver item (apagar as tabelas perderia as senhas) ou se a conversa tiver cartão do cofre (`vault_item`, `vault_draft`, `vault_access_request`), que a versão
 // anterior não sabe ler. Sem nenhum dos dois, apaga o cofre, os acessos, os rascunhos e os ajustes; um cofre sem item não guarda nada além da própria chave. Idempotente.
 import type { Migration } from '../migrator';
 
@@ -108,7 +108,7 @@ export const vaultMigration: Migration = {
           RAISE EXCEPTION 'O cofre tem itens; exclua os itens pela tela antes do rollback';
         END IF;
       END IF;
-      IF EXISTS (SELECT 1 FROM messages WHERE kind = 'card' AND data->>'type' IN ('vault_item', 'vault_draft')) THEN
+      IF EXISTS (SELECT 1 FROM messages WHERE kind = 'card' AND data->>'type' IN ('vault_item', 'vault_draft', 'vault_access_request')) THEN
         RAISE EXCEPTION 'A conversa tem cartões do cofre, que a versão anterior não lê; o rollback não é seguro';
       END IF;
     END $$;

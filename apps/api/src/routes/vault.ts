@@ -1,22 +1,33 @@
-// API do cofre de senhas (plano do cofre, passos 1, 2 e 4: a chave do cofre, os itens, o acesso por agente e o rascunho do agente). Casca fina sobre
+// API do cofre de senhas (plano do cofre, passos 1, 2, 4, 9, 10 e 11: a chave do cofre, os itens, o acesso por agente, o rascunho, o pedido de acesso do agente,
+// a exportação e a importação em `.txt`). Casca fina sobre
 // `VaultService`, `VaultItemService` e `VaultAgentService` (core): a regra (Argon2id, chave em memória por sessão,
 // bloqueio global de 5 falhas, força mínima da senha do cofre, auditoria) vive no serviço; esta rota só autentica, limita e traduz HTTP.
 //
 // Segurança, na ordem em que valem:
 //   1. Sessão, Origin e CSRF vêm dos hooks centrais (`plugins/security.ts`); toda resposta é `no-store`.
 //   2. Limites por SESSÃO, contados ao entrar (como `/api/docs`): leitura 120/min; criar o cofre 3/hora; destrancar, trancar e recuperar 20/min (o bloqueio
-//      de 5 falhas é global e fica no serviço; este teto só contém o custo do Argon2id); trocar a senha e gerar outra chave de recuperação 5/hora; ajustes 60/min;
-//      criar, editar, excluir, aceitar e "ciente" 60/min; revelar 30/min; conferir e gerar 120/min; acesso por agente 60/min (o dos ajustes); rascunho 120/min (o da leitura) e descartar 60/min (o dos ajustes).
+//      de 5 falhas é global e fica no serviço; este teto só contém o custo do Argon2id); trocar a senha e gerar outra chave de recuperação 5/hora; exportar 10/hora; prévia e importação 30/hora, juntas; ajustes 60/min;
+//      criar, editar, excluir, aceitar e "ciente" 60/min; revelar 30/min; conferir e gerar 120/min; acesso por agente e resposta ao pedido de acesso 60/min (o dos ajustes); rascunho 120/min (o da leitura) e descartar 60/min (o dos ajustes).
 //   3. Allowlist: os schemas de `@aion/shared` (`vault.ts`) são estritos; campo fora do contrato é `VALIDATION_FAILED` sem ecoar o valor.
 //   4. A senha do cofre e a chave de recuperação só entram no corpo, que não é logado (`LOG_REDACT_PATHS` é a segunda barreira); a chave de recuperação só sai
-//      na resposta da ação que a cria, uma vez.
+//      na resposta da ação que a cria, uma vez. O `.txt` exportado só existe na resposta (`text/plain`, `attachment`, `no-store`): não é gravado nem logado.
+//      O `.txt` importado chega no corpo, duas vezes (prévia e importação), e não é gravado nem logado; a prévia devolve o usuário só mascarado.
 import { KeyedSlidingWindowLimiter, type VaultAgentService, type VaultItemService, type VaultService } from '@aion/core';
 import {
   VAULT_LIMITS,
   vaultAcceptSchema,
+  vaultAccessDecisionResultSchema,
+  vaultAccessDecisionSchema,
+  vaultAccessRequestParamsSchema,
   vaultAccessSchema,
   vaultAccessUpdateSchema,
   vaultDraftParamsSchema,
+  vaultExportSchema,
+  vaultImportPreviewResultSchema,
+  vaultImportPreviewSchema,
+  vaultImportResultSchema,
+  vaultImportSchema,
+  VAULT_IMPORT_LIMITS,
   vaultDraftSchema,
   vaultChangePasswordSchema,
   vaultCheckResultSchema,
@@ -62,6 +73,11 @@ const HOUR = 60 * 60_000;
  * O limite global da API (256 KiB) recusaria um item válido.
  */
 const ITEM_BODY_LIMIT = 12 * (VAULT_LIMITS.noteChars + VAULT_LIMITS.fields * (VAULT_LIMITS.fieldValueChars + VAULT_LIMITS.fieldLabelChars)) + 64 * 1024;
+/**
+ * Corpo da importação: o `.txt` de até 2 MB em JSON, em que cada CRLF vira 4 caracteres (o dobro), mais os índices das duplicatas e folga. O tamanho do
+ * arquivo em si é conferido em bytes no serviço; texto com escape pior que esse (caractere de controle) cai no 413.
+ */
+const IMPORT_BODY_LIMIT = 3 * VAULT_IMPORT_LIMITS.bytes + 64 * 1024;
 
 export const vaultRoutes: FastifyPluginAsyncZod<VaultRoutesOptions> = async (app, { vault, items, agent }) => {
   const reads = new KeyedSlidingWindowLimiter({ max: 120, windowMs: 60_000 });
@@ -69,6 +85,8 @@ export const vaultRoutes: FastifyPluginAsyncZod<VaultRoutesOptions> = async (app
   const unlocks = new KeyedSlidingWindowLimiter({ max: 20, windowMs: 60_000 });
   const secrets = new KeyedSlidingWindowLimiter({ max: 5, windowMs: HOUR });
   const settings = new KeyedSlidingWindowLimiter({ max: 60, windowMs: 60_000 });
+  const exports = new KeyedSlidingWindowLimiter({ max: 10, windowMs: HOUR });
+  const imports = new KeyedSlidingWindowLimiter({ max: 30, windowMs: HOUR });
   const itemWrites = new KeyedSlidingWindowLimiter({ max: 60, windowMs: 60_000 });
   const reveals = new KeyedSlidingWindowLimiter({ max: 30, windowMs: 60_000 });
   const tools = new KeyedSlidingWindowLimiter({ max: 120, windowMs: 60_000 });
@@ -111,6 +129,13 @@ export const vaultRoutes: FastifyPluginAsyncZod<VaultRoutesOptions> = async (app
   app.put('/vault/access', { onRequest: limit(settings), bodyLimit: BODY_LIMIT, schema: { body: vaultAccessUpdateSchema, response: { 200: vaultAccessSchema } } }, async (request) =>
     agent.setAccess(request.body, originOf(request)),
   );
+  // Resposta ao cartão de pedido de acesso (passo 9, V18): o id é o da MENSAGEM do cartão, e o agente é o da conversa dele, nunca um vindo do navegador.
+  // "allow" libera (mesma auditoria dos ajustes, com `source: card`), "dismiss" só fecha. Idempotente; NOT_FOUND quando a mensagem não é um pedido de acesso.
+  app.post(
+    '/vault/access-requests/:messageId',
+    { onRequest: limit(settings), bodyLimit: BODY_LIMIT, schema: { params: vaultAccessRequestParamsSchema, body: vaultAccessDecisionSchema, response: { 200: vaultAccessDecisionResultSchema } } },
+    async (request) => ({ state: await agent.decideAccessRequest(request.params.messageId, request.body.decision, originOf(request)) }),
+  );
   // O rascunho do agente para o formulário: tipo, nome, endereço, usuário e regra do site, nunca senha. Vencido ou já usado responde 404.
   app.get('/vault/drafts/:draftId', { onRequest: limit(reads), schema: { params: vaultDraftParamsSchema, response: { 200: vaultDraftSchema } } }, async (request) => agent.draft(request.params.draftId));
   // "Descartar" do cartão do rascunho (passo 5): auditado com o id do rascunho e do agente.
@@ -118,6 +143,26 @@ export const vaultRoutes: FastifyPluginAsyncZod<VaultRoutesOptions> = async (app
     await agent.discardDraft(request.params.draftId, originOf(request));
     return reply.code(204).send();
   });
+
+  // ---- Exportar (passo 10, V19) ----
+  // O cofre inteiro em `.txt` do Kaspersky, sem proteção: exige o cofre destrancado nesta sessão e a senha do cofre de novo (conta no bloqueio global de 5 falhas).
+  // A auditoria registra só a contagem por tipo. O nome do arquivo leva só a data.
+  app.post('/vault/export', { onRequest: limit(exports), bodyLimit: BODY_LIMIT, schema: { body: vaultExportSchema } }, async (request, reply) => {
+    const { text } = await items.exportKaspersky(session(request), request.body.password, originOf(request));
+    const day = new Date().toISOString().slice(0, 10);
+    return reply.type('text/plain; charset=utf-8').header('content-disposition', `attachment; filename="aion-cofre-${day}.txt"`).send(text);
+  });
+
+  // Importar o `.txt` do Kaspersky (cofre destrancado nesta sessão): a prévia não grava; a importação relê o mesmo texto e grava tudo ou nada. `Idempotency-Key`
+  // opcional: a repetição não duplica os itens.
+  app.post('/vault/import/preview', { onRequest: limit(imports), bodyLimit: IMPORT_BODY_LIMIT, schema: { body: vaultImportPreviewSchema, response: { 200: vaultImportPreviewResultSchema } } }, async (request) =>
+    items.previewImport(session(request), request.body.text),
+  );
+  app.post(
+    '/vault/import',
+    { onRequest: limit(imports), bodyLimit: IMPORT_BODY_LIMIT, schema: { headers: vaultIdempotencyHeadersSchema, body: vaultImportSchema, response: { 201: vaultImportResultSchema } } },
+    async (request, reply) => reply.status(201).send(await items.importKaspersky(session(request), request.body, originOf(request), request.headers['idempotency-key'])),
+  );
 
   // ---- Itens (passo 2) ----
   // Lista com os dois filtros e a busca, e as contagens de cada filtro; só metadados, nunca senha, nota ou valor secreto.

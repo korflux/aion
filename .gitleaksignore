@@ -30,3 +30,5 @@ f69ffd47b8e81f23146e59c0e9655dba445886c4:packages/core/src/credentials/key-probe
 # Os mesmos dois pontos no repositório público, commit 5fdc65a (exportação do cofre), que tem histórico próprio.
 5fdc65adcdadfb57b7cbd0e856c26c31dbe3f119:apps/api/src/vault-items.routes.test.ts:generic-api-key:49
 5fdc65adcdadfb57b7cbd0e856c26c31dbe3f119:packages/core/src/vault/items.test.ts:generic-api-key:253
+# Chave de idempotência fixa do teste da importação do cofre (UUID inventado, não é segredo), commit bd5cf8b.
+bd5cf8b68c38c9c9c2e61b1272c4444a32931d4f:packages/core/src/vault/items.test.ts:generic-api-key:336

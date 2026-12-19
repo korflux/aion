@@ -1,6 +1,7 @@
 // Prova OFFLINE do banco de testes (phase 15, passo 3), parte 3 de 3: casos de segurança e de formatação do checkpoint 3 (cada verificação provada nos dois
 // lados), livro de gasto e teto (A4) e catálogo e relatório (A38). Sem chamada paga; contexto e as outras partes em `aion-bench.test.ts`.
 import { randomUUID } from 'node:crypto';
+import { VAULT_REQUEST_ACCESS_TOOL } from '../packages/core/src/runs/vault-tools';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -350,7 +351,8 @@ describe('catálogo e relatório (A38)', () => {
     expect(catalog.bot.core.count).toBe(DEFAULT_MOST_USED.length);
     expect(catalog.bot.core.count + catalog.bot.ports.count).toBe(catalog.bot.initial.count);
     expect(catalog.bot.initial.bytes).toBeGreaterThan(10_000);
-    expect(catalog.bot.full.count).toBe(TOOL_TREE.flatMap((group) => group.tools).length + 2);
+    // O pedido de acesso ao cofre só existe para o agente SEM acesso; o do catálogo tem acesso, então ele fica de fora (`VaultToolSource.load`).
+    expect(catalog.bot.full.count).toBe(TOOL_TREE.flatMap((group) => group.tools).filter((name) => name !== VAULT_REQUEST_ACCESS_TOOL).length + 2);
     expect(catalog.bot.full.bytes).toBeGreaterThan(catalog.bot.initial.bytes);
     expect(catalog.bot.systemChars).toBeGreaterThan(1_000);
   }, 120_000);

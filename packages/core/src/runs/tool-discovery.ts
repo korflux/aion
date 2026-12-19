@@ -71,6 +71,8 @@ export const TOOL_TREE: readonly ToolGroup[] = [
   { path: 'ferramentas/web', when: 'informação atual ou externa da web', tools: ['web_search', 'web_fetch'] },
   { path: 'ferramentas/python', when: 'cálculos e processamento de dados', tools: ['run_python'] },
   { path: 'ferramentas/cofre', when: 'logins e senhas do dono: achar, mostrar ao dono e preparar um item novo, sem nunca ver a senha', tools: ['vault_find', 'vault_offer', 'vault_check', 'vault_prepare'] },
+  // Só para o agente sem acesso, com o cofre criado (V18): um galho à parte, para o índice de quem tem acesso continuar igual.
+  { path: 'ferramentas/acesso-cofre', when: 'logins e senhas do dono quando você ainda não tem o cofre: pedir acesso ao dono', tools: ['vault_request_access'] },
 ];
 
 /**

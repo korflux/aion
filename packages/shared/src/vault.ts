@@ -53,13 +53,42 @@ export const vaultUnlockSchema = z.strictObject({ password: vaultPassword });
 export const vaultRecoverSchema = z.strictObject({ recoveryKey, newPassword: vaultPassword });
 export const vaultChangePasswordSchema = z.strictObject({ currentPassword: vaultPassword, newPassword: vaultPassword });
 export const vaultNewRecoveryKeySchema = z.strictObject({ password: vaultPassword });
+/** Exportar o cofre em `.txt` do Kaspersky (passo 10, V19): a senha do cofre digitada de novo, mesmo com ele destrancado. A resposta é o próprio arquivo. */
+export const vaultExportSchema = z.strictObject({ password: vaultPassword });
 
-/** Resposta das ações que criam uma chave de recuperação: a chave aparece só aqui, uma vez, e nunca é gravada em claro. */
+/**
+ * Importar o `.txt` do Kaspersky (passo 11, V20): o arquivo vai em texto duas vezes, na prévia e na importação, e o servidor não o guarda entre elas. Limites:
+ * 2 MB (`bytes`, conferido em bytes UTF-8 no servidor) e 2.000 itens lidos (`items`, o mesmo teto do cofre).
+ */
+export const VAULT_IMPORT_LIMITS = { bytes: 2 * 1024 * 1024, items: 2_000 } as const;
+const importText = z.string().min(1).max(VAULT_IMPORT_LIMITS.bytes);
+export const vaultImportPreviewSchema = z.strictObject({ text: importText });
+/** `includeDuplicates`: índices (da prévia) das duplicatas que o dono ligou para importar mesmo assim, como itens novos; as outras ficam de fora. */
+export const vaultImportSchema = z.strictObject({ text: importText, includeDuplicates: z.array(z.int().min(0)).max(VAULT_IMPORT_LIMITS.items) });
+
+/** Contagem do que entra: logins de sites (com endereço), aplicativos (login sem endereço), Senha, PIN e nota. */
+const importCountsSchema = z.strictObject({ websites: z.int(), applications: z.int(), password: z.int(), pin: z.int(), note: z.int() });
+export const vaultImportPreviewResultSchema = z.strictObject({
+  /** Lidos e importáveis, duplicatas incluídas. */
+  total: z.int(),
+  /** O que entra sem a escolha do dono: tudo menos as duplicatas. */
+  counts: importCountsSchema,
+  /** Já no cofre (`vault`) ou repetidas no próprio arquivo (`file`): mesmo site e usuário. Ficam de fora até o dono ligar. Usuário só mascarado. */
+  duplicates: z.array(z.strictObject({ index: z.int(), name: z.string(), host: z.string().nullable(), username: z.string().nullable(), of: z.enum(['vault', 'file']) })),
+  skipped: z.strictObject({ noPassword: z.int(), empty: z.int(), tooLong: z.int() }),
+  /** Quantos itens ainda cabem no cofre. */
+  room: z.int(),
+});
+export type VaultImportPreview = z.infer<typeof vaultImportPreviewResultSchema>;
+export const vaultImportResultSchema = z.strictObject({ created: z.int(), counts: importCountsSchema });
+export type VaultImportResult = z.infer<typeof vaultImportResultSchema>;
+
 /** Medidor da senha do cofre na criação, na troca e na recuperação: a nota (0 a 4) e se ela basta (10 caracteres e Forte). Nada é gravado. */
 export const vaultStrengthSchema = z.strictObject({ password: vaultPassword });
 export const vaultStrengthResultSchema = z.strictObject({ score: z.int().min(0).max(4), acceptable: z.boolean() });
 export type VaultStrengthResult = z.infer<typeof vaultStrengthResultSchema>;
 
+/** Resposta das ações que criam uma chave de recuperação: a chave aparece só aqui, uma vez, e nunca é gravada em claro. */
 export const vaultRecoveryKeyResultSchema = z.strictObject({ recoveryKey: z.string(), status: vaultStatusSchema });
 export type VaultRecoveryKeyResult = z.infer<typeof vaultRecoveryKeyResultSchema>;
 
@@ -289,3 +318,16 @@ export const vaultItemCardSchema = z.object({ type: z.literal('vault_item'), ite
 export type VaultItemCard = z.infer<typeof vaultItemCardSchema>;
 export const vaultDraftCardSchema = z.object({ type: z.literal('vault_draft'), draftId: z.uuid(), kind: z.enum(VAULT_ITEM_KINDS) });
 export type VaultDraftCard = z.infer<typeof vaultDraftCardSchema>;
+
+/**
+ * Pedido de acesso ao cofre (V18 do plano do cofre): o agente sem acesso, com o cofre criado, pede pela ferramenta `vault_request_access`, e o dono responde no
+ * cartão com "Liberar" ou "Agora não". `state` é gravado pelo servidor: `pending` até a resposta, depois `allowed` ou `dismissed`. Só do dono, como os outros.
+ */
+export const VAULT_ACCESS_REQUEST_STATES = ['pending', 'allowed', 'dismissed'] as const;
+export const vaultAccessRequestCardSchema = z.object({ type: z.literal('vault_access_request'), state: z.enum(VAULT_ACCESS_REQUEST_STATES) });
+export type VaultAccessRequestCard = z.infer<typeof vaultAccessRequestCardSchema>;
+/** Resposta do dono ao pedido: o id é o da MENSAGEM do cartão (texto numérico, como nos cartões de rotina). */
+export const vaultAccessRequestParamsSchema = z.strictObject({ messageId: z.string().regex(/^\d{1,18}$/) });
+export const vaultAccessDecisionSchema = z.strictObject({ decision: z.enum(['allow', 'dismiss']) });
+export type VaultAccessDecision = z.infer<typeof vaultAccessDecisionSchema>;
+export const vaultAccessDecisionResultSchema = z.object({ state: z.enum(VAULT_ACCESS_REQUEST_STATES) });

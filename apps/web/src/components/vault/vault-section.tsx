@@ -1,14 +1,15 @@
 'use client';
 
-// Seção Cofre de Ajustes (V14 do plano do cofre: a 9ª seção, `?config=cofre`), celular e desktop. Lê o estado da chave e escolhe a tela:
+// Página do cofre (`/cofre`, V16 do plano do cofre: destino próprio no trilho do desktop e aba na barra do celular), celular e desktop. Lê o estado da chave e
+// escolhe a tela:
 // - sem cofre: o que ele faz e "Criar o cofre" (`cofre-vazio`), a senha nova (`cofre-criar`) e a chave de recuperação mostrada uma vez (`cofre-recuperacao`);
-// - com cofre: a lista e a tela aberta por `&item=` (item, formulário de um tipo novo, rascunho de um agente ou ajustes do cofre). O formulário de um tipo novo toma
+// - com cofre: a lista e a tela aberta por `?item=` (item, formulário de um tipo novo, rascunho de um agente ou ajustes do cofre). O formulário de um tipo novo toma
 //   a senha que o campo de mensagem mandou ("Salvar no cofre", `vault-handoff.ts`), se houver.
 //
-// Duas colunas quando o conteúdo tem 640 px ou mais (desktop largo: lista de 300 px à esquerda e a tela à direita); abaixo disso (celular e janela estreita),
-// uma coluna por vez, como no catálogo do celular. A troca é por container query, sem medir a janela em JS.
+// Duas colunas quando o conteúdo tem 640 px ou mais (desktop: lista de 320 px à esquerda e a tela à direita); abaixo disso (celular), uma coluna por vez, como
+// no catálogo do celular, e o cabeçalho ganha "Voltar ao cofre" com uma tela aberta. A troca é por container query, sem medir a janela em JS.
 import type { VaultDraft, VaultItemKind, VaultStatus } from '@aion/shared';
-import { KeyRound, LoaderCircle, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, KeyRound, LoaderCircle, ShieldCheck } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -22,12 +23,35 @@ import { VaultItemForm } from './vault-form';
 import { takeHandedPassword } from './vault-handoff';
 import { VaultItemView } from './vault-item';
 import { VaultList } from './vault-list';
+import { VaultAgentAccess } from './vault-access';
 import { NewVaultPassword, RecoveryKeyPanel, type NewPasswordValue } from './vault-password';
 import { VaultSettingsPanel } from './vault-settings';
 
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; vault: VaultStatus };
 
-export function VaultSection() {
+/** Cabeçalho da página: "Cofre" e, no celular com uma tela do cofre aberta, o Voltar à lista (passa pela guarda de alteração não salva). */
+function VaultHeader({ onBack }: { onBack?: () => void }) {
+  return (
+    <header className="flex h-12 items-center gap-2 md:h-[52px]">
+      {onBack ? (
+        <Button variant="ghost" size="icon" aria-label="Voltar ao cofre" onClick={onBack} className="-ml-2 md:hidden">
+          <ArrowLeft className="size-4" strokeWidth={1.5} aria-hidden />
+        </Button>
+      ) : null}
+      <h1 className="min-w-0 flex-1 truncate text-[18px]/[26px] font-semibold text-fg">Cofre</h1>
+    </header>
+  );
+}
+
+export function VaultPage() {
+  return (
+    <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-2 px-4 pb-10 md:px-6">
+      <VaultPageBody />
+    </div>
+  );
+}
+
+function VaultPageBody() {
   const [load, setLoad] = useState<Load>({ status: 'loading' });
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -41,15 +65,32 @@ export function VaultSection() {
     };
   }, [attempt]);
 
-  if (load.status === 'loading') return <ListSkeleton label="Carregando o cofre" rows={4} />;
-  if (load.status === 'error') {
+  if (load.status === 'loading') {
     return (
-      <Alert tone="danger" title="Não foi possível abrir o cofre" action={<Button onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</Button>}>
-        {load.message}
-      </Alert>
+      <>
+        <VaultHeader />
+        <ListSkeleton label="Carregando o cofre" rows={4} />
+      </>
     );
   }
-  if (!load.vault.setUp) return <VaultSetup onReady={(vault) => setLoad({ status: 'ready', vault })} />;
+  if (load.status === 'error') {
+    return (
+      <>
+        <VaultHeader />
+        <Alert tone="danger" title="Não foi possível abrir o cofre" action={<Button onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</Button>}>
+          {load.message}
+        </Alert>
+      </>
+    );
+  }
+  if (!load.vault.setUp) {
+    return (
+      <>
+        <VaultHeader />
+        <VaultSetup onReady={(vault) => setLoad({ status: 'ready', vault })} />
+      </>
+    );
+  }
   return (
     <VaultProvider initialStatus={load.vault}>
       <VaultMain />
@@ -58,7 +99,7 @@ export function VaultSection() {
 }
 
 function VaultMain() {
-  const { route } = useVault();
+  const { route, go } = useVault();
   const pane =
     route.screen === 'item' ? (
       <VaultItemView key={route.id} id={route.id} />
@@ -76,7 +117,8 @@ function VaultMain() {
   const open = route.screen !== 'list';
   return (
     <div className="@container/vault">
-      <div className="grid gap-5 @min-[640px]/vault:grid-cols-[300px_minmax(0,1fr)]">
+      <VaultHeader onBack={open ? () => go({ screen: 'list' }) : undefined} />
+      <div className="grid gap-5 @min-[640px]/vault:grid-cols-[320px_minmax(0,1fr)]">
         <div className={cn('min-w-0', open && '@max-[639px]/vault:hidden')}>
           <VaultList />
         </div>
@@ -118,7 +160,10 @@ function DraftForm({ id }: { id: string }) {
   );
 }
 
-/** Primeira vez: o que o cofre faz, a senha nova e a chave de recuperação. A sessão que cria já fica destrancada. */
+/**
+ * Primeira vez: o que o cofre faz, a senha nova, a chave de recuperação e "Quem pode usar o cofre" (passo 9, V17), em que o dono já liga o acesso dos agentes.
+ * Cada chave grava na hora, então "Pular" e "Concluir" só abrem o cofre. A sessão que cria já fica destrancada.
+ */
 function VaultSetup({ onReady }: { onReady: (vault: VaultStatus) => void }) {
   const { csrfToken } = useSession();
   const [step, setStep] = useState<'intro' | 'password'>('intro');
@@ -126,6 +171,7 @@ function VaultSetup({ onReady }: { onReady: (vault: VaultStatus) => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [created, setCreated] = useState<{ recoveryKey: string; status: VaultStatus } | null>(null);
+  const [agents, setAgents] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -141,10 +187,29 @@ function VaultSetup({ onReady }: { onReady: (vault: VaultStatus) => void }) {
     }
   }
 
+  if (created && agents) {
+    return (
+      <section aria-labelledby="cofre-setup-agentes" className="flex max-w-xl flex-col gap-4 rounded-lg border border-line bg-surface p-4 md:p-5">
+        <h3 id="cofre-setup-agentes" className="text-[16px]/6 font-semibold text-fg">
+          Quem pode usar o cofre
+        </h3>
+        <p className="text-sm text-muted">O agente com acesso acha um login e mostra o cartão para você, e prepara itens novos. Ele nunca recebe a senha.</p>
+        <VaultAgentAccess variant="setup" />
+        <p className="text-[13px]/[18px] text-muted">Dá para mudar depois nos ajustes do cofre. Agente novo nasce sem acesso e pode pedir na conversa.</p>
+        <div className="flex justify-end gap-2">
+          <Button onClick={() => onReady(created.status)}>Pular</Button>
+          <Button variant="primary" onClick={() => onReady(created.status)}>
+            Concluir
+          </Button>
+        </div>
+      </section>
+    );
+  }
+
   if (created) {
     return (
       <section className="max-w-xl rounded-lg border border-line bg-surface p-4 md:p-5">
-        <RecoveryKeyPanel recoveryKey={created.recoveryKey} onDone={() => onReady(created.status)} doneLabel="Abrir o cofre" />
+        <RecoveryKeyPanel recoveryKey={created.recoveryKey} onDone={() => setAgents(true)} doneLabel="Continuar" />
       </section>
     );
   }

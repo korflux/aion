@@ -1,19 +1,21 @@
 'use client';
 
 // Trilho de navegação do desktop (UI-01 revista; W1 do plano do web; Rail do catálogo `13-web.html`): 64 px, a Faísca do Aion no topo (decorativa), os destinos
-// de `nav-destinations.ts` só com ícones de 20 px e Ajustes no pé. O nome fica na dica e no nome acessível; o destino ativo vira uma pílula clara de 44 × 40
+// de `nav-destinations.ts` só com ícones de 20 px e, no pé, o Cofre e Ajustes. O nome fica na dica e no nome acessível; o destino ativo vira uma pílula clara de 44 × 40
 // (`action` com `action-fg`, como a aba ativa da barra do celular). Aprovações leva o número de pendentes e Agentes, a bolinha de não lido, os dois no ícone e
-// dentro do nome acessível ("Aprovações, 2 pendentes"). Ajustes abre o modal `?config=` sobre a tela atual e fica marcado enquanto ele está aberto.
+// dentro do nome acessível ("Aprovações, 2 pendentes"). Ajustes abre o modal `?config=` sobre a tela atual e fica marcado enquanto ele está aberto. Com uma
+// alteração não salva na tela (o formulário do cofre), o clique pergunta antes de sair (`guardLinkClick`).
 //
 // Com o painel de agentes fechado numa tela de agente, o trilho mostra "Abrir painel de agentes" logo abaixo de Agentes: é o único lugar comum a todas as
 // telas de agente (conversa, perfil, doc, tabela), cada uma com o próprio cabeçalho. Ctrl+B faz o mesmo de qualquer lugar (`app-shell.tsx`).
 import { PanelLeftOpen } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Fragment, type ReactNode } from 'react';
 import { badgeText } from '@/components/approvals/approvals-state';
 import { usePendingApprovals } from '@/components/approvals/pending-approvals';
 import { Faisca } from '@/components/mascot/faisca';
+import { guardLinkClick } from '@/components/settings/leave-guard';
 import { SETTINGS_PARAM, settingsHref } from '@/components/settings/settings-sections';
 import { Count } from '@/components/ui/count';
 import { Kbd, Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -35,12 +37,17 @@ function RailItem({
   unread = false,
   keepScroll = false,
 }: Omit<NavDestination, 'id'> & { active: boolean; badge?: number; unread?: boolean; keepScroll?: boolean }) {
+  const router = useRouter();
   const badgeLabel = badgeText(badge);
   const name = `${label}${badgeLabel ? `, ${badge} ${badge === 1 ? 'pendente' : 'pendentes'}` : ''}${unread ? UNREAD_NAV_SUFFIX : ''}`;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Link href={href} scroll={keepScroll ? false : undefined} aria-label={name} aria-current={active ? 'page' : undefined} className={cn(ITEM, active && 'text-fg')}>
+        <Link
+          href={href}
+          scroll={keepScroll ? false : undefined}
+          onClick={(event) => guardLinkClick(event, () => router.push(href, { scroll: !keepScroll }))}
+          aria-label={name} aria-current={active ? 'page' : undefined} className={cn(ITEM, active && 'text-fg')}>
           <span className={cn(PILL, active ? 'bg-action text-action-fg' : 'group-hover:bg-surface-hover group-hover:text-fg')}>
             <Icon className="size-5" strokeWidth={1.5} aria-hidden />
             {badgeLabel ? (
@@ -105,7 +112,7 @@ export function IconRail({ onOpenAgentsPanel, openButtonOnlyWhenNarrow = false }
       <span className="mb-3 grid size-10 place-items-center" aria-hidden>
         <Faisca size={28} still />
       </span>
-      {NAV_DESTINATIONS.map((destination) => (
+      {NAV_DESTINATIONS.filter((destination) => !destination.foot).map((destination) => (
         <Fragment key={destination.id}>
           <RailItem
             href={destination.href}
@@ -127,7 +134,10 @@ export function IconRail({ onOpenAgentsPanel, openButtonOnlyWhenNarrow = false }
           ) : null}
         </Fragment>
       ))}
-      <div className="mt-auto">
+      <div className="mt-auto flex flex-col gap-1">
+        {NAV_DESTINATIONS.filter((destination) => destination.foot).map((destination) => (
+          <RailItem key={destination.id} href={destination.href} label={destination.label} icon={destination.icon} active={active === destination.id} />
+        ))}
         <RailItem
           href={settingsHref(pathname, params.toString())}
           label={SETTINGS_DESTINATION.label}

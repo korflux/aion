@@ -13,8 +13,8 @@ const TABLE = '9d2c4f6a-1b3e-4d5f-8a7c-6e0b2d4f8a13';
 const DOC = '2c9d1a3e-6f1b-4d5a-9a53-0a6f0a1b2c3d';
 
 describe('abas da barra inferior (M1)', () => {
-  it('Início, Agentes e Aprovações são as abas: têm a barra e nenhum "Voltar"', () => {
-    expect(TAB_PATHS).toEqual(['/', '/bots', '/pendencias']);
+  it('Início, Agentes, Aprovações e Cofre são as abas: têm a barra e nenhum "Voltar"', () => {
+    expect(TAB_PATHS).toEqual(['/', '/bots', '/pendencias', '/cofre']);
     for (const path of TAB_PATHS) {
       expect(isTabPath(path), path).toBe(true);
       expect(backHrefFor(path), path).toBeNull();
@@ -110,10 +110,11 @@ describe('destino do trilho do desktop (W1 e W2 do plano do web)', () => {
     }
   });
 
-  it('o Início e Aprovações marcam o próprio destino, sem o painel de agentes (a lista do Início fica no corpo)', () => {
+  it('o Início, Aprovações e o Cofre marcam o próprio destino, sem o painel de agentes (a lista do Início fica no corpo)', () => {
     expect(destinationFor('/')).toBe('inicio');
     expect(destinationFor('/pendencias')).toBe('aprovacoes');
-    for (const path of ['/', '/pendencias']) expect(hasAgentsPanel(path), path).toBe(false);
+    expect(destinationFor('/cofre')).toBe('cofre');
+    for (const path of ['/', '/pendencias', '/cofre']) expect(hasAgentsPanel(path), path).toBe(false);
   });
 
   it('Ajustes é o modal: a lista de arquivos de Configurações e rotas fora do mapa não marcam destino', () => {
@@ -127,6 +128,7 @@ describe('barra inferior nas telas de navegação (UI-01, revista em 2026-12-13)
       ['/', 'inicio'],
       ['/bots', 'agentes'],
       ['/pendencias', 'aprovacoes'],
+      ['/cofre', 'cofre'],
       [`/bots/${BOT}/perfil`, 'agentes'],
       [`/bots/${BOT}/alma`, 'agentes'],
       [`/bots/${BOT}/memoria`, 'agentes'],

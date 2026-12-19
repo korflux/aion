@@ -13,11 +13,19 @@
 // - Aceite automático (V8): senha fraca ou razoável que segue a regra do site no tamanho máximo dela.
 // - Limite de 2.000 itens e `Idempotency-Key` decididos sob a trava da linha de `vault_keys` (`FOR UPDATE`), que serializa as criações.
 // - Auditoria `vault.item_*` e `vault.revealed` só com id, tipo e o que mudou; nunca nome, endereço, usuário ou valor.
+// - Exportar (passo 10, V19): só com o cofre destrancado nesta sessão e a senha do cofre digitada de novo (`confirmPassword`, que conta no bloqueio global);
+//   abre todos os itens na memória, monta o `.txt` do Kaspersky (`kaspersky.ts`) e audita `vault.exported` só com a contagem por tipo.
+// - Importar (passo 11, V20): com o cofre destrancado nesta sessão, lê o `.txt` (`parseKasperskyTxt`); a prévia mostra o que entra e as duplicatas (mesmo
+//   host e usuário, no cofre ou repetidas no arquivo), e a importação relê o mesmo texto e grava numa transação só, pelo mesmo `prepare` e `insertPrepared`
+//   da criação: a regra do item é uma. Tudo ou nada: falta de vaga no limite recusa a importação inteira. Vazamento conferido item a item antes da
+//   transação, até `BREACH_CONCURRENCY` ao mesmo tempo; falha deixa o item "não conferido". `Idempotency-Key` vira uma chave por item (`create_key`), e a
+//   repetição não duplica. Auditoria: um `vault.imported` com a contagem por tipo, sem nome, endereço nem usuário.
 //
 // ponytail: lista, filtro e contagem em memória sobre todos os itens; paginar no banco acima de 2.000 itens.
 // ponytail: senhas parecidas (Netflix2025 e Netflix2026) não contam como reutilizadas; comparar por semelhança se o dono pedir.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
+  VAULT_IMPORT_LIMITS,
   VAULT_LIMITS,
   VAULT_STATUSES,
   VAULT_ITEM_KINDS,
@@ -28,6 +36,8 @@ import {
   type VaultField,
   type VaultFieldInput,
   type VaultGenerate,
+  type VaultImportPreview,
+  type VaultImportResult,
   type VaultItem,
   type VaultItemCreate,
   type VaultItemKind,
@@ -46,13 +56,14 @@ import { openSecret, sealSecret } from '../crypto/secret-box';
 import { withTransaction, type Pool, type Queryable } from '../db/pool';
 import { DomainError } from '../errors';
 import type { BreachChecker } from './breaches';
+import { formatKasperskyTxt, parseKasperskyTxt, type KasperskyEntry } from './kaspersky';
 import { fitsSiteRuleAtMax, generatePassword } from './generator';
 import type { VaultService } from './service';
 import { measurePassword } from './strength';
 
 export interface VaultItemServiceOptions {
   pool: Pool;
-  keys: Pick<VaultService, 'requireDek' | 'readSettings'>;
+  keys: Pick<VaultService, 'requireDek' | 'readSettings' | 'confirmPassword'>;
   masterKey: Buffer;
   breaches: BreachChecker;
   now?: () => Date;
@@ -104,6 +115,28 @@ interface Secrets {
   note?: string;
   fields: Record<string, string>;
 }
+
+/** Item novo validado e cifrável, antes da transação (`prepare`); a criação e a importação o gravam por `insertPrepared`. */
+interface PreparedItem {
+  id: string;
+  input: VaultItemCreate;
+  url: { url: string; host: string } | null;
+  username: string | null;
+  secrets: Secrets;
+  fields: StoredField[];
+  siteRule: VaultSiteRule | null;
+  measured: number | null;
+  fingerprint: string | null;
+}
+
+/**
+ * Consultas ao Have I Been Pwned ao mesmo tempo na importação (só o prefixo do hash sai, como em toda conferência). Medido em 2026-12-19: 2.000 logins com a
+ * consulta simulada em 80 ms levaram 25 s com 8 ao mesmo tempo, quase tudo de rede.
+ * ponytail: a importação roda dentro da requisição (até ~1 min com 2.000 senhas e a rede lenta); passar para um job do worker se o limite de itens subir.
+ */
+const BREACH_CONCURRENCY = 16;
+const IMPORT_COUNT_KEYS = ['websites', 'applications', 'password', 'pin', 'note'] as const;
+type ImportCounts = Record<(typeof IMPORT_COUNT_KEYS)[number], number>;
 
 const ITEM_COLUMNS = `i.*, count(*) OVER (PARTITION BY coalesce(i.password_fingerprint, i.id::text))::int AS group_size,
   CASE WHEN i.password_fingerprint IS NULL THEN NULL ELSE min(i.id::text) OVER (PARTITION BY i.password_fingerprint) END AS group_key`;
@@ -180,27 +213,8 @@ export class VaultItemService {
 
   async create(sessionId: string, input: VaultItemCreate, origin: RequestOrigin, createKey?: string): Promise<VaultItemWriteResult> {
     const dek = await this.keys.requireDek(sessionId);
-    const id = randomUUID();
-    const url = input.url ? parseItemUrl(input.url) : null;
-    if (url && input.kind !== 'login') throw invalid('url', 'Só o login tem endereço.');
-    if (input.username && input.kind !== 'login') throw invalid('username', 'Só o login tem usuário.');
-    const username = input.username?.trim() || null;
-    const secrets: Secrets = { fields: {} };
-    if (input.kind === 'note') {
-      if (input.password) throw invalid('password', 'A nota segura não tem senha.');
-      if (!input.note?.trim()) throw invalid('note', 'Escreva a nota.');
-      secrets.note = input.note;
-    } else {
-      if (input.note) throw invalid('note', 'Só a nota segura tem texto.');
-      if (!input.password) throw invalid('password', 'Informe a senha.');
-      if (input.kind === 'pin' && !/^\d{3,12}$/.test(input.password)) throw invalid('password', 'O PIN tem de 3 a 12 números.');
-      secrets.password = input.password;
-    }
-    const fields = this.buildFields(input.fields ?? [], [], {}, secrets);
-    const siteRule = input.siteRule ? vaultSiteRuleSchema.parse(input.siteRule) : null;
-    const measured = this.measure(input.kind, secrets.password, [input.name, url?.host ?? '', username ?? '']);
-    const breach = await this.checkBreach(input.kind, secrets.password);
-    const fingerprint = secrets.password === undefined ? null : this.fingerprint(dek, secrets.password);
+    const prepared = this.prepare(dek, input);
+    const breach = await this.checkBreach(input.kind, prepared.secrets.password);
     const at = this.now();
 
     const createdId = await withTransaction(this.pool, async (tx) => {
@@ -216,24 +230,9 @@ export class VaultItemService {
       const draft = input.draftId
         ? (await tx.query<{ bot_id: string }>('DELETE FROM vault_drafts WHERE id = $1 AND expires_at > $2 RETURNING bot_id::text', [input.draftId, at])).rows[0]
         : undefined;
-      const groupSize = fingerprint ? (await this.groupSize(tx, fingerprint)) + 1 : 1;
-      const autoAccept = measured !== null && measured <= 2 && siteRule !== null && fitsSiteRuleAtMax(secrets.password!, siteRule);
-      await tx.query(
-        `INSERT INTO vault_items (id, kind, name, url, host, label, username_masked, username_sealed, username_key, fields, secret_sealed, password_fingerprint, strength,
-           breach_count, breach_checked_at, accepted_fingerprint, accepted_group_size, accepted_auto, rotation_months, password_changed_at, site_rule, created_by, create_key,
-           created_at, updated_at, created_by_bot_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $24, $22, $23, $23, $25)`,
-        [
-          id, input.kind, input.name, url?.url ?? null, url?.host ?? null, input.label ?? null,
-          username ? maskUsername(username) : null, username ? this.sealUsername(id, username) : null, username ? this.usernameKey(username) : null,
-          JSON.stringify(fields), this.sealSecrets(dek, id, secrets), fingerprint, measured,
-          breach, breach === null ? null : at, autoAccept ? fingerprint : null, autoAccept ? groupSize : null, autoAccept,
-          input.rotationMonths ?? null, secrets.password === undefined ? null : at, siteRule ? JSON.stringify(siteRule) : null, createKey ?? null, at,
-          draft ? 'bot' : 'owner', draft?.bot_id ?? null,
-        ],
-      );
-      await recordAudit(tx, { action: 'vault.item_created', outcome: 'success', actor: 'owner', ...origin, target: id, details: { kind: input.kind, ...(draft ? { fromDraftOf: draft.bot_id } : {}) } }, at);
-      return id;
+      await this.insertPrepared(tx, dek, prepared, { breach, at, createKey: createKey ?? null, draftBotId: draft?.bot_id ?? null });
+      await recordAudit(tx, { action: 'vault.item_created', outcome: 'success', actor: 'owner', ...origin, target: prepared.id, details: { kind: input.kind, ...(draft ? { fromDraftOf: draft.bot_id } : {}) } }, at);
+      return prepared.id;
     });
     const item = await this.read(this.pool, createdId);
     return { item, warnings: await this.warnings(item, createdId) };
@@ -360,6 +359,81 @@ export class VaultItemService {
       this.now(),
     );
     return value;
+  }
+
+  /**
+   * Exporta o cofre inteiro em `.txt` do Kaspersky (ver o cabeçalho). A senha errada é recusada antes de abrir qualquer item. O texto sai só na resposta: não é
+   * gravado, logado nem auditado.
+   */
+  async exportKaspersky(sessionId: string, password: string, origin: RequestOrigin): Promise<{ text: string; counts: Record<VaultItemKind, number> }> {
+    await this.keys.confirmPassword(sessionId, password, 'vault.export_confirmed', origin);
+    const dek = await this.keys.requireDek(sessionId);
+    const rows = (await this.pool.query<ItemRow>('SELECT * FROM vault_items ORDER BY lower(name), id')).rows;
+    const counts = Object.fromEntries(VAULT_ITEM_KINDS.map((kind) => [kind, 0])) as Record<VaultItemKind, number>;
+    const entries = rows.map((row): KasperskyEntry => {
+      counts[row.kind] += 1;
+      const secrets = this.openSecrets(dek, row.id, row.secret_sealed);
+      return {
+        kind: row.kind,
+        name: row.name,
+        url: row.url,
+        label: row.label,
+        username: row.username_sealed ? openSecret(this.masterKey, `vault-username:${row.id}`, row.username_sealed) : null,
+        password: secrets.password ?? null,
+        note: secrets.note ?? null,
+        fields: row.fields.map((field) => ({ label: field.label, value: (field.secret ? secrets.fields[field.id] : field.value) ?? '' })),
+      };
+    });
+    const text = formatKasperskyTxt(entries);
+    await recordAudit(this.pool, { action: 'vault.exported', outcome: 'success', actor: 'owner', ...origin, details: { format: 'kaspersky_txt', total: rows.length, ...counts } }, this.now());
+    return { text, counts };
+  }
+
+  /** Prévia da importação (V20): o que entra, as duplicatas e o que ficou de fora; nada é gravado. */
+  async previewImport(sessionId: string, text: string): Promise<VaultImportPreview> {
+    await this.keys.requireDek(sessionId);
+    const plan = await this.planImport(text);
+    const duplicates = plan.entries.flatMap((entry) => {
+      const of = plan.duplicateOf.get(entry.index);
+      return of ? [{ index: entry.index, name: entry.name, host: entry.host, username: entry.username ? maskUsername(entry.username) : null, of }] : [];
+    });
+    return {
+      total: plan.entries.length,
+      counts: importCounts(plan.entries.filter((entry) => !plan.duplicateOf.has(entry.index))),
+      duplicates,
+      skipped: plan.skipped,
+      room: Math.max(0, VAULT_LIMITS.items - plan.stored),
+    };
+  }
+
+  /** Importa (V20): relê o texto, grava numa transação só o que não é duplicata mais as duplicatas ligadas pelo dono. */
+  async importKaspersky(sessionId: string, input: { text: string; includeDuplicates: number[] }, origin: RequestOrigin, importKey?: string): Promise<VaultImportResult> {
+    const dek = await this.keys.requireDek(sessionId);
+    // A repetição da mesma importação (mesma chave) reconhece os itens que ela já gravou: eles não contam como duplicata nem são gravados de novo.
+    const keyOf = (index: number) => (importKey ? importItemKey(importKey, index) : null);
+    const ownKeys = importKey ? await this.presentKeys(this.pool, Array.from({ length: VAULT_IMPORT_LIMITS.items }, (_, index) => keyOf(index)!)) : new Set<string>();
+    const plan = await this.planImport(input.text, ownKeys);
+    const include = new Set(input.includeDuplicates);
+    const chosen = plan.entries.filter((entry) => !plan.duplicateOf.has(entry.index) || include.has(entry.index));
+    const missing = chosen.filter((entry) => !ownKeys.has(keyOf(entry.index) ?? ''));
+    const prepared = missing.map((entry) => ({ entry, key: keyOf(entry.index), item: this.prepare(dek, entry.create) }));
+    const breaches = await this.checkBreaches(prepared.map(({ item }) => item));
+    const at = this.now();
+
+    await withTransaction(this.pool, async (tx) => {
+      await this.lockVault(tx);
+      // Sob a trava: outra tentativa simultânea com a mesma chave pode ter gravado parte deles desde a leitura acima.
+      const present = await this.presentKeys(tx, prepared.flatMap(({ key }) => (key ? [key] : [])));
+      const pending = prepared.map((item, position) => ({ ...item, breach: breaches[position]! })).filter(({ key }) => !key || !present.has(key));
+      const total = (await tx.query<{ n: number }>('SELECT count(*)::int AS n FROM vault_items')).rows[0]!.n;
+      if (total + pending.length > VAULT_LIMITS.items) throw new DomainError('VAULT_LIMIT_REACHED');
+      for (const { item, key, breach } of pending) await this.insertPrepared(tx, dek, item, { breach, at, createKey: key, draftBotId: null });
+      if (pending.length > 0) {
+        const counts = importCounts(pending.map(({ entry }) => entry));
+        await recordAudit(tx, { action: 'vault.imported', outcome: 'success', actor: 'owner', ...origin, details: { format: 'kaspersky_txt', created: pending.length, ...counts } }, at);
+      }
+    });
+    return { created: chosen.length, counts: importCounts(chosen) };
   }
 
   /** "Aceitar como está" (V8) no item ou no grupo de reutilização inteiro; vale para a senha atual e cai quando ela muda. */
@@ -507,6 +581,121 @@ export class VaultItemService {
     return measurePassword(password, inputs.filter((text) => text.length > 0)).score;
   }
 
+  /** Valida o item novo e monta o que vai cifrado, fora da transação; a regra única da criação, usada também pela importação. */
+  private prepare(dek: Buffer, input: VaultItemCreate): PreparedItem {
+    const url = input.url ? parseItemUrl(input.url) : null;
+    if (url && input.kind !== 'login') throw invalid('url', 'Só o login tem endereço.');
+    if (input.username && input.kind !== 'login') throw invalid('username', 'Só o login tem usuário.');
+    const username = input.username?.trim() || null;
+    const secrets: Secrets = { fields: {} };
+    if (input.kind === 'note') {
+      if (input.password) throw invalid('password', 'A nota segura não tem senha.');
+      if (!input.note?.trim()) throw invalid('note', 'Escreva a nota.');
+      secrets.note = input.note;
+    } else {
+      if (input.note) throw invalid('note', 'Só a nota segura tem texto.');
+      if (!input.password) throw invalid('password', 'Informe a senha.');
+      if (input.kind === 'pin' && !/^\d{3,12}$/.test(input.password)) throw invalid('password', 'O PIN tem de 3 a 12 números.');
+      secrets.password = input.password;
+    }
+    const fields = this.buildFields(input.fields ?? [], [], {}, secrets);
+    const siteRule = input.siteRule ? vaultSiteRuleSchema.parse(input.siteRule) : null;
+    const measured = this.measure(input.kind, secrets.password, [input.name, url?.host ?? '', username ?? '']);
+    const fingerprint = secrets.password === undefined ? null : this.fingerprint(dek, secrets.password);
+    return { id: randomUUID(), input, url, username, secrets, fields, siteRule, measured, fingerprint };
+  }
+
+  /** Grava o item preparado; chamada sob a trava do cofre (`lockVault`), depois de conferido o limite e a chave de idempotência. */
+  private async insertPrepared(tx: Queryable, dek: Buffer, item: PreparedItem, meta: { breach: number | null; at: Date; createKey: string | null; draftBotId: string | null }): Promise<void> {
+    const { id, input, url, username, secrets, fields, siteRule, measured, fingerprint } = item;
+    const groupSize = fingerprint ? (await this.groupSize(tx, fingerprint)) + 1 : 1;
+    const autoAccept = measured !== null && measured <= 2 && siteRule !== null && fitsSiteRuleAtMax(secrets.password!, siteRule);
+    await tx.query(
+      `INSERT INTO vault_items (id, kind, name, url, host, label, username_masked, username_sealed, username_key, fields, secret_sealed, password_fingerprint, strength,
+         breach_count, breach_checked_at, accepted_fingerprint, accepted_group_size, accepted_auto, rotation_months, password_changed_at, site_rule, created_by, create_key,
+         created_at, updated_at, created_by_bot_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $24, $22, $23, $23, $25)`,
+      [
+        id, input.kind, input.name, url?.url ?? null, url?.host ?? null, input.label ?? null,
+        username ? maskUsername(username) : null, username ? this.sealUsername(id, username) : null, username ? this.usernameKey(username) : null,
+        JSON.stringify(fields), this.sealSecrets(dek, id, secrets), fingerprint, measured,
+        meta.breach, meta.breach === null ? null : meta.at, autoAccept ? fingerprint : null, autoAccept ? groupSize : null, autoAccept,
+        input.rotationMonths ?? null, secrets.password === undefined ? null : meta.at, siteRule ? JSON.stringify(siteRule) : null, meta.createKey, meta.at,
+        meta.draftBotId ? 'bot' : 'owner', meta.draftBotId,
+      ],
+    );
+  }
+
+  /**
+   * Lê o arquivo e decide o que é duplicata: login com o mesmo host e o mesmo usuário (pela `username_key`) já no cofre, ou repetido antes no próprio
+   * arquivo; os itens gravados por esta mesma importação (`ownKeys`, numa repetição) não contam. Endereço que o cofre não aceita vira login sem endereço, com o texto original num campo "Endereço" não secreto.
+   */
+  private async presentKeys(db: Queryable, keys: string[]): Promise<Set<string>> {
+    if (keys.length === 0) return new Set();
+    const rows = (await db.query<{ create_key: string }>('SELECT create_key::text FROM vault_items WHERE create_key = ANY($1::uuid[])', [keys])).rows;
+    return new Set(rows.map((row) => row.create_key));
+  }
+
+  private async planImport(text: string, ownKeys: ReadonlySet<string> = new Set()) {
+    if (Buffer.byteLength(text, 'utf8') > VAULT_IMPORT_LIMITS.bytes) throw invalid('text', 'O arquivo passa de 2 MB.');
+    const parsed = parseKasperskyTxt(text);
+    if (!parsed) throw invalid('text', 'Este arquivo não parece um .txt exportado do Kaspersky Password Manager.');
+    if (parsed.entries.length > VAULT_IMPORT_LIMITS.items) throw invalid('text', 'O arquivo tem mais de 2.000 itens.');
+    const rows = (await this.pool.query<{ host: string | null; username_key: string | null; create_key: string | null }>('SELECT host, username_key, create_key::text FROM vault_items')).rows;
+    const stored = rows.length;
+    const inVault = new Set(rows.flatMap((row) => (row.host && row.username_key && !(row.create_key && ownKeys.has(row.create_key)) ? [`${row.host}\n${row.username_key}`] : [])));
+    const inFile = new Set<string>();
+    const duplicateOf = new Map<number, 'vault' | 'file'>();
+    const entries = parsed.entries.map((entry) => {
+      let url: string | null = entry.url;
+      let host: string | null = null;
+      const fields = entry.fields.map((field) => ({ label: field.label, secret: true, value: field.value }));
+      if (url) {
+        try {
+          host = parseItemUrl(url).host;
+        } catch {
+          if (fields.length < VAULT_LIMITS.fields && url.length <= VAULT_LIMITS.fieldValueChars) fields.push({ label: 'Endereço', secret: false, value: url });
+          url = null;
+        }
+      }
+      const username = entry.username;
+      if (host && username) {
+        const key = `${host}\n${this.usernameKey(username)}`;
+        if (inVault.has(key)) duplicateOf.set(entry.index, 'vault');
+        else if (inFile.has(key)) duplicateOf.set(entry.index, 'file');
+        inFile.add(key);
+      }
+      const create: VaultItemCreate = {
+        kind: entry.kind,
+        name: entry.name,
+        ...(url ? { url } : {}),
+        ...(entry.label ? { label: entry.label } : {}),
+        ...(username ? { username } : {}),
+        ...(entry.password !== null ? { password: entry.password } : {}),
+        ...(entry.note !== null ? { note: entry.note } : {}),
+        ...(fields.length > 0 ? { fields } : {}),
+      };
+      return { index: entry.index, name: entry.name, host, username, section: url ? ('websites' as const) : ('applications' as const), kind: entry.kind, create };
+    });
+    return { entries, duplicateOf, skipped: parsed.skipped, stored };
+  }
+
+  /** Conferência de vazamento de cada item, até `BREACH_CONCURRENCY` ao mesmo tempo; com o ajuste desligado, nenhuma. */
+  private async checkBreaches(items: PreparedItem[]): Promise<(number | null)[]> {
+    const results: (number | null)[] = items.map(() => null);
+    if (!(await this.keys.readSettings()).breachCheck) return results;
+    let next = 0;
+    const worker = async () => {
+      while (next < items.length) {
+        const position = next++;
+        const { input, secrets } = items[position]!;
+        if (secrets.password !== undefined && (input.kind === 'login' || input.kind === 'password')) results[position] = await this.breaches.count(secrets.password);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(BREACH_CONCURRENCY, items.length) }, worker));
+    return results;
+  }
+
   private async checkBreach(kind: VaultItemKind, password: string | undefined): Promise<number | null> {
     if (password === undefined || (kind !== 'login' && kind !== 'password')) return null;
     if (!(await this.keys.readSettings()).breachCheck) return null;
@@ -576,4 +765,17 @@ function addMonths(date: Date, months: number): Date {
   const last = new Date(Date.UTC(next.getUTCFullYear(), next.getUTCMonth() + 1, 0)).getUTCDate();
   next.setUTCDate(Math.min(day, last));
   return next;
+}
+
+/** Contagem da importação por grupo da prévia: login com endereço é de site; login sem endereço, de aplicativo. */
+function importCounts(entries: readonly { kind: VaultItemKind; section: 'websites' | 'applications' }[]): ImportCounts {
+  const counts = Object.fromEntries(IMPORT_COUNT_KEYS.map((key) => [key, 0])) as ImportCounts;
+  for (const entry of entries) counts[entry.kind === 'login' ? entry.section : entry.kind] += 1;
+  return counts;
+}
+
+/** Chave de idempotência de cada item da importação, derivada da `Idempotency-Key` e da posição no arquivo, no formato uuid de `create_key`. */
+function importItemKey(importKey: string, index: number): string {
+  const hex = createHash('sha256').update(`vault-import:${importKey}:${index}`).digest('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }

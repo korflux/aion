@@ -2,8 +2,12 @@
 //
 // Responsabilidades e decisões:
 // - Acesso: `vault_bot_access` tem uma linha por agente liberado. Agente novo nasce sem acesso e excluir o agente apaga a linha. O dono liga e desliga em
-//   Ajustes → Cofre (`setAccess`, auditado com o id do agente). Cada chamada de ferramenta confere o acesso de novo no banco (`requireAccess`), para a revogação
-//   valer no meio da execução. Sem acesso, a resposta é a mesma de um item inexistente (`VAULT_ITEM_NOT_FOUND`), que não revela se o cofre tem o item.
+//   Ajustes do cofre e no setup da criação (`setAccess`, auditado com o id do agente). Cada chamada de ferramenta confere o acesso de novo no banco
+//   (`requireAccess`), para a revogação valer no meio da execução. Sem acesso, a resposta é a mesma de um item inexistente (`VAULT_ITEM_NOT_FOUND`), que não
+//   revela se o cofre tem o item.
+// - Pedido de acesso (V18): o agente sem acesso, com o cofre criado, pede (`requestAccess`), e o pedido vira o cartão `vault_access_request` na conversa dele,
+//   um pendente por conversa. Só o dono libera, respondendo no cartão (`decideAccessRequest`): "Liberar" grava o acesso como `setAccess` (mesma auditoria, com
+//   `source: card`), "Agora não" só fecha o pedido. As ferramentas novas valem a partir da execução seguinte, que relê o acesso (`toolState`).
 // - Busca e conferência usam só o que já fica em claro no item (nome, tipo, endereço, rótulo, usuário mascarado, campos não secretos e selo) e a impressão do
 //   usuário (HMAC da chave mestra). Não precisam do cofre destrancado e nunca recebem a DEK, que só existe na memória da API.
 // - Rascunho (`vault_drafts`): o agente prepara tipo, nome, endereço, rótulo, usuário e a regra do gerador; a senha é sempre o dono quem gera ou digita no
@@ -11,10 +15,11 @@
 //   ao criar o item com `draftId` (apagado na mesma transação, em `items.ts`) ou o descarta pelo cartão (`discardDraft`, auditado com o id do rascunho e do agente).
 //
 // ponytail: sem limite de rascunhos vivos por agente; o freio é o limite de etapas da execução. Acrescentar um teto se um agente passar a criar rascunhos em laço.
-import { VAULT_DRAFT_HOURS, vaultSiteRuleSchema, type VaultAccess, type VaultAccessUpdate, type VaultDraft, type VaultItem, type VaultItemKind, type VaultSiteRule } from '@aion/shared';
+import { VAULT_DRAFT_HOURS, vaultAccessRequestCardSchema, vaultSiteRuleSchema, type VaultAccess, type VaultAccessDecision, type VaultAccessRequestCard, type VaultAccessUpdate, type VaultDraft, type VaultItem, type VaultItemKind, type VaultSiteRule } from '@aion/shared';
 import { recordAudit } from '../audit';
 import type { RequestOrigin } from '../auth/service';
 import { openSecret, sealSecret } from '../crypto/secret-box';
+import { recordConversationEvent } from '../conversation/events';
 import { withTransaction, type Pool, type Queryable } from '../db/pool';
 import { DomainError } from '../errors';
 import { parseItemUrl, type VaultItemService } from './items';
@@ -113,6 +118,83 @@ export class VaultAgentService {
       }
     });
     return this.listAccess();
+  }
+
+  /**
+   * O que o agente recebe do cofre na execução: `allowed` (as quatro ferramentas), `denied` (só o pedido de acesso, porque o cofre existe e ele não tem acesso) ou
+   * `none` (sem cofre criado: nada, nem o pedido). Uma leitura por execução.
+   */
+  async toolState(botId: string, db: Queryable = this.pool): Promise<'allowed' | 'denied' | 'none'> {
+    const row = (
+      await db.query<{ set_up: boolean; allowed: boolean }>(
+        `SELECT EXISTS (SELECT 1 FROM vault_keys) AS set_up,
+                EXISTS (SELECT 1 FROM vault_bot_access a JOIN bots b ON b.id = a.bot_id WHERE a.bot_id = $1 AND b.archived_at IS NULL) AS allowed`,
+        [botId],
+      )
+    ).rows[0]!;
+    if (!row.set_up) return 'none';
+    return row.allowed ? 'allowed' : 'denied';
+  }
+
+  /**
+   * Pedido de acesso do agente: grava o cartão `vault_access_request` pendente na conversa dele, com o evento do SSE na mesma transação. A conversa fica travada
+   * durante a decisão, então dois pedidos simultâneos dão um cartão só. Devolve `requested` (cartão novo), `pending` (já havia um sem resposta), `allowed` (o
+   * agente já tem acesso; vale na próxima execução) ou `unavailable` (sem cofre criado). `db` é só para testes que já estão numa transação.
+   */
+  async requestAccess(input: { botId: string; conversationId: string; runId: string }, db?: Queryable): Promise<'requested' | 'pending' | 'allowed' | 'unavailable'> {
+    const at = this.now();
+    const work = async (tx: Queryable): Promise<'requested' | 'pending' | 'allowed' | 'unavailable'> => {
+      const conversation = await tx.query('SELECT 1 FROM conversations WHERE id = $1 AND bot_id = $2 FOR UPDATE', [input.conversationId, input.botId]);
+      if (conversation.rowCount === 0) throw new DomainError('BOT_NOT_FOUND');
+      if ((await tx.query('SELECT 1 FROM vault_keys')).rowCount === 0) return 'unavailable';
+      if (await this.hasAccess(input.botId, tx)) return 'allowed';
+      const pending = await tx.query(
+        "SELECT 1 FROM messages WHERE conversation_id = $1 AND kind = 'card' AND data->>'type' = 'vault_access_request' AND data->>'state' = 'pending' LIMIT 1",
+        [input.conversationId],
+      );
+      if ((pending.rowCount ?? 0) > 0) return 'pending';
+      const card: VaultAccessRequestCard = { type: 'vault_access_request', state: 'pending' };
+      const message = await tx.query<{ id: string }>(
+        `INSERT INTO messages (conversation_id, run_id, role, kind, status, content, data, created_at)
+         VALUES ($1, $2, 'system', 'card', 'done', '', $3, $4) RETURNING id::text AS id`,
+        [input.conversationId, input.runId, JSON.stringify(card), at],
+      );
+      await recordConversationEvent(tx, input.conversationId, 'message', message.rows[0]!.id, at);
+      return 'requested';
+    };
+    return db ? work(db) : withTransaction(this.pool, work);
+  }
+
+  /**
+   * Resposta do dono no cartão de pedido (o id é o da mensagem). "Liberar" grava o acesso do agente da conversa, auditado como em `setAccess` (só quando muda),
+   * e "Agora não" só fecha o pedido. Idempotente: o cartão já respondido devolve o estado gravado, sem mudar nada. Recusa com `NOT_FOUND` o que não é um
+   * pedido de acesso e com `BOT_NOT_FOUND` o agente arquivado.
+   */
+  async decideAccessRequest(messageId: string, decision: VaultAccessDecision['decision'], origin: RequestOrigin): Promise<VaultAccessRequestCard['state']> {
+    const at = this.now();
+    return withTransaction(this.pool, async (tx) => {
+      const found = await tx.query<{ data: unknown; conversation_id: string; bot_id: string | null }>(
+        `SELECT m.data, m.conversation_id::text AS conversation_id, c.bot_id::text AS bot_id FROM messages m JOIN conversations c ON c.id = m.conversation_id
+          WHERE m.id = $1 AND m.kind = 'card' AND m.data->>'type' = 'vault_access_request' FOR UPDATE OF m`,
+        [messageId],
+      );
+      const row = found.rows[0];
+      const card = row ? vaultAccessRequestCardSchema.safeParse(row.data) : null;
+      if (!row || row.bot_id === null || !card?.success) throw new DomainError('NOT_FOUND');
+      if (card.data.state !== 'pending') return card.data.state;
+      const state = decision === 'allow' ? 'allowed' : 'dismissed';
+      if (decision === 'allow') {
+        const bot = await tx.query('SELECT 1 FROM bots WHERE id = $1 AND archived_at IS NULL FOR SHARE', [row.bot_id]);
+        if (bot.rowCount === 0) throw new DomainError('BOT_NOT_FOUND');
+        const changed = await tx.query('INSERT INTO vault_bot_access (bot_id, granted_at) VALUES ($1, $2) ON CONFLICT (bot_id) DO NOTHING', [row.bot_id, at]);
+        if ((changed.rowCount ?? 0) > 0) {
+          await recordAudit(tx, { action: 'vault.access_changed', outcome: 'success', actor: 'owner', ...origin, target: row.bot_id, details: { allowed: true, source: 'card' } }, at);
+        }
+      }
+      await tx.query("UPDATE messages SET data = jsonb_set(data, '{state}', to_jsonb($2::text)) WHERE id = $1", [messageId, state]);
+      await recordConversationEvent(tx, row.conversation_id, 'message', messageId, at);
+      return state;
+    });
   }
 
   // ---- Ferramentas ----

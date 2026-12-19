@@ -4,4 +4,5 @@ export { VaultService, type VaultServiceOptions } from './service';
 export { measurePassword, labelForScore, type PasswordStrength, type StrengthLabel } from './strength';
 export { VaultItemService, maskUsername, parseItemUrl, type VaultItemServiceOptions } from './items';
 export { createHibpClient, type BreachChecker } from './breaches';
+export { formatKasperskyTxt, kasperskySectionOf, parseKasperskyTxt, KASPERSKY_SECTIONS, type KasperskyEntry, type KasperskyImportEntry, type KasperskyParseResult } from './kaspersky';
 export { VaultAgentService, VAULT_FIND_LIMIT, type VaultAgentItem, type VaultAgentServiceOptions, type VaultDraftInput } from './agent';

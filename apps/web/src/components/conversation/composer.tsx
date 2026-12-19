@@ -32,7 +32,7 @@
 //   NÃO ENVIADO no `localStorage` do aparelho (volta depois de recarregar; sai quando o envio dá certo ou o campo é esvaziado) e as props de execução e de
 //   rascunho devolvido são opcionais (sem execução, sem rascunho).
 // - Texto que parece senha (V11 do plano do cofre, `password-hint.ts`; catálogo `cofre-chat`): acima do campo, o aviso "Isto parece uma senha" com "Salvar no cofre"
-//   (abre o formulário de senha nova do cofre com ela preenchida, só pela memória da página, `vault-handoff.ts`) e "Enviar assim". Não bloqueia o envio. Enquanto o aviso
+//   (abre o formulário de senha nova na página do cofre com ela preenchida, só pela memória da página, `vault-handoff.ts`) e "Enviar assim". Não bloqueia o envio. Enquanto o aviso
 //   está na tela, o texto não é guardado no aparelho e o que já estava guardado sai.
 import { EFFORT_LABELS, LANGUAGES, type DraftView, type EffortLevel, type ModelChoiceView } from '@aion/shared';
 import { ArrowUp, ChevronDown, ChevronRight, Cpu, Database, FileText, Gauge, Image as ImageIcon, LoaderCircle, Mic, Plus, Square } from 'lucide-react';
@@ -54,8 +54,8 @@ import { useAttachments } from './use-attachments';
 import { FILE_PICKER_ACCEPT, IMAGE_PICKER_ACCEPT } from './use-attachments';
 import { AttachmentChips } from './attachment-chips';
 import { ContextPanel, contextSummary, type ContextPanelProps } from './context-panel';
-import { useSettingsHref } from '@/components/settings/use-settings-href';
 import { handOffPassword } from '@/components/vault/vault-handoff';
+import { vaultHref } from '@/components/vault/vault-model';
 import Link from 'next/link';
 import { passwordLike } from './password-hint';
 import { useFileDrop } from './use-file-drop';
@@ -169,10 +169,9 @@ function useStoredText(key: string | undefined, text: string, setText: (value: s
 
 /**
  * Aviso "Isto parece uma senha" (catálogo `cofre-chat`). "Salvar no cofre" passa a senha pela memória da página (`handOffPassword`) e abre o formulário de senha nova do
- * cofre; "Enviar assim" envia como está. Montado só com o aviso na tela, porque lê o endereço atual para abrir Ajustes por cima dele.
+ * cofre (`/cofre?item=novo-senha`); "Enviar assim" envia como está.
  */
 function PasswordWarning({ secret, onSend, sendDisabled }: { secret: string; onSend: () => void; sendDisabled: boolean }) {
-  const settingsHref = useSettingsHref();
   return (
     <div role="status" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-warning/40 bg-surface px-3 py-2.5">
       <div className="min-w-0 flex-[1_1_16rem] text-sm">
@@ -181,7 +180,7 @@ function PasswordWarning({ secret, onSend, sendDisabled }: { secret: string; onS
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <Button asChild size="sm" variant="primary">
-          <Link href={settingsHref('cofre', 'novo-senha')} scroll={false} onClick={() => handOffPassword(secret)}>
+          <Link href={vaultHref('novo-senha')} onClick={() => handOffPassword(secret)}>
             Salvar no cofre
           </Link>
         </Button>

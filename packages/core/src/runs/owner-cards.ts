@@ -17,5 +17,6 @@
  * vai no turno de sistema e o cartão tem `content` vazio, com Desfazer, Aplicar e Descartar alterando o `data`.
  * `agent_naming` (AGENT-01) é a pergunta do nome feita pelo servidor; o modelo recebe a resposta pelo aviso `agent_named`, que abre a primeira rodada.
  * `vault_item` e `vault_draft` (plano do cofre, passo 4): o agente sabe do que mostrou ou preparou pelo resultado da ferramenta, e o cartão só guarda a referência.
+ * `vault_access_request` (passo 9): o agente sabe do pedido pelo resultado da ferramenta; a liberação vale pelas ferramentas que ele recebe na execução seguinte.
  */
-export const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(['approval', 'model_without_tools', 'memory_updated', 'soul_updated', 'agent_naming', 'routine_proposal', 'routine_change', 'routine_missed', 'objective_updated', 'vault_item', 'vault_draft']);
+export const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(['approval', 'model_without_tools', 'memory_updated', 'soul_updated', 'agent_naming', 'routine_proposal', 'routine_change', 'routine_missed', 'objective_updated', 'vault_item', 'vault_draft', 'vault_access_request']);

@@ -41,6 +41,8 @@ export interface ApiRequestOptions {
   keepalive?: boolean;
   /** Cabeçalhos próprios da rota (a `Idempotency-Key` da criação de item do cofre); não substituem o `content-type` nem o CSRF. */
   headers?: Record<string, string>;
+  /** `text` devolve o corpo da resposta de sucesso como texto (o `.txt` exportado do cofre); os erros seguem no envelope JSON. */
+  responseType?: 'json' | 'text';
 }
 
 /**
@@ -67,9 +69,9 @@ export function redirectToLogin(): void {
   window.location.assign(`/login?next=${encodeURIComponent(here)}`);
 }
 
-/** Chama a API e devolve o JSON (ou `undefined` em 204). Lança ApiError em qualquer falha. */
+/** Chama a API e devolve o JSON (ou `undefined` em 204, ou o texto com `responseType: 'text'`). Lança ApiError em qualquer falha. */
 export async function apiFetch<T = undefined>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, csrfToken, redirectOnExpired = true, timeoutMs = API_TIMEOUT_MS, keepalive = false, headers: extra = {} } = options;
+  const { method = 'GET', body, csrfToken, redirectOnExpired = true, timeoutMs = API_TIMEOUT_MS, keepalive = false, headers: extra = {}, responseType = 'json' } = options;
   const headers: Record<string, string> = { ...extra };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (csrfToken) headers[CSRF_HEADER] = csrfToken;
@@ -92,6 +94,7 @@ export async function apiFetch<T = undefined>(path: string, options: ApiRequestO
 
   if (response.ok) {
     if (response.status === 204) return undefined as T;
+    if (responseType === 'text') return (await response.text()) as T;
     return (await response.json()) as T;
   }
 

@@ -157,6 +157,17 @@ export class VaultService {
     return this.status(sessionId);
   }
 
+  /**
+   * Confere de novo a senha do cofre, com ele já destrancado nesta sessão (exportação, V19). Conta no bloqueio global como qualquer tentativa: errar cinco
+   * vezes bloqueia o cofre. Não muda a chave nem a sessão; a DEK aberta para conferir é apagada na hora.
+   */
+  async confirmPassword(sessionId: string, password: string, action: string, origin: RequestOrigin): Promise<void> {
+    await this.requireDek(sessionId);
+    const dek = await this.attempt(action, origin, async (key) => unwrap(await this.derive(password, parseKdfParams(key.kdf)), key.dek_by_password, 'password'));
+    if (!dek) throw new DomainError('VAULT_UNLOCK_FAILED');
+    dek.fill(0);
+  }
+
   async newRecoveryKey(sessionId: string, password: string, origin: RequestOrigin): Promise<VaultRecoveryKeyResult> {
     let read: KeyRow | undefined;
     const dek = await this.attempt('vault.recovery_key', origin, async (key) => {

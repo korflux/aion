@@ -89,6 +89,8 @@ export function cardTitleOf(card: SystemCard): string {
       return 'Item do cofre';
     case 'vault_draft':
       return 'Item preparado para o cofre';
+    case 'vault_access_request':
+      return 'Pedido de acesso ao cofre';
     default:
       return 'Atualização do sistema';
   }
