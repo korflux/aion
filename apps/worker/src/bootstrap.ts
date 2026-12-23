@@ -1,5 +1,5 @@
 // Sequência de subida do worker: configuração -> banco disponível -> schema migrado pela API -> fila (pg-boss) -> motor de
-// execução dos bots -> agendador das rotinas -> limpeza e compactação frias das conversas -> despachante dos pushes.
+// execução dos bots -> agendador das rotinas -> limpeza e compactação frias das conversas -> proatividade -> despachante dos pushes.
 //
 // Menor privilégio: o worker não recebe a credencial do dono. Desde a T6 ele executa os bots, então recebe a chave mestra
 // (para decifrar a chave do provedor guardada no banco) e os destinos de saída fixos, os mesmos da API. Desde a T10 ele também
@@ -12,7 +12,9 @@ import {
   DocService,
   MemoryService,
   ModelService,
+  NewsReader,
   createProviderRouter,
+  ProactivityLoop,
   PushDispatcher,
   PythonSandboxClient,
   RoutineScheduler,
@@ -32,6 +34,7 @@ import {
   startMemoryRetention,
   startWorkerQueue,
   assertUtf8Database,
+  WebToolSource,
   waitForDatabase,
   waitForSchema,
   type ColdMaintenanceConfig,
@@ -39,6 +42,7 @@ import {
   type LogDestination,
   type Logger,
   type PgBoss,
+  type ProactivityLoopConfig,
   type PushDispatcherConfig,
   type RoutineSchedulerConfig,
   type RunEngineConfig,
@@ -54,6 +58,8 @@ export interface WorkerRuntime {
   /** Limpeza e compactação frias (phase 11, T7 e T8): mascara os resultados antigos das conversas que esfriaram e enfileira a compactação das que continuam pesadas. */
   coldMaintenance: ColdMaintenance;
   pushDispatcher: PushDispatcher;
+  /** Acompanhamentos dos agentes: na hora marcada, decide falar ou calar. */
+  proactivity: ProactivityLoop;
   logger: Logger;
   /** Para de iniciar execuções, devolve as em andamento para outro worker retomar e fecha as conexões. */
   close(): Promise<void>;
@@ -69,13 +75,15 @@ export interface StartWorkerOptions {
   coldConfig?: Partial<ColdMaintenanceConfig>;
   /** Tempos do despachante de push (idem). */
   pushConfig?: Partial<PushDispatcherConfig>;
+  /** Tempos do laço da proatividade (idem). */
+  proactivityConfig?: Partial<ProactivityLoopConfig>;
   /** Quanto esperar a API migrar o banco. */
   schemaTimeoutMs?: number;
 }
 
 export async function startWorker(
   env: Env,
-  { logDestination, engineConfig, schedulerConfig, coldConfig, pushConfig, schemaTimeoutMs }: StartWorkerOptions = {},
+  { logDestination, engineConfig, schedulerConfig, coldConfig, pushConfig, proactivityConfig, schemaTimeoutMs }: StartWorkerOptions = {},
 ): Promise<WorkerRuntime> {
   const config = loadWorkerConfig(env);
   const logger = createLogger({ level: config.logLevel, name: 'worker', destination: logDestination });
@@ -148,6 +156,17 @@ export async function startWorker(
   // quem executa é o motor acima (este laço só enfileira) e que não aparece ao dono (sem cartão, push nem bolinha, e fora do estado do bot na lista).
   const coldMaintenance = new ColdMaintenance({ pool, logger, config: coldConfig });
   coldMaintenance.start();
+  // Proatividade: com a chave desligada, cada ciclo é uma leitura das preferências. Chama o modelo por conta própria, dentro dos tetos do dia.
+  const proactivity = new ProactivityLoop({
+    pool,
+    provider,
+    credentials,
+    logger,
+    config: proactivityConfig,
+    news: new NewsReader({ pool, credentials, connector, logger, now: () => new Date() }),
+    web: new WebToolSource({ pool, credentials, parallel: webSearch, logger }),
+  });
+  proactivity.start();
   // Push (T10): lê a caixa de saída que o executor e as aprovações alimentam e envia os avisos pelo FCM. Sem a conta de serviço
   // configurada, o despachante só descarta os avisos (com um aviso no log) em vez de deixá-los acumular.
   const fcm = config.fcmServiceAccount
@@ -167,9 +186,11 @@ export async function startWorker(
     scheduler,
     coldMaintenance,
     pushDispatcher,
+    proactivity,
     logger,
     async close() {
       await pushDispatcher.stop();
+      await proactivity.stop();
       await coldMaintenance.stop();
       await scheduler.stop();
       await engine.stop();

@@ -2,6 +2,7 @@
 
 // Preferências do dono compartilhadas pelo shell: trocar de conversa reutiliza a mesma leitura,
 // e salvar o idioma atualiza imediatamente o próximo ditado, sem cache persistente no navegador.
+import { browserTimeZone } from '@/lib/format';
 import type { AppSettings } from '@aion/shared';
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { apiErrorMessage } from '@/lib/api-client';
@@ -34,4 +35,10 @@ export function useAppSettings() {
   const context = useContext(SettingsContext);
   if (context === null) throw new Error('SettingsProvider ausente.');
   return context;
+}
+
+/** Fuso do dono para as datas da tela; enquanto as preferências não chegam, o do navegador. */
+export function useOwnerTimeZone(): string {
+  const { load } = useAppSettings();
+  return load.status === 'ready' ? load.saved.timeZone : (browserTimeZone() ?? 'UTC');
 }

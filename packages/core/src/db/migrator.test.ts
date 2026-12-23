@@ -351,6 +351,26 @@ describe('migrations', () => {
     expect((await pool.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE table_name = 'app_settings' AND column_name LIKE 'vault_%'")).rows[0]).toEqual({ n: 0 });
   });
 
+  it('0060 acrescenta a proatividade sem escolher pelo dono, e o rollback tira só o que criou, repete sem erro e reaplica', async () => {
+    const pool = await freshPool();
+    await migrateTestDatabase(pool);
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0060_proactivity')!;
+    const columns = async () => (await pool.query("SELECT count(*)::int AS n FROM information_schema.columns WHERE column_name LIKE 'proactivity_%'")).rows[0];
+    expect((await pool.query('SELECT proactivity_enabled AS enabled, proactivity_level AS level, proactivity_email AS email, proactivity_calendar AS calendar FROM app_settings')).rows).toEqual([{ enabled: null, level: 5, email: false, calendar: false }]);
+    expect(await columns()).toEqual({ n: 6 });
+    const bot = (await pool.query<{ id: string }>("INSERT INTO bots (name, name_key, color, created_at, updated_at) VALUES ('Lia', 'lia', '#60A5FA', now(), now()) RETURNING id")).rows[0]!.id;
+    await pool.query("INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'consulta', now())", [bot]);
+    await expect(pool.query('UPDATE app_settings SET proactivity_level = 0')).rejects.toThrow(/check constraint/); // o 0 da tela é a chave desligada
+    await expect(pool.query("UPDATE proactive_followups SET status = 'done'")).rejects.toThrow(/check constraint/); // resolvido exige a hora
+    await pool.query(migration.rollback);
+    await pool.query(migration.rollback);
+    expect(await columns()).toEqual({ n: 0 });
+    expect((await pool.query("SELECT to_regclass('proactive_followups') AS followups, to_regclass('proactive_decisions') AS decisions, to_regclass('proactive_cursors') AS cursors")).rows).toEqual([{ followups: null, decisions: null, cursors: null }]);
+    expect((await pool.query('SELECT count(*)::int AS n FROM bots')).rows).toEqual([{ n: 1 }]);
+    await pool.query(migration.up);
+    expect(await columns()).toEqual({ n: 6 });
+  });
+
   it('todas têm plano de rollback executável que devolve o banco ao vazio, e o up pode rodar de novo depois', async () => {
     const pool = await freshPool();
     await migrateTestDatabase(pool);

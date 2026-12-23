@@ -479,7 +479,7 @@ summary {
 /*
  * Barra de ações da mensagem (conversation/message-actions.tsx; phase 4, design "Revelação"). Sem hover real (toque) ela fica sempre visível,
  * por isso a regra só existe com ponteiro fino: aí a barra some por opacidade e volta ao passar o mouse sobre a mensagem (`.message-group`, a
- * bolha com a barra) ou com foco dentro dela, em 150 ms; `data-pinned` (a da última resposta) não esconde. Só opacidade: o espaço fica
+ * bolha com a barra) ou com foco dentro dela (ou com o menu dela aberto), em 150 ms; `data-pinned` (a da última resposta) não esconde. Só opacidade: o espaço fica
  * reservado e nada se desloca. Fora de @layer, como as demais regras da conversa.
  */
 @media (hover: hover) and (pointer: fine) {
@@ -490,7 +490,8 @@ summary {
     opacity: 0;
   }
   .message-group:hover .message-actions,
-  .message-group:focus-within .message-actions {
+  .message-group:focus-within .message-actions,
+  .message-actions:has([aria-expanded='true']) {
     opacity: 1;
   }
 }
@@ -603,4 +604,53 @@ summary {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/*
+ * Controle do nível da proatividade (components/proactivity/proactivity-settings.tsx): polegar de 22 px com alvo de 36. O trilho de 4 px é desenhado por
+ * trás, em dois blocos lisos (sem degradê, UI-06), e o do navegador fica transparente. O anel de foco fica no polegar, que é o que se move.
+ */
+.level-range {
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 36px;
+  background: none;
+  cursor: pointer;
+}
+.level-range:focus-visible {
+  outline: none;
+}
+.level-range::-webkit-slider-runnable-track {
+  height: 4px;
+  background: none;
+}
+.level-range::-moz-range-track {
+  height: 4px;
+  background: none;
+}
+.level-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 0 0 4px var(--bg-surface);
+}
+.level-range::-moz-range-thumb {
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 0 0 4px var(--bg-surface);
+}
+.level-range:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+.level-range:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
 }

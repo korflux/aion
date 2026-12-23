@@ -1,4 +1,4 @@
-// Prova de que as 8 seções do modal de Configurações e os redirecionamentos das rotas antigas formam um conjunto consistente: ids únicos na ordem do design, a
+// Prova de que as 9 seções do modal de Configurações e os redirecionamentos das rotas antigas formam um conjunto consistente: ids únicos na ordem do design, a
 // leitura de `?config=` (fechado, índice, seção), os endereços que abrem e fecham o modal preservando os outros parâmetros (o agente aberto só na seção Agentes e a
 // conexão aberta só em Conexões; o Cofre saiu para a página `/cofre`, V16 do plano do cofre),
 // e cada rota antiga de `/configuracoes/*` (e o editor antigo do agente) levando, de forma permanente, a uma seção que existe. O 308 em si (status e query string) é provado no E2E contra o servidor de produção.
@@ -7,10 +7,11 @@ import config from '../../../next.config';
 import { SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, connectionOf, settingsHref, settingsSectionOf, withoutSettings } from './settings-sections';
 
 describe('seções de Configurações', () => {
-  it('são 8, com id único e a ordem do design (o Cofre saiu para a página própria, V16)', () => {
+  it('são 9, com id único e a ordem do design (o Cofre saiu para a página própria, V16)', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.label)).toEqual([
       'Geral',
       'Agentes',
+      'Proatividade',
       'Conexões',
       'Permissões',
       'Regras globais',

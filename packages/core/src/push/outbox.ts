@@ -24,3 +24,11 @@ export async function enqueuePushEvent(tx: Queryable, kind: PushEventKind, runId
     [kind, runId, at],
   );
 }
+
+/** Aviso da mensagem que o agente começou sozinho (proatividade): não há execução, então o evento leva o agente e a própria mensagem. O tipo é o da resposta comum. */
+export async function enqueueProactivePush(tx: Queryable, { botId, messageId, at }: { botId: string; messageId: string; at: Date }): Promise<void> {
+  await tx.query(
+    `INSERT INTO push_events (kind, bot_id, message_id, created_at) SELECT 'run_completed', $1, $2, $3 WHERE EXISTS (SELECT 1 FROM push_devices)`,
+    [botId, messageId, at],
+  );
+}

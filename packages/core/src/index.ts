@@ -29,6 +29,7 @@ export * from './queue';
 export * from './routines';
 export * from './runs';
 export * from './settings';
+export * from './proactivity';
 export * from './tables';
 export * from './usage/cost-report';
 export * from './usage/monthly';

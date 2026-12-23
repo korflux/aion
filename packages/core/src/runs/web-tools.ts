@@ -312,11 +312,16 @@ export class WebToolSource {
     });
   }
 
+  /** Uma pesquisa pedida pela decisão da proatividade: o mesmo caminho, limites, log e moldura de `web_search`, sem execução. `decisionId` faz o papel do id da execução. */
+  async lookup(query: string, { decisionId, botId, signal }: { decisionId: string; botId: string; signal: AbortSignal }): Promise<string> {
+    return (await this.search(searchSchema.parse({ objective: query, queries: [query] }), { runId: decisionId, botId, signal })).result;
+  }
+
   /**
    * Executa `web_search`: pesquisa pela Parallel, limita o que volta (5 resultados, 1.000 caracteres por trecho, 6.000 no total) e devolve o texto marcado como
    * não confiável ao modelo e o detalhe (título e URL completa de cada resultado) à atividade. Falha do provedor sai como `ToolFailure` (ver `guarded`).
    */
-  private async search({ objective, queries }: z.output<typeof searchSchema>, context: ToolContext): Promise<ToolOutcome> {
+  private async search({ objective, queries }: z.output<typeof searchSchema>, context: Pick<ToolContext, 'signal' | 'runId' | 'botId'>): Promise<ToolOutcome> {
     const { parallel, credentials, logger } = this.options;
     const apiKey = await credentials.revealKey('web_search');
     const documents = await this.guarded(context.signal, () =>

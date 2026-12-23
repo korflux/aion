@@ -2,7 +2,7 @@
 // Separada do bootstrap (banco, migrations, listen) para que os testes usem `app.inject` sem abrir porta.
 import fastifyCookie from '@fastify/cookie';
 import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService, VaultAgentService, VaultItemService, VaultService } from '@aion/core';
-import { AttachmentService, ConnectorAccountService, DocService, BotService, PresenceService, TableService, UsageService, LibraryService } from '@aion/core';
+import { ProactivityFeedbackService, AttachmentService, ConnectorAccountService, DocService, FollowUpService, BotService, PresenceService, ProactivityService, TableService, UsageService, LibraryService } from '@aion/core';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { registerErrorHandling } from './plugins/error-handler';
@@ -19,6 +19,8 @@ import { docRoutes } from './routes/docs';
 import { healthRoutes } from './routes/health';
 import { memoryRoutes } from './routes/memory';
 import { usageRoutes } from './routes/usage';
+import { followUpRoutes } from './routes/follow-ups';
+import { proactivityRoutes } from './routes/proactivity';
 import { libraryRoutes } from './routes/library';
 import { modelRoutes } from './routes/models';
 import { pushRoutes } from './routes/push';
@@ -116,7 +118,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       await api.register(activityRoutes, { activities: options.activities });
       await api.register(memoryRoutes, { memory: options.memory });
       await api.register(routineRoutes, { routines: options.routines });
-      await api.register(settingsRoutes, { settings: options.settings, credentials: options.credentials, python: options.python ?? null });
+      await api.register(settingsRoutes, { settings: options.settings, proactivity: new ProactivityService({ pool: options.pool }), credentials: options.credentials, python: options.python ?? null });
+      await api.register(followUpRoutes, { followUps: new FollowUpService({ pool: options.pool }) });
+      await api.register(proactivityRoutes, { feedback: new ProactivityFeedbackService({ pool: options.pool }) });
       await api.register(pushRoutes, { push: options.push });
       await api.register(presenceRoutes, { presence: new PresenceService({ pool: options.pool }) });
       await api.register(usageRoutes, { usage: new UsageService({ pool: options.pool }) });

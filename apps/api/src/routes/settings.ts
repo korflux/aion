@@ -4,26 +4,28 @@
 // própria, `/settings/context`, com o mesmo contrato de borda estrita.
 // Python (phase 4, F11): `GET /settings/python` devolve só o estado do sandbox ("disponível", "não instalado" ou "indisponível agora").
 // Alma (A2): `/settings/soul-autolearn` lê e grava a chave do aprendizado automático, com corpo `{ enabled: boolean }`.
+// Proatividade: `/settings/proactivity` lê as preferências e o PUT grava só os campos enviados (ProactivityService).
 //
 // Segurança: nenhuma rota é pública, então o hook de segurança exige sessão válida e, no PUT, Origin e token CSRF. O corpo aceita só `language`,
 // `timeZone` e `ownerName` (campos extras recusados, 422 no envelope padrão); um fuso, idioma ou nome inválido (mais de 40 caracteres ou com caractere de
 // controle; os espaços das pontas saem) nunca chega ao banco. O nome é entrada do dono e não vai a log nem à auditoria (o corpo não é logado). O PUT da pesquisa na web aceita só
 // `{ enabled: boolean }`. A leitura da pesquisa na web traz o estado da chave só mascarado (a chave nunca sai do servidor; salvar e desconectar a
 // chave são as rotas de credenciais, tipo `web_search`, com o limite de validações compartilhado).
-import type { CredentialService, PythonSandboxClient, SettingsService } from '@aion/core';
-import { contextPreferencesViewSchema, contextPreferenceUpdateSchema, appSettingsSchema, pythonStatusSchema, soulAutolearnSchema, webSearchSettingsSchema, webSearchToggleSchema } from '@aion/shared';
+import type { CredentialService, ProactivityService, PythonSandboxClient, SettingsService } from '@aion/core';
+import { contextPreferencesViewSchema, contextPreferenceUpdateSchema, appSettingsSchema, proactivitySettingsSchema, proactivityUpdateSchema, pythonStatusSchema, soulAutolearnSchema, webSearchSettingsSchema, webSearchToggleSchema } from '@aion/shared';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
 import { originOf } from './origin';
 
 export interface SettingsRoutesOptions {
   settings: SettingsService;
+  proactivity: ProactivityService;
   /** Só lê o estado mascarado da chave da pesquisa na web para a tela (`statusOf`). */
   credentials: CredentialService;
   /** Conferência de saúde do sandbox (phase 4, F11); nulo sem a configuração do sandbox. */
   python: Pick<PythonSandboxClient, 'health'> | null;
 }
 
-export const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = async (app, { settings, credentials, python }) => {
+export const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = async (app, { settings, proactivity, credentials, python }) => {
   app.get('/settings', { schema: { response: { 200: appSettingsSchema } } }, async () => settings.read());
 
   app.put('/settings', { schema: { body: appSettingsSchema, response: { 200: appSettingsSchema } } }, async (request) =>
@@ -53,6 +55,12 @@ export const settingsRoutes: FastifyPluginAsyncZod<SettingsRoutesOptions> = asyn
   app.put('/settings/soul-autolearn', { bodyLimit: 1024, schema: { body: soulAutolearnSchema, response: { 200: soulAutolearnSchema } } }, async (request) => ({
     enabled: await settings.setSoulAutolearn(request.body.enabled, originOf(request)),
   }));
+
+  // Proatividade: a escolha, o nível, o silêncio e as fontes. O PUT aceita só os campos que mudaram e devolve o estado completo; desligar cancela os acompanhamentos.
+  app.get('/settings/proactivity', { schema: { response: { 200: proactivitySettingsSchema } } }, async () => proactivity.read());
+  app.put('/settings/proactivity', { bodyLimit: 1024, schema: { body: proactivityUpdateSchema, response: { 200: proactivitySettingsSchema } } }, async (request) =>
+    proactivity.update(request.body, originOf(request)),
+  );
 
   // Python (phase 4, F11): o estado vem da conferência de saúde feita AQUI, no servidor, com o token e prazo de 3 s; o navegador nunca fala com o
   // sandbox nem recebe o endereço ou o token. Sem a configuração, "não instalado" sem nenhuma chamada.

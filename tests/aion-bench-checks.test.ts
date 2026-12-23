@@ -13,7 +13,8 @@ import {
 } from './support/aion-bench';
 import { BENCH_CASES, OPTIMIZATION_CASES, connectorAccountChecks, fenceLanguages } from './support/aion-bench-cases';
 import { ORIGIN } from '../packages/core/src/runs/test-support';
-import { DEFAULT_MOST_USED, TOOL_TREE } from '../packages/core/src/runs/tool-discovery';
+import { DEFAULT_WITHOUT_PROACTIVITY } from '../packages/core/src/runs/test-support';
+import { TOOL_TREE } from '../packages/core/src/runs/tool-discovery';
 import { offlineEnv, offlineSandbox, options, useOfflineSandbox } from './support/aion-bench-offline';
 
 useOfflineSandbox();
@@ -348,11 +349,11 @@ describe('catálogo e relatório (A38)', () => {
     // Bot (phase 15, passo 11): a lista fixa é as cinco portas (abrir_grupo, use_tool, read_activity e as duas do conector, que o bot do banco tem liberadas) mais as mais usadas; o catálogo cheio é a soma das
     // definições do registry (a árvore inteira, mais as duas portas de exposição), obtida abrindo os galhos: a lista fixa não cresce.
     expect(catalog.bot.ports.count).toBe(5);
-    expect(catalog.bot.core.count).toBe(DEFAULT_MOST_USED.length);
+    expect(catalog.bot.core.count).toBe(DEFAULT_WITHOUT_PROACTIVITY.length);
     expect(catalog.bot.core.count + catalog.bot.ports.count).toBe(catalog.bot.initial.count);
     expect(catalog.bot.initial.bytes).toBeGreaterThan(10_000);
-    // O pedido de acesso ao cofre só existe para o agente SEM acesso; o do catálogo tem acesso, então ele fica de fora (`VaultToolSource.load`).
-    expect(catalog.bot.full.count).toBe(TOOL_TREE.flatMap((group) => group.tools).filter((name) => name !== VAULT_REQUEST_ACCESS_TOOL).length + 2);
+    // Os acompanhamentos só existem com a proatividade ligada, e o banco nasce sem resposta. O pedido de acesso ao cofre só existe para o agente SEM acesso; o do catálogo tem acesso, então ele fica de fora (`VaultToolSource.load`).
+    expect(catalog.bot.full.count).toBe(TOOL_TREE.filter((group) => group.path !== 'ferramentas/acompanhamentos').flatMap((group) => group.tools).filter((name) => name !== VAULT_REQUEST_ACCESS_TOOL).length + 2);
     expect(catalog.bot.full.bytes).toBeGreaterThan(catalog.bot.initial.bytes);
     expect(catalog.bot.systemChars).toBeGreaterThan(1_000);
   }, 120_000);

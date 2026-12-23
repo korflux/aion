@@ -19,6 +19,7 @@ export * from './models';
 export * from './push';
 export * from './routines';
 export * from './settings';
+export * from './proactivity';
 export * from './presence';
 export * from './totp';
 export * from './attachments';

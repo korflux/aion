@@ -2,7 +2,7 @@
 
 // As quatro abas do perfil do agente (`profile-panel.tsx`), cada uma lida só quando é aberta e sem nada novo no servidor além das rotas do passo 4:
 //  - Tarefas: as tarefas programadas do agente (o store de rotinas, recortado pelo agente) e o feed "Hoje" (A8): as execuções do agente desde a meia-noite no fuso
-//    do dono, relidas quando o estado do agente muda.
+//    do dono, relidas quando o estado do agente muda. Entre os dois, "Acompanhando": os assuntos a que o agente vai voltar sozinho, com Cancelar.
 //  - Aprovações: as pendentes do agente com "Permitir uma vez" e "Negar" (a mesma rota do cartão da conversa) e o histórico das resolvidas (A7), paginado.
 //  - Biblioteca: os itens mais recentes da Biblioteca do agente; doc e tabela abrem no painel de artefato da conversa (ou na página própria, no celular).
 //  - Alma: os cartões da Alma e da memória e "Aprendeu recentemente" (A3), as últimas versões da Alma gravadas pelo próprio agente; a mais recente, se ainda é a
@@ -17,24 +17,27 @@ import {
   type ApprovalHistoryItem,
   type Bot,
   type BotSummary,
+  type FollowUpList,
   type LibraryItem,
   type MemoryView,
   type RecentActivity,
 } from '@aion/shared';
-import { CalendarClock, Check, ChevronRight, FileText, Image as ImageIcon, Layers, Paperclip, Plus, Table2, X } from 'lucide-react';
+import { CalendarClock, Check, ChevronRight, Clock, FileText, Image as ImageIcon, Layers, Paperclip, Plus, Table2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { conversationHref, originLabel } from '@/components/activities/activities-state';
 import { PendingApprovalItem } from '@/components/approvals/pending-approval-item';
 import { fetchMemory } from '@/components/memory/memory-api';
 import { useRoutines } from '@/components/routines/routines-store';
-import { useAppSettings } from '@/components/settings/settings-provider';
+import { useOwnerTimeZone } from '@/components/settings/settings-provider';
 import { Button, FLOATING_BUTTON_MOBILE } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
-import { browserTimeZone, formatNextRun, formatRelativeTime, formatTimeInZone, startOfDayInZone } from '@/lib/format';
-import { fetchAgentActivities, fetchApprovalHistory, fetchLibrary, fetchSoulAutolearn } from './agent-api';
+import { formatNextRun, formatRelativeTime, formatTimeInZone, startOfDayInZone } from '@/lib/format';
+import { cancelFollowUp, fetchAgentActivities, fetchApprovalHistory, fetchFollowUps, fetchLibrary, fetchSoulAutolearn } from './agent-api';
 import { SoulLearnings } from './soul-learnings';
+import { toast } from 'sonner';
+import { useSession } from '@/lib/session-context';
 import { useSettingsHref } from '@/components/settings/use-settings-href';
 
 export type ProfileTab = 'tarefas' | 'aprovacoes' | 'biblioteca' | 'alma';
@@ -57,12 +60,6 @@ function useLoad<T>(fetcher: () => Promise<T>, refreshKey?: string): { load: Loa
   return { load, reload };
 }
 
-/** Fuso do dono para as datas do perfil; enquanto as preferências não chegam, o do navegador. */
-function useOwnerTimeZone(): string {
-  const { load } = useAppSettings();
-  return load.status === 'ready' ? load.saved.timeZone : (browserTimeZone() ?? 'UTC');
-}
-
 function SectionTitle({ children, aside }: { children: ReactNode; aside?: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-2">
@@ -80,7 +77,7 @@ function LoadState({ load, label }: { load: Load<unknown>; label: string }) {
 }
 
 /** Linha de lista do perfil: ícone, título, uma linha de detalhe e, quando leva a outra tela, o link e a seta. */
-function Row({ icon, title, detail, href, children }: { icon: ReactNode; title: string; detail?: ReactNode; href?: string; children?: ReactNode }) {
+function Row({ icon, title, detail, href, end, children }: { icon: ReactNode; title: string; detail?: ReactNode; href?: string; end?: ReactNode; children?: ReactNode }) {
   const body = (
     <>
       <span aria-hidden className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-surface text-muted">
@@ -93,6 +90,7 @@ function Row({ icon, title, detail, href, children }: { icon: ReactNode; title: 
         {detail ? <span className="text-xs text-muted">{detail}</span> : null}
         {children}
       </span>
+      {end}
       {href ? <ChevronRight aria-hidden className="mt-1.5 size-4 shrink-0 text-muted" strokeWidth={1.5} /> : null}
     </>
   );
@@ -165,6 +163,8 @@ function TasksPane({ bot, runState }: { bot: Bot; runState: BotSummary['runState
         </Button>
       </section>
 
+      <FollowUps bot={bot} runState={runState} timeZone={timeZone} />
+
       <section aria-labelledby="perfil-hoje" className="flex flex-col gap-1">
         <SectionTitle>
           <span id="perfil-hoje">Hoje</span>
@@ -183,6 +183,59 @@ function TasksPane({ bot, runState }: { bot: Bot; runState: BotSummary['runState
         ) : null}
       </section>
     </>
+  );
+}
+
+/** O que o agente anotou para retomar por conta própria. Relê quando o estado do agente muda (ele anota e volta ao assunto durante o trabalho). */
+function FollowUps({ bot, runState, timeZone }: { bot: Bot; runState: BotSummary['runState']; timeZone: string }) {
+  const { csrfToken } = useSession();
+  const fetcher = useCallback(() => fetchFollowUps(bot.id), [bot.id]);
+  const { load } = useLoad(fetcher, runState);
+  const [changed, setChanged] = useState<{ from: FollowUpList; to: FollowUpList } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // A lista devolvida pelo cancelamento vale até a próxima leitura.
+  const items = load.status !== 'ready' ? [] : changed?.from === load.data ? changed.to.items : load.data.items;
+
+  async function cancel(id: string) {
+    if (busy || load.status !== 'ready') return;
+    setBusy(true);
+    try {
+      setChanged({ from: load.data, to: await cancelFollowUp(bot.id, id, csrfToken) });
+      toast('Acompanhamento cancelado');
+    } catch (error) {
+      toast.error(apiErrorMessage(error), { duration: Infinity });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="perfil-acompanhando" className="flex flex-col gap-1">
+      <SectionTitle>
+        <span id="perfil-acompanhando">Acompanhando</span>
+      </SectionTitle>
+      <LoadState load={load} label="os acompanhamentos" />
+      {items.length > 0 ? (
+        <ul className="-mx-2 flex flex-col">
+          {items.map((item) => (
+            <Row
+              key={item.id}
+              icon={<Clock className="size-4" strokeWidth={1.5} />}
+              title={item.subject}
+              detail={formatNextRun(item.dueAt, timeZone)}
+              end={
+                <Button variant="ghost" size="sm" disabled={busy} aria-label={`Cancelar acompanhamento: ${item.subject}`} onClick={() => void cancel(item.id)}>
+                  Cancelar
+                </Button>
+              }
+            />
+          ))}
+        </ul>
+      ) : load.status === 'ready' ? (
+        <p className="text-sm text-muted">Nada por enquanto.</p>
+      ) : null}
+      <p className="text-xs text-muted">{bot.name} anota por conta própria quando você conta algo que tem continuação, se a proatividade estiver ligada.</p>
+    </section>
   );
 }
 

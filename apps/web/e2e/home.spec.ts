@@ -437,10 +437,10 @@ test('Início com dados em 1280 e 375 px: Faísca, saudação, pergunta e campo 
   await expect(page).toHaveURL('/?config=');
   const settings = page.getByRole('dialog', { name: 'Ajustes' });
   await expect(settings).toBeVisible();
-  // As 8 seções em três blocos (passo 7 do plano do celular): o app e os agentes, as regras e os avisos, a conta e os dados.
+  // As 9 seções em três blocos (passo 7 do plano do celular): o app e os agentes, as regras e os avisos, a conta e os dados.
   const blocks = settings.getByRole('list');
   await expect(blocks).toHaveCount(3);
-  await expect(blocks.nth(0).getByRole('link')).toHaveText([/^Geral/, /^Agentes/, /^Conexões/]);
+  await expect(blocks.nth(0).getByRole('link')).toHaveText([/^Geral/, /^Agentes/, /^Proatividade/, /^Conexões/]);
   await expect(blocks.nth(1).getByRole('link')).toHaveText([/^Permissões/, /^Regras globais/, /^Notificações/]);
   await expect(blocks.nth(2).getByRole('link')).toHaveText([/^Atividade e armazenamento/, /^Conta e segurança/]);
   await expectNoA11yViolations(page);

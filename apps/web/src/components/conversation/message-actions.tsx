@@ -10,6 +10,7 @@
 // (phase 18, A16) a da mensagem do dono fica sempre visível e a da resposta só aparece se for a última (`pinned`) ou depois de o dono tocar nela (`open`,
 // controlado por `thread.tsx`); a das outras respostas some sem reservar espaço.
 import { Check, Copy } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { modelFullName } from '@/components/models/model-label';
 import { useModelEntry } from '@/components/models/use-models';
 import { Button } from '@/components/ui/button';
@@ -28,6 +29,8 @@ export interface MessageActionsProps {
   pinned?: boolean;
   /** Barra da resposta aberta por toque (celular): só a última resposta a mostra por padrão, e a dona do toque aparece (phase 18, A16). */
   open?: boolean;
+  /** O que vem depois de Copiar: o "⋯" da mensagem que o agente começou (`ProactiveMessageMenu`). */
+  extra?: ReactNode;
 }
 
 /**
@@ -43,8 +46,8 @@ function ModelName({ model }: { model: string }) {
   );
 }
 
-/** A linha de ações: Copiar e o modelo truncado, que encolhe até sumir antes do botão. */
-export function MessageActions({ text, align, model = null, pinned = false, open = false }: MessageActionsProps) {
+/** A linha de ações: Copiar, o que a mensagem tiver a mais e o modelo truncado, que encolhe até sumir antes do botão. */
+export function MessageActions({ text, align, model = null, pinned = false, open = false, extra }: MessageActionsProps) {
   const { copied, copy } = useCopy();
   const label = copied ? 'Copiado' : 'Copiar';
   return (
@@ -63,6 +66,7 @@ export function MessageActions({ text, align, model = null, pinned = false, open
         </TooltipTrigger>
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
+      {extra}
       {model ? <ModelName model={model} /> : null}
       <span role="status" className="sr-only">
         {copied ? 'Mensagem copiada' : ''}

@@ -1,6 +1,6 @@
-// Chamadas da web à API das preferências gerais: idioma das respostas dos bots e fuso horário (T28), a pesquisa na web (phase 1, T8) e o estado do
-// Python (phase 4, F11). Único lugar que conhece /api/settings. A gravação leva o token CSRF da sessão e o servidor devolve o estado como ficou.
-import type { AppSettings, PythonStatus, WebSearchSettings, ContextPreferencesView, ContextPreferenceUpdate } from '@aion/shared';
+// Chamadas da web à API das preferências gerais: idioma das respostas dos bots e fuso horário (T28), a pesquisa na web (phase 1, T8), o estado do
+// Python (phase 4, F11) e a proatividade. Único lugar que conhece /api/settings. A gravação leva o token CSRF da sessão e o servidor devolve o estado como ficou.
+import type { AppSettings, ProactiveDecisionList, ProactiveLess, ProactivitySettings, ProactivityUpdate, PythonStatus, WebSearchSettings, ContextPreferencesView, ContextPreferenceUpdate } from '@aion/shared';
 import { apiFetch } from '@/lib/api-client';
 
 export const fetchAppSettings = (): Promise<AppSettings> => apiFetch<AppSettings>('/api/settings');
@@ -22,6 +22,20 @@ export const fetchWebSearchSettings = (): Promise<WebSearchSettings> => apiFetch
 /** Liga ou desliga a pesquisa na web; vale a partir da próxima execução. Salvar, substituir e desconectar a chave são as chamadas de `credentials-api`. */
 export const saveWebSearchEnabled = (enabled: boolean, csrfToken: string): Promise<WebSearchSettings> =>
   apiFetch<WebSearchSettings>('/api/settings/web-search', { method: 'PUT', body: { enabled }, csrfToken });
+
+/** As preferências da proatividade; `enabled` nulo = o dono ainda não respondeu à pergunta do Início. */
+export const fetchProactivity = (): Promise<ProactivitySettings> => apiFetch('/api/settings/proactivity');
+
+/** Grava só os campos informados; o servidor devolve o conjunto como ficou. */
+export const saveProactivity = (patch: ProactivityUpdate, csrfToken: string): Promise<ProactivitySettings> =>
+  apiFetch('/api/settings/proactivity', { method: 'PUT', body: patch, csrfToken });
+
+/** As últimas vezes em que um agente falou ou preferiu calar, da mais nova para a mais antiga. */
+export const fetchProactiveDecisions = (): Promise<ProactiveDecisionList> => apiFetch('/api/proactivity/decisions');
+
+/** Liga ou desfaz "Menos mensagens assim" numa mensagem que o agente começou. */
+export const setProactiveLess = (botId: string, messageId: string, less: boolean, csrfToken: string): Promise<ProactiveLess> =>
+  apiFetch(`/api/bots/${botId}/proactive-messages/${messageId}/less`, { method: 'PUT', body: { less }, csrfToken });
 
 /** Estado do Python (disponível, não instalado ou indisponível agora), conferido pelo servidor a cada leitura; o endereço e o token do sandbox nunca vêm. */
 export const fetchPythonStatus = (): Promise<PythonStatus> => apiFetch<PythonStatus>('/api/settings/python');

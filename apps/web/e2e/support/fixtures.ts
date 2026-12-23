@@ -277,6 +277,7 @@ export const editorUrl = (id: string): string => `/bots/${id}?config=agentes&age
 export const SETTINGS_LABELS = {
   geral: 'Geral',
   agentes: 'Agentes',
+  proatividade: 'Proatividade',
   conexoes: 'Conexões',
   permissoes: 'Permissões',
   regras: 'Regras globais',

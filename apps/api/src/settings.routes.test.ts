@@ -26,7 +26,7 @@ afterAll(async () => {
 });
 
 /** Chamada autenticada por padrão (cookie, Origin e token CSRF). */
-async function call(method: 'GET' | 'PUT', payload?: unknown, headers: Record<string, string> = {}, url = '/api/settings') {
+async function call(method: 'GET' | 'PUT' | 'POST', payload?: unknown, headers: Record<string, string> = {}, url = '/api/settings') {
   return api.app.inject({
     method,
     url,
@@ -269,5 +269,74 @@ describe('GET e PUT /api/settings/web-search', () => {
     );
     expect(audit.rows.map((row) => row.details)).toEqual([{ enabled: false }, { enabled: true }, { enabled: false }, { enabled: true }]);
     expect(audit.rows.every((row) => row.actor === 'owner' && row.ip === CLIENT_IP)).toBe(true);
+  });
+});
+
+describe('proatividade em /api/settings/proactivity', () => {
+  const PATH = '/api/settings/proactivity';
+  const defaults = { enabled: null, level: 5, quietFrom: '22:00', quietTo: '08:00', email: false, calendar: false };
+
+  it('exige sessão na leitura e na gravação, e Origin e CSRF no PUT', async () => {
+    for (const method of ['GET', 'PUT'] as const) expect((await api.app.inject({ method, url: PATH, headers: { origin: ORIGIN } })).statusCode).toBe(401);
+    expect((await call('PUT', { enabled: true }, { 'x-csrf-token': '' }, PATH)).statusCode).toBe(403);
+    expect((await call('PUT', { enabled: true }, { origin: 'https://evil.example' }, PATH)).statusCode).toBe(403);
+    expect(json(await call('GET', undefined, {}, PATH))).toEqual(defaults);
+  });
+
+  it('corpo estrito: vazio, campo extra, nível fora de 1 a 10, hora inválida e silêncio sem duração são 422 e nada é gravado', async () => {
+    for (const bad of [{}, { enabled: null }, { enabled: true, extra: 1 }, { level: 0 }, { level: 11 }, { quietTo: '8h' }, { quietTo: '22:00' }]) {
+      const response = await call('PUT', bad, {}, PATH);
+      expect([JSON.stringify(bad), response.statusCode, json<{ code: string }>(response).code]).toEqual([JSON.stringify(bad), 422, 'VALIDATION_FAILED']);
+    }
+    expect(json(await call('GET', undefined, {}, PATH))).toEqual(defaults);
+  });
+
+  it('grava só o campo enviado, devolve o estado completo e audita de onde veio', async () => {
+    expect(json(await call('PUT', { enabled: true }, {}, PATH))).toEqual({ ...defaults, enabled: true });
+    expect(json(await call('PUT', { level: 6 }, {}, PATH))).toEqual({ ...defaults, enabled: true, level: 6 });
+    expect(json(await call('GET', undefined, {}, PATH))).toEqual({ ...defaults, enabled: true, level: 6 });
+    const audit = await api.pool.query("SELECT actor, ip, details FROM audit_log WHERE action = 'settings.proactivity' ORDER BY id");
+    expect(audit.rows).toEqual([
+      { actor: 'owner', ip: CLIENT_IP, details: { enabled: true, cancelledFollowups: 0 } },
+      { actor: 'owner', ip: CLIENT_IP, details: { level: 6, cancelledFollowups: 0 } },
+    ]);
+  });
+
+  it('acompanhamentos do agente: lista os pendentes e cancela com sessão, Origin e CSRF; o de outro agente é 404', async () => {
+    const made = await call('POST', { color: '#60A5FA' }, {}, '/api/bots');
+    const botId = json<{ id: string }>(made).id;
+    const row = await api.pool.query<{ id: string }>("INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'Depois da consulta', now() + interval '1 day') RETURNING id", [botId]);
+    const id = row.rows[0]!.id;
+    const list = `/api/bots/${botId}/follow-ups`;
+    expect((await api.app.inject({ method: 'GET', url: list })).statusCode).toBe(401);
+    expect(json(await call('GET', undefined, {}, list))).toMatchObject({ items: [{ id, subject: 'Depois da consulta' }] });
+    expect((await call('POST', undefined, { 'x-csrf-token': '' }, `${list}/${id}/cancel`)).statusCode).toBe(403);
+    expect((await call('POST', undefined, {}, `/api/bots/00000000-0000-4000-8000-000000000000/follow-ups/${id}/cancel`)).statusCode).toBe(404);
+    expect(json(await call('POST', undefined, {}, `${list}/${id}/cancel`))).toEqual({ items: [] });
+    const audit = await api.pool.query("SELECT target, details FROM audit_log WHERE action = 'proactivity.follow_up_cancel'");
+    expect(audit.rows).toEqual([{ target: id, details: { botId } }]);
+  });
+
+  it('últimas decisões e "Menos mensagens assim": sessão na leitura, Origin e CSRF na gravação, corpo estrito e mensagem de outro agente é 404', async () => {
+    const botId = json<{ id: string }>(await call('POST', { color: '#60A5FA' }, {}, '/api/bots')).id;
+    const made = await api.pool.query<{ id: string }>(
+      `INSERT INTO messages (conversation_id, role, kind, status, step, content, data, created_at) SELECT id, 'assistant', 'text', 'done', 0, 'Como foi?', '{"proactive":{"origin":"Depois da consulta"}}', now() FROM conversations WHERE bot_id = $1 RETURNING id::text AS id`,
+      [botId],
+    );
+    const messageId = made.rows[0]!.id;
+    await api.pool.query("INSERT INTO proactive_decisions (bot_id, message_id, source, outcome, reason, local_day, model, finished_at) VALUES ($1, $2, 'look', 'spoke', 'A consulta já terminou', '2026-12-21', 'anthropic/claude-haiku-5-5', now())", [botId, messageId]);
+    const list = '/api/proactivity/decisions';
+    expect((await api.app.inject({ method: 'GET', url: list })).statusCode).toBe(401);
+    expect(json(await call('GET', undefined, {}, list))).toMatchObject({ items: [{ bot: { id: botId }, outcome: 'spoke', reason: 'A consulta já terminou', messageId }] });
+
+    const less = `/api/bots/${botId}/proactive-messages/${messageId}/less`;
+    expect((await call('PUT', { less: true }, { 'x-csrf-token': '' }, less)).statusCode).toBe(403);
+    expect((await call('PUT', { less: true, extra: 1 }, {}, less)).statusCode).toBe(422);
+    expect((await call('PUT', { less: true }, {}, `/api/bots/00000000-0000-4000-8000-000000000000/proactive-messages/${messageId}/less`)).statusCode).toBe(404);
+    expect(json(await call('PUT', { less: true }, {}, less))).toEqual({ less: true });
+    const saved = () => api.pool.query("SELECT data FROM messages WHERE id = $1", [messageId]);
+    expect((await saved()).rows[0]).toEqual({ data: { proactive: { origin: 'Depois da consulta', less: true } } });
+    expect(json(await call('PUT', { less: false }, {}, less))).toEqual({ less: false });
+    expect((await saved()).rows[0]).toEqual({ data: { proactive: { origin: 'Depois da consulta' } } });
   });
 });

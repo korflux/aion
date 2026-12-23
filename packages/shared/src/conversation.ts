@@ -18,6 +18,7 @@ import { objectiveCardSchema } from './objectives';
 import { memoryCardSchema, soulCardSchema } from './memory';
 import { effortLevelSchema, modelIdSchema } from './models';
 import { routineChangeCardSchema, routineConfirmedCardSchema, routineEditedCardSchema, routineMissedCardSchema, routineProposalCardSchema, routineRefusedCardSchema, routineRunCardSchema } from './routines';
+import { followUpCardSchema } from './proactivity';
 import { vaultAccessRequestCardSchema, vaultDraftCardSchema, vaultItemCardSchema } from './vault';
 
 /** Tamanho máximo de uma mensagem do dono (spec F6). */
@@ -254,6 +255,8 @@ export const textMessageSchema = z.object({
   model: z.string().nullable().optional(),
   /** Só na mensagem do dono lida como complemento durante a execução (phase 4, F5): a tela mostra a legenda "complemento". */
   complement: z.boolean().optional(),
+  /** Só na mensagem que o agente começou sozinho (proatividade): a origem, mostrada em cima dela, e `less` se o dono pediu menos mensagens assim. */
+  proactive: z.object({ origin: z.string(), email: z.boolean().optional(), less: z.boolean().optional() }).optional(),
 });
 
 /**
@@ -316,6 +319,7 @@ export const systemCardSchema = z.discriminatedUnion('type', [
   vaultItemCardSchema,
   vaultDraftCardSchema,
   vaultAccessRequestCardSchema,
+  followUpCardSchema,
   /** O modelo da execução não chama ferramentas (selo "Sem ferramentas"): ela segue sem as ações do Composio (spec F8). */
   z.object({ type: z.literal('model_without_tools'), model: z.string() }),
 ]);

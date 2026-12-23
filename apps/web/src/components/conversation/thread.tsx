@@ -35,7 +35,7 @@
 // (`ArtifactCards`; o lugar e o agrupamento por execução, tipo e id são de `artifactsOf`). A linha é um link para a conversa com `?artefato=`, que abre o painel (`ConversationView`
 // monta o endereço, `artifactLinks` de `useArtifactPanel`, que também marca a linha do artefato aberto).
 import type { Bot, CardView, ComplementView, TextMessageView } from '@aion/shared';
-import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle, Paperclip, TriangleAlert } from 'lucide-react';
+import { ArrowDown, CalendarClock, Clock, CornerDownRight, LoaderCircle, Mail, Paperclip, TriangleAlert } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
 import { toast } from 'sonner';
 import { ArtifactCards, type ArtifactLinks } from '@/components/artifacts/artifact-card';
@@ -43,6 +43,8 @@ import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { readableNameColor } from '@/components/bots/bot-display';
+import { useOwnerTimeZone } from '@/components/settings/settings-provider';
+import { formatTimeInZone } from '@/lib/format';
 import { useGaze } from '@/components/mascot/use-gaze';
 import { cn } from '@/lib/cn';
 import { ActivityGroup } from './activity-block';
@@ -51,6 +53,7 @@ import { activeRunOf, compareIds, queuedRunsOf, type ConversationState } from '.
 import { AttachmentList, GeneratedFiles } from './attachment-list';
 import type { ConversationSource } from './conversation-api';
 import { Markdown } from './markdown';
+import { ProactiveMessageMenu } from '@/components/proactivity/proactive-message-menu';
 import { MessageActions } from './message-actions';
 import { OlderZone, type OlderPhase } from './older-zone';
 import type { FailedSend } from './use-conversation';
@@ -158,6 +161,19 @@ function PendingComplement({ complement, source, onCancel }: { complement: Compl
         </Button>
       </div>
     </div>
+  );
+}
+
+/** De onde veio a mensagem que o agente começou sozinho, e a que horas (P9). À parte para só ela depender do fuso do dono. */
+function ProactiveOrigin({ origin, email, at }: { origin: string; email?: boolean; at: string }) {
+  const timeZone = useOwnerTimeZone();
+  const Icon = email ? Mail : Clock;
+  return (
+    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
+      <Icon className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
+      <span className="min-w-0 truncate">{origin}</span>
+      <span className="shrink-0">· {formatTimeInZone(at, timeZone)}</span>
+    </p>
   );
 }
 
@@ -401,7 +417,17 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                     // Resposta do bot (UI-07): texto direto na coluna central, sem balão, sem borda e sem a Faísca ao lado; só a mensagem do dono é balão.
                     <div key={block.key} className="message-group" onClick={toggleBar(block.key)}>
                       <div id={`message-${block.key}`} className={cn('w-full max-w-full rounded-md', highlightId === block.key && 'outline-2 outline-focus')}>
-                        <Markdown>{block.message.content}</Markdown>
+                        {block.message.proactive ? (
+                          // Mensagem que o agente começou sozinho: a origem em cima diz por que ele falou, e a régua na cor dele a separa das respostas.
+                          <>
+                            <ProactiveOrigin origin={block.message.proactive.origin} email={block.message.proactive.email} at={block.message.createdAt} />
+                            <div className="border-l-2 pl-3" style={{ borderColor: bot.color }}>
+                              <Markdown>{block.message.content}</Markdown>
+                            </div>
+                          </>
+                        ) : (
+                          <Markdown>{block.message.content}</Markdown>
+                        )}
                         {block.message.incomplete ? <p className="mt-2 text-sm text-muted">Resposta incompleta: limite de saída atingido.</p> : null}
                       </div>
                       <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
@@ -413,6 +439,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                           model={block.message.model}
                           pinned={answerBars.pinned === block.key}
                           open={tappedBar === block.key}
+                          extra={block.message.proactive ? <ProactiveMessageMenu botId={bot.id} botName={bot.name} messageId={block.message.id} less={block.message.proactive.less === true} /> : undefined}
                         />
                       ) : null}
                     </div>

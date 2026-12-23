@@ -212,6 +212,14 @@ export class ComposioToolSource {
     }
   }
 
+  /** As contas ATIVAS de um app liberadas a este bot agora (a liberação lida do banco): a leitura das fontes da proatividade (`proactivity/news.ts`). Lança se o Composio está fora do ar. */
+  async liveAccounts(botId: string, appSlug: string): Promise<ConnectorAccountListing[]> {
+    const state = await this.state();
+    if (state === null) return [];
+    const visible = new Set((await this.visibleAccounts(state, botId)).map((account) => account.id));
+    return state.accounts.filter((account) => account.toolkitSlug === appSlug && visible.has(account.id));
+  }
+
   /**
    * As ações que a tela Aprovações lista antes do primeiro uso (T25): as "importantes" de cada app conectado (ou, sem nenhuma marcada, as primeiras
    * do app). O bot alcança TODAS as ações pela busca; a tela só pré-registra este conjunto para o dono definir regras de antemão. A regra de aprovação é por ação e vale para todas as contas

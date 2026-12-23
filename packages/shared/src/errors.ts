@@ -17,6 +17,10 @@ export const ERROR_CODES = {
   CONTEXT_EVIDENCE_UNAVAILABLE: { status: 503, message: 'Não foi possível confirmar as fontes do contexto desta etapa. O histórico foi preservado e a tarefa não foi concluída.' },
   CONTEXT_CONFLICT: { status: 409, message: 'O contexto mudou. Atualize os dados antes de compactar.' },
   CONTEXT_BUSY: { status: 409, message: 'A conversa tem trabalho ou aprovação pendente. Aguarde antes de compactar.' },
+  PROACTIVITY_DISABLED: { status: 409, message: 'A proatividade está desligada.' },
+  FOLLOW_UP_NOT_FOUND: { status: 404, message: 'Acompanhamento não encontrado ou já encerrado.' },
+  PROACTIVE_MESSAGE_NOT_FOUND: { status: 404, message: 'Mensagem não encontrada.' },
+  FOLLOW_UP_LIMIT: { status: 422, message: 'O agente já tem o máximo de acompanhamentos pendentes.' },
   // Tabelas: erros estáveis do serviço compartilhado, sem nomes ou conteúdo dos dados.
   TABLE_NOT_FOUND: { status: 404, message: 'Tabela ou registro não encontrado.' },
   // Phase 11 (TAB-03): o id curto de registro que o modelo copia de `table_query` coincide com mais de um registro da tabela (colisão fora do resultado ou registro criado

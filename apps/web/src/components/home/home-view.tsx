@@ -32,6 +32,7 @@ import { useNow } from '@/lib/use-now';
 import { HomeComposer } from './home-composer';
 import { countWorking, greetingText, momentSummary } from './home-state';
 import { ListGroup, SectionLabel } from '@/components/ui/list';
+import { ProactivityChoice } from '@/components/proactivity/proactivity-choice';
 
 /** A hidratação já aconteceu? Falso no servidor e no primeiro quadro do navegador, verdadeiro depois: o que depende de hora ou de fuso só é desenhado então. */
 function useHydrated(): boolean {
@@ -212,6 +213,8 @@ export function HomeView() {
           {bots.length > 0 ? <BotsSection bots={bots} /> : null}
         </div>
       </div>
+      {/* A pergunta da proatividade, até o dono responder: boas-vindas antes do primeiro agente, novidade para quem já usa. */}
+      {status === 'ready' ? <ProactivityChoice firstAccess={empty} /> : null}
     </div>
   );
 }

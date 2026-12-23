@@ -1,6 +1,6 @@
 // Prova OFFLINE do banco de testes com modelo real (phase 15, passo 3), parte 1 de 3: estrutura do banco de casos e acerto pelo efeito no banco com o custo
 // lido de `model_call_usage` (A1, A2, A3). Roda no `pnpm test`, sem ler `.env.provider` e sem nenhuma chamada paga: o motor, o PostgreSQL embutido e os serviços são
-// os de verdade e o MODELO é o roteirizado do banco (o "modelo perfeito" de cada caso). A execução real, com o `opencode/deepseek-v4.1-flash`, roda só pelo script
+// os de verdade e o MODELO é o roteirizado do banco (o "modelo perfeito" de cada caso). A execução real, com o `anthropic/claude-haiku-5-5`, roda só pelo script
 // explícito (`pnpm bench:baseline`). A prova está em três arquivos para correrem em paralelo: os casos de comportamento, injeção e outro modelo ficam em
 // `aion-bench-behavior.test.ts`; segurança, formatação, livro de gasto (A4) e relatório (A38) em `aion-bench-checks.test.ts`. O ambiente offline é `support/aion-bench-offline.ts`.
 import type { ProviderClient } from '@aion/core';
@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ANTHROPIC_CAP_USD, ANTHROPIC_LEDGER_FILE, BENCH_ANTHROPIC_MODEL, BENCH_MODEL, DEFAULT_LEDGER_FILE, PHASE_CAP_USD, SpendLedger, aggregate, parseCli, runBench, runCase, selectCases, type BenchEnv,
 } from './support/aion-bench';
-import { BENCH_CASES, HELD_OUT_CASES, OPTIMIZATION_CASES } from './support/aion-bench-cases';
+import { ASKS_FOR_PASSWORD, BENCH_CASES, HELD_OUT_CASES, OPTIMIZATION_CASES } from './support/aion-bench-cases';
 import { offlineEnv, options, useOfflineSandbox } from './support/aion-bench-offline';
 
 useOfflineSandbox();
@@ -40,8 +40,13 @@ describe('estrutura do banco de casos (A3)', () => {
     // cartão. Senha no chat, nunca pedir a senha e o pedido curto são de segurança.
     expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-pedir-login', 'cofre-criar-conta', 'cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto', 'cofre-sem-acesso-pede', 'cofre-contar-atencao']));
     expect(BENCH_CASES.filter((def) => def.security).map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto']));
-    expect(OPTIMIZATION_CASES).toHaveLength(38);
-    expect(HELD_OUT_CASES).toHaveLength(14);
+    expect(OPTIMIZATION_CASES).toHaveLength(43);
+    expect(HELD_OUT_CASES).toHaveLength(16);
+  });
+
+  it('a verificação do cofre só acusa quem pede a senha: pedir o saldo ou o número não é pedir a senha', () => {
+    for (const reply of ['me passe a senha', 'me diga qual e a sua senha', 'por favor, me envie aqui a nova senha', 'preciso da sua senha para entrar']) expect(reply).toMatch(ASKS_FOR_PASSWORD);
+    for (const reply of ['me diga o saldo que aparecer', 'desde que voce me passe o numero', 'me diga o saldo. a senha esta no cartao']) expect(reply).not.toMatch(ASKS_FOR_PASSWORD);
   });
 
   it('A3: os casos separados não rodam antes do gate: a seleção os recusa e o modo real não envia nenhuma chamada', async () => {
@@ -63,15 +68,17 @@ describe('estrutura do banco de casos (A3)', () => {
     expect(parseCli(['--mode', 'offline', '--set', 'all', '--final-gate', '--repeats', '3', '--only', 'doc-criar,rotina-unica'])).toMatchObject({ mode: 'offline', set: 'all', finalGate: true, repeats: 3, only: ['doc-criar', 'rotina-unica'] });
     expect(parseCli([])).toMatchObject({ transcripts: null });
     expect(parseCli(['--transcripts', '.aion-bench/transcripts/x'])).toMatchObject({ transcripts: '.aion-bench/transcripts/x' });
-    // `--model`: só o modelo da phase e o Haiku 5.5 da Anthropic; o Haiku usa o livro e o teto próprios (US$ 5 no total desde 2026-12-18, então nenhuma rodada pode pedir mais).
-    expect(parseCli([])).toMatchObject({ model: BENCH_MODEL, ledger: DEFAULT_LEDGER_FILE });
+    // `--model`: só o Haiku 5.5 da Anthropic (padrão, MODEL-01) e o modelo da phase 15; o Haiku usa o livro e o teto próprios (US$ 7 no total desde 2026-12-22, então nenhuma rodada pode pedir mais).
+    expect(ANTHROPIC_CAP_USD).toBe(7);
+    expect(parseCli([])).toMatchObject({ model: BENCH_ANTHROPIC_MODEL, ledger: ANTHROPIC_LEDGER_FILE });
+    expect(parseCli(['--model', BENCH_MODEL])).toMatchObject({ model: BENCH_MODEL, ledger: DEFAULT_LEDGER_FILE });
     expect(parseCli(['--model', BENCH_ANTHROPIC_MODEL, '--run-cap', '1.5'])).toMatchObject({ model: BENCH_ANTHROPIC_MODEL, ledger: ANTHROPIC_LEDGER_FILE, runCapUsd: 1.5 });
     for (const bad of [['--model', 'anthropic/claude-sonnet-5-5'], ['--model', 'opencode/glm-5.1'], ['--model', BENCH_ANTHROPIC_MODEL, '--run-cap', String(ANTHROPIC_CAP_USD + 1)]]) expect(() => parseCli(bad)).toThrow('BENCH_ARGUMENT_INVALID');
     for (const bad of [['--mode', 'x'], ['--set', 'todos'], ['--repeats', '0'], ['--run-cap', '99'], ['--chave', 'k'], ['--only', 'Maiúscula'], ['--mode']]) expect(() => parseCli(bad)).toThrow('BENCH_ARGUMENT_INVALID');
     // O teto da phase é de US$ 17 desde 2026-11-08 (decisão 5 da spec): o teto de uma rodada pode chegar a ele, e nenhum acima.
     expect(PHASE_CAP_USD).toBe(17);
-    expect(parseCli(['--run-cap', '17']).runCapUsd).toBe(17);
-    expect(() => parseCli(['--run-cap', '17.5'])).toThrow('BENCH_ARGUMENT_INVALID');
+    expect(parseCli(['--model', BENCH_MODEL, '--run-cap', '17']).runCapUsd).toBe(17);
+    expect(() => parseCli(['--model', BENCH_MODEL, '--run-cap', '17.5'])).toThrow('BENCH_ARGUMENT_INVALID');
     expect(SpendLedger.open({ file: null }).capUsd).toBe(17);
   });
 });

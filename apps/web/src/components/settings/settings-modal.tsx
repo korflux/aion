@@ -1,6 +1,6 @@
 'use client';
 
-// Modal de Configurações (plano "agentes com perfil", UI-02 revista; 8 seções, o Cofre saiu para a página `/cofre` pela V16 do plano do cofre): as seções de `settings-sections.ts` num diálogo sobre a tela em que o dono está, aberto e
+// Modal de Configurações (plano "agentes com perfil", UI-02 revista; 9 seções, o Cofre saiu para a página `/cofre` pela V16 do plano do cofre): as seções de `settings-sections.ts` num diálogo sobre a tela em que o dono está, aberto e
 // fechado pela query `?config=<secao>`. A URL é a fonte do estado: o link é compartilhável, o Voltar do navegador fecha o modal e as rotas antigas de
 // `/configuracoes/*` chegam aqui pelos 308 de `next.config.ts`.
 //
@@ -22,6 +22,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { AccountPanel } from '@/components/account/account-panel';
 import { ActivitiesView } from '@/components/activities/activities-view';
+import { ProactivitySettings } from '@/components/proactivity/proactivity-settings';
 import { SoulAutolearnSwitch } from '@/components/agent/soul-learnings';
 import { ApprovalRulesView } from '@/components/approvals/rules-view';
 import { StorageCard } from '@/components/files/storage-card';
@@ -69,6 +70,8 @@ function SectionBody({ id }: { id: SettingsSectionId }) {
       );
     case 'agentes':
       return <AgentsSettings />;
+    case 'proatividade':
+      return <ProactivitySettings />;
     case 'conexoes':
       return <ConnectionsSettings />;
     case 'permissoes':

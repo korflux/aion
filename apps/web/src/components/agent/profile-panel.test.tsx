@@ -12,7 +12,7 @@ import { ProfilePanel } from './profile-panel';
 const state = vi.hoisted(() => ({ bots: [] as unknown[], routines: [] as unknown[] }));
 vi.mock('@/components/bots/bots-store', async (importOriginal) => ({ ...(await importOriginal<typeof import('@/components/bots/bots-store')>()), useLiveBots: () => ({ status: 'ready', bots: state.bots }) }));
 vi.mock('@/components/routines/routines-store', () => ({ useRoutines: () => ({ status: 'ready', routines: state.routines }) }));
-vi.mock('@/components/settings/settings-provider', () => ({ useAppSettings: () => ({ load: { status: 'ready', saved: { timeZone: 'America/Sao_Paulo' } } }) }));
+vi.mock('@/components/settings/settings-provider', () => ({ useOwnerTimeZone: () => 'America/Sao_Paulo' }));
 vi.mock('@/lib/session-context', () => ({ useSession: () => ({ csrfToken: 'csrf' }) }));
 // O lápis leva ao editor na seção Agentes do modal de Configurações, montado sobre a tela atual (a conversa do agente).
 vi.mock('next/navigation', () => ({ usePathname: () => '/bots/x', useSearchParams: () => new URLSearchParams() }));

@@ -99,6 +99,7 @@ import { mergeEvidence, parseEvidence, attachmentEvidence, validateEvidence, typ
 import { DOC_DELETE_TOOL, docRemovalConfirmed, readDocRemovalReceipt } from './doc-tools';
 import { TextWriter } from './text-writer';
 import { AccountRefusal, ToolFailure, failureEnvelope, failureResult, toolFailure, type PreparedCall, type ToolAccount, type ToolHandler, type ToolOutcome, type ToolTargetRequest } from './tools';
+import type { FollowUpToolSource } from './follow-up-tools';
 import type { VaultToolSource } from './vault-tools';
 import type { WebToolSource } from './web-tools';
 import { activityReadTool } from './activity-read';
@@ -157,6 +158,8 @@ export interface ExecutorDeps {
   web?: Pick<WebToolSource, 'load'>;
   /** Fonte das ferramentas do cofre (passo 4 do plano do cofre): só para o agente com acesso, lido uma vez por execução; ausente, nenhum agente tem o cofre. */
   vault?: Pick<VaultToolSource, 'load'>;
+  /** Acompanhamentos (proatividade): vazio com a chave desligada. */
+  followUps?: Pick<FollowUpToolSource, 'load'>;
   /**
    * O bot publica as "mais usadas" ao lado das portas (phase 15, decisões 23 e 24): até 5 pelo uso dele nos últimos 30 dias, a lista padrão do Aion num bot novo, recalculadas só quando a conversa esfria e a cada
    * compactação aplicada (`RunExecutor.refreshMostUsed`). Falso (`coreCatalog` desligado, só nos testes de pressão de contexto), o bot publica só as portas.
@@ -661,14 +664,14 @@ export class RunExecutor {
   }
 
   /**
-   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada), as do cofre (só com o acesso do agente) e as do Composio
+   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada), as do cofre (só com o acesso do agente), as de acompanhamento (só com a proatividade ligada) e as do Composio
    * (ver `connectorTools`; a fonte nunca lança; sem Composio, só as internas). O interruptor da pesquisa e o acesso ao cofre são lidos AQUI, uma vez por execução; o cofre ainda
    * confere o acesso a cada chamada.
    */
   private async ensureTools(): Promise<ReadonlyMap<string, ToolHandler>> {
     if (this.toolMap) return this.toolMap;
     const tools = new Map(this.deps.tools);
-    for (const handler of [...((await this.deps.web?.load()) ?? []), ...((await this.deps.vault?.load(this.run.bot_id)) ?? []), ...(await this.connectorTools())]) {
+    for (const handler of [...((await this.deps.web?.load()) ?? []), ...((await this.deps.vault?.load(this.run.bot_id)) ?? []), ...((await this.deps.followUps?.load()) ?? []), ...(await this.connectorTools())]) {
       assertRuntimeToolNames([handler]);
       if (!tools.has(handler.definition.name)) tools.set(handler.definition.name, handler);
     }

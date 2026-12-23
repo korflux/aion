@@ -1061,10 +1061,18 @@ describe('critério C4: nenhum caminho executa uma ação do Composio sem a regr
       .map((file) => relative(repo, file).split(sep).join('/'))
       .sort();
 
-  it('só o conector e a ferramenta do Composio chamam executeAction; só o executor fabrica a prova', () => {
-    expect(usages('.executeAction(')).toEqual(['packages/core/src/runs/composio-tools.ts']);
-    expect(usages('executeAction(')).toEqual(['packages/core/src/credentials/composio.ts', 'packages/core/src/runs/composio-tools.ts']);
+  it('só o conector, a ferramenta do Composio e a leitura da proatividade chamam executeAction; só o executor fabrica a prova', () => {
+    // `news.ts` é a isenção da SEC-03: o servidor lê e-mails recentes e a agenda com a fonte ligada. O teste seguinte a prende a essas duas ações de leitura.
+    expect(usages('.executeAction(')).toEqual(['packages/core/src/proactivity/news.ts', 'packages/core/src/runs/composio-tools.ts']);
+    expect(usages('executeAction(')).toEqual(['packages/core/src/credentials/composio.ts', 'packages/core/src/proactivity/news.ts', 'packages/core/src/runs/composio-tools.ts']);
     expect(usages('grantApprovalProof(')).toEqual(['packages/core/src/approvals/proof.ts', 'packages/core/src/runs/executor.ts']);
+  });
+
+  it('a leitura da proatividade só conhece as duas ações de leitura', () => {
+    const source = readFileSync(join(repo, 'packages/core/src/proactivity/news.ts'), 'utf8');
+    expect([...new Set(source.match(/'[A-Z]+_[A-Z_]+'/g))].sort()).toEqual(["'GMAIL_FETCH_EMAILS'", "'GOOGLECALENDAR_EVENTS_LIST'"]);
+    expect(source).toContain('slug: typeof EMAIL_ACTION | typeof CALENDAR_ACTION');
+    expect(source.match(/\.executeAction\(/g)).toHaveLength(1);
   });
 });
 

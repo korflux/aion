@@ -1,6 +1,6 @@
 // Banco de testes do Aion com o modelo real (phase 15, passo 3; spec decisões 4, 5, 9, 11, 12, 15 e 24; critérios A1, A2, A3, A4 e A38).
 //
-// O que é: roda o MOTOR REAL do Aion (`RunEngine`, bots, tabelas, docs, rotinas, memória, aprovações) sobre PostgreSQL embutido, com o `deepseek-v4.1-flash` de verdade e o
+// O que é: roda o MOTOR REAL do Aion (`RunEngine`, bots, tabelas, docs, rotinas, memória, aprovações) sobre PostgreSQL embutido, com o `claude-haiku-5-5` da Anthropic de verdade (padrão da CLI desde 2026-12-22, MODEL-01) e o
 // Composio, a Parallel (web) e o sandbox do Python FALSOS (`@aion/core/testing`), em casos escritos em linguagem natural, com várias rodadas. É a régua única da phase: a linha de
 // base do código atual, a correção das ferramentas, as rotinas, os grupos, o A/B, o laço do prompt e o gate final medem aqui.
 //
@@ -11,18 +11,18 @@
 //     roteirizado (gratuito) é excluído das contas.
 //   - CERCA DE 30% DOS CASOS ficam SEPARADOS (`set: 'held-out'`): o laço nunca os vê. O modo real recusa rodá-los sem `finalGate` (A3), então linha de base, correções, A/B e laço só
 //     enxergam os casos de otimização.
-//   - LIVRO DE GASTO (`SpendLedger`, fora do Git em `.aion-bench/ledger.jsonl`): soma toda chamada real da phase, abre com a sonda do passo 1 e PARA ANTES de passar de US$ 17 (A4; era US$ 15 até o dono ampliar o teto em 2026-11-08, decisão 5 da spec):
+//   - LIVRO DE GASTO (`SpendLedger`, fora do Git): um por provedor. O do Haiku, `.aion-bench/ledger-anthropic.jsonl`, para em `ANTHROPIC_CAP_USD`; o da phase 15 no OpenCode Go, `.aion-bench/ledger.jsonl`, soma toda chamada real dela, abre com a sonda do passo 1 e PARA ANTES de passar de US$ 17 (A4; era US$ 15 até o dono ampliar o teto em 2026-11-08, decisão 5 da spec):
 //     cada chamada reserva o pior caso (entrada estimada sem cache mais a saída máxima) ANTES de sair, e a que passaria do teto não é enviada.
 //   - CASO CORTADO (`CaseResult.cut`): o caso em que o livro recusou uma chamada foi interrompido pelo teto, não errou. Ele fica FORA do acerto e da média de custo e o relatório o lista à
 //     parte (um corte contado como erro derrubaria o acerto por causa do dinheiro, não do modelo).
-//   - Dois modos com a mesma montagem: `real` (provedor OpenCode Go, só pelo script explícito, chave do ambiente) e `offline` (modelo roteirizado e determinístico, o que `pnpm test`
-//     roda, sem ler `.env.provider`; o gasto é SIMULADO a partir do usage roteirizado, o que prova a parada do teto sem pagar nada).
+//   - Dois modos com a mesma montagem: `real` (provedor do `--model`, só pelo script explícito, chave do ambiente) e `offline` (modelo roteirizado e determinístico, o que `pnpm test`
+//     roda, sem ler chave nenhuma; o gasto é SIMULADO a partir do usage roteirizado, o que prova a parada do teto sem pagar nada).
 //
 // Privacidade: a saída (stdout e relatório) só tem identificadores de caso, rótulos de verificação, códigos e números. Texto de conversa, de resposta e de resultado nunca é impresso
 // e a chave do provedor nunca é impressa nem gravada fora do banco efêmero (cifrada com a chave mestra do mundo de teste).
 //
 // Uso (a partir da raiz): `pnpm bench:baseline` (linha de base real da versão atual; ver `package.json`) ou, direto,
-//   node --env-file-if-exists=.env.provider --import tsx tests/support/aion-bench.ts --mode real --set optimization --repeats 3 --run-cap 2 --report <caminho.md>
+//   node --env-file-if-exists=.env.anthropic --import tsx tests/support/aion-bench.ts --mode real --set optimization --repeats 3 --run-cap 2 --report <caminho.md>
 // Laço do prompt (passo 15): `--transcripts <pasta>` grava a conversa de cada execução REPROVADA (ferramentas, argumentos e o começo dos textos) em arquivos locais, fora do Git, para classificar a falha;
 // o conteúdo nunca vai ao stdout nem ao relatório. No CLI real o sandbox falso calcula aritmética pura (`calcSandboxHandler`), para o caso de cálculo não depender de um sandbox que não executa.
 // Mapa do arquivo: tipos e constantes; preço e livro de gasto; guarda do provedor; modelo roteirizado; contexto e execução de um caso; execução do conjunto; medição do catálogo;
@@ -51,11 +51,10 @@ import { BENCH_CASES } from './aion-bench-cases';
 // Tipos do banco de casos
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/** Único modelo do banco (decisão 7 da spec): trocá-lo muda o que a régua mede e exige novo pedido ao dono. */
+/** Modelo da phase 15 (decisão 7 da spec): preço padrão do livro e modelo do modo offline. No modo real só roda por `--model` explícito, e o dono não tem mais assinatura do OpenCode Go. */
 export const BENCH_MODEL = qualifyModelId('opencode', 'deepseek-v4.1-flash');
 /**
- * Único modelo da Anthropic que o banco aceita no modo real (`--model`; restrição do dono, 2026-11-12: testes na Anthropic só com o Haiku 5.5). Não substitui a prova do `BENCH_MODEL`
- * exigida por MODEL-01: serve para conferir a direção de um texto novo quando não há chave do OpenCode Go. Gasto em livro próprio (`ANTHROPIC_LEDGER_FILE`, teto `ANTHROPIC_CAP_USD`).
+ * Modelo padrão da CLI e a prova que MODEL-01 exige (dono, 2026-12-22); é também o único da Anthropic que o banco aceita (dono, 2026-11-12). Gasto em livro próprio (`ANTHROPIC_LEDGER_FILE`, teto `ANTHROPIC_CAP_USD`).
  */
 export const BENCH_ANTHROPIC_MODEL = qualifyModelId('anthropic', 'claude-haiku-5-5');
 /** Modelos que o modo real aceita (allowlist do `--model`). */
@@ -142,8 +141,8 @@ export interface CaseContext {
 export const PHASE_CAP_USD = 17;
 /** Teto desta rodada da linha de base (pedido do líder). */
 export const BASELINE_RUN_CAP_USD = 2;
-/** Teto de gasto dos testes reais na Anthropic, somando todas as rodadas do livro dela: US$ 3 desde 2026-11-12, US$ 5 desde 2026-12-18 (o dono ampliou para testar o cofre). */
-export const ANTHROPIC_CAP_USD = 5;
+/** Teto de gasto dos testes reais na Anthropic, somando todas as rodadas do livro dela: US$ 3 desde 2026-11-12, US$ 5 desde 2026-12-18 (cofre) e US$ 7 desde 2026-12-22 (proatividade, orçamento em `docs/plano-proatividade.md`). */
+export const ANTHROPIC_CAP_USD = 7;
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 /** Livro de gasto: JSON por linha, fora do Git (`.aion-bench/` está no `.gitignore`). */
@@ -1293,7 +1292,7 @@ export function formatReport(summary: BenchSummary, meta: { title: string; label
 
 /** Mensagens seguras por código estável: a causa externa (provedor, banco, chave) nunca atravessa esta borda. */
 const MESSAGES: Record<string, string> = {
-  BENCH_KEY_MISSING: 'Defina AION_VALIDATE_PROVIDER_KEY (em .env.provider) ou, com --model anthropic/claude-haiku-5-5, AION_VALIDATE_ANTHROPIC_KEY ou ANTHROPIC_API_KEY (em .env.anthropic), arquivos ignorados pelo Git, antes da rodada real.',
+  BENCH_KEY_MISSING: 'Defina AION_VALIDATE_ANTHROPIC_KEY ou ANTHROPIC_API_KEY (em .env.anthropic) ou, com --model opencode/deepseek-v4.1-flash, AION_VALIDATE_PROVIDER_KEY (em .env.provider), arquivos ignorados pelo Git, antes da rodada real.',
   BENCH_ARGUMENT_INVALID: 'Argumento inválido. Use --mode real|offline, --set optimization|held-out|all, --repeats, --concurrency, --only a,b, --run-cap, --report, --label, --final-gate, --ledger e --transcripts.',
   BENCH_HELD_OUT_BEFORE_GATE: 'Os casos separados só rodam no gate final (passo 16): use --final-gate apenas lá.',
   BENCH_LEDGER_CORRUPT: 'O livro de gasto está ilegível: não rode nada até conferi-lo (ele impede gastar acima do teto).',
@@ -1326,7 +1325,7 @@ export function parseCli(args: readonly string[]): CliOptions {
   const mode = values.get('--mode') ?? 'real';
   const set = values.get('--set') ?? 'optimization';
   if ((mode !== 'real' && mode !== 'offline') || (set !== 'optimization' && set !== 'held-out' && set !== 'all')) throw new Error('BENCH_ARGUMENT_INVALID');
-  const model = values.get('--model') ?? BENCH_MODEL;
+  const model = values.get('--model') ?? BENCH_ANTHROPIC_MODEL;
   if (!BENCH_REAL_MODELS.includes(model)) throw new Error('BENCH_ARGUMENT_INVALID');
   const anthropic = model === BENCH_ANTHROPIC_MODEL;
   const runCap = values.get('--run-cap') === undefined ? BASELINE_RUN_CAP_USD : Number(values.get('--run-cap'));

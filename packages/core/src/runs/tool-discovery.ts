@@ -67,6 +67,7 @@ export const TOOL_TREE: readonly ToolGroup[] = [
   { path: 'ferramentas/memoria', when: 'preferências e fatos duradouros do agente', tools: ['edit_memory'] },
   { path: 'ferramentas/alma', when: 'quem você é, o objetivo e como o dono quer que você trabalhe', tools: ['edit_soul'] },
   { path: 'ferramentas/rotinas', when: 'lembretes e tarefas agendadas ou recorrentes', tools: ['propose_routine', 'propose_routine_change', 'list_routines', 'get_routine'] },
+  { path: 'ferramentas/acompanhamentos', when: 'voltar por conta própria a um assunto do dono: anotar, ver e cancelar', tools: ['follow_up', 'list_follow_ups', 'cancel_follow_up'] },
   { path: 'ferramentas/historico', when: 'recuperar o que saiu do contexto: histórico, atividades e anexos', tools: ['search_history', 'read_activity', 'read_attachment'] },
   { path: 'ferramentas/web', when: 'informação atual ou externa da web', tools: ['web_search', 'web_fetch'] },
   { path: 'ferramentas/python', when: 'cálculos e processamento de dados', tools: ['run_python'] },
@@ -82,9 +83,11 @@ export const TOOL_TREE: readonly ToolGroup[] = [
  * 8 casos de otimização, `passo-12.md`) a padrão com o par (16.539 bytes) e sem ele (7.972) acertaram 100% (24 de 24 e 16 de 16); sem o par a abertura fria caiu de 9,85 mil para 6,97 mil tokens sem cache e o custo médio
  * por execução de US$ 0,0061 para US$ 0,0051, e os dois casos de rotina custaram mais (+16% e +39%: o modelo abre `ferramentas/rotinas` antes de criar). O bot que usa rotinas ganha o par pelo próprio uso, no recálculo seguinte (conversa fria ou compactação).
  * `edit_soul` entrou com a Alma (plano "agentes com perfil", passo 3): só no grupo, o modelo gravava na memória, que está sempre à mão, o jeito de trabalhar que o dono pedia (no Haiku 5.5, a correção do dono
- * foi para a Alma em 0 de 2 sem ela na lista e em 1 de 2 com ela; preferência estável em 2 de 2 depois do ajuste da descrição do `edit_memory`). Pesa 1.164 bytes. Falta a medição no `deepseek-v4.1-flash` (MODEL-01).
+ * foi para a Alma em 0 de 2 sem ela na lista e em 1 de 2 com ela; preferência estável em 2 de 2 depois do ajuste da descrição do `edit_memory`). Pesa 1.164 bytes.
+ * `follow_up` só existe com a proatividade ligada (`FollowUpToolSource`) e fecha as 5: o agente anota na mesma resposta em que o dono conta algo, sem abrir grupo. No Haiku 5.5 acertou 15 de 15 (casos `proativo-*`: anotar
+ * consulta e promessa, calar no banal, lembrete pedido virar rotina, desmarcar cancelar).
  */
-export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory', 'edit_soul'];
+export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory', 'edit_soul', 'follow_up'];
 
 /** Quantas ferramentas, no máximo, a lista das mais usadas publica (decisão 24, "até 5"). Cada ferramenta conta uma, inclusive as de `MOST_USED_TOGETHER`. */
 export const MOST_USED_MAX_TOOLS = 5;

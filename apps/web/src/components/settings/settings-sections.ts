@@ -1,12 +1,12 @@
-// As 8 seções do modal de Configurações (plano "agentes com perfil", UI-02 revista; o Cofre saiu para a página `/cofre`, V16 do plano do cofre): FONTE ÚNICA da ordem, do id, do nome, da descrição e do ícone. O modal
+// As 9 seções do modal de Configurações (plano "agentes com perfil", UI-02 revista; o Cofre saiu para a página `/cofre`, V16 do plano do cofre): FONTE ÚNICA da ordem, do id, do nome, da descrição e do ícone. O modal
 // (`settings-modal.tsx`) desenha a navegação e a lista do celular a partir daqui, e `next.config.ts` (`SETTINGS_REDIRECTS`) leva as rotas antigas de
 // `/configuracoes/*` a `?config=<id>`; `settings-sections.test.ts` confere que todo destino é uma destas seções.
 //
 // O modal abre sobre a tela em que o dono está, pela query `?config=<id>` (o link é compartilhável e o Voltar do navegador fecha). `?config=` vazio é o índice: no
 // celular, a lista das seções; no desktop, a primeira seção (Geral). O endereço antigo `?config=cofre` leva à página do cofre (`settings-modal.tsx`).
-import { Activity, Bell, Bot, Hand, Layers, Lock, Plug, Settings, type LucideIcon } from 'lucide-react';
+import { Activity, Bell, Bot, Hand, Layers, Lock, Plug, Settings, Zap, type LucideIcon } from 'lucide-react';
 
-export const SETTINGS_SECTION_IDS = ['geral', 'agentes', 'conexoes', 'permissoes', 'regras', 'notificacoes', 'dados', 'seguranca'] as const;
+export const SETTINGS_SECTION_IDS = ['geral', 'agentes', 'proatividade', 'conexoes', 'permissoes', 'regras', 'notificacoes', 'dados', 'seguranca'] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number];
 
 export interface SettingsSectionInfo {
@@ -22,6 +22,7 @@ export interface SettingsSectionInfo {
 export const SETTINGS_SECTIONS: readonly SettingsSectionInfo[] = [
   { id: 'geral', label: 'Geral', description: 'Gasto do mês, como te chamar, idioma, fuso, contexto e a Alma', icon: Settings, block: 1 },
   { id: 'agentes', label: 'Agentes', description: 'Lista, ajustes, criar e arquivados', icon: Bot, block: 1 },
+  { id: 'proatividade', label: 'Proatividade', description: 'Se os agentes puxam conversa, quanto, quando e o que olham', icon: Zap, block: 1 },
   { id: 'conexoes', label: 'Conexões', description: 'OpenCode Go, Anthropic, Composio, pesquisa na web e Python', icon: Plug, block: 1 },
   { id: 'permissoes', label: 'Permissões', description: 'Regras globais de aprovação por ação', icon: Hand, block: 2 },
   { id: 'regras', label: 'Regras globais', description: 'O texto que todos os agentes seguem, com versões', icon: Layers, block: 2 },

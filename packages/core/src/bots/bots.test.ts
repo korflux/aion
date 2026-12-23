@@ -375,6 +375,9 @@ const BOT_TABLES = [
   'messages',
   'model_call_usage',
   'objective_versions',
+  'proactive_cursors',
+  'proactive_decisions',
+  'proactive_followups',
   'push_deliveries',
   'push_events',
   'push_mutes',
@@ -857,6 +860,15 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
       "INSERT INTO vault_drafts (id, bot_id, kind, name, expires_at) VALUES ($1, $2, 'login', 'Rascunho do alfa', now() + interval '1 day'), ($3, $4, 'password', 'Rascunho do beta', now() + interval '1 day')",
       [randomUUID(), alpha.id, randomUUID(), beta.id],
     );
+    // Proatividade (migration 0060): acompanhamento, decisão e cursor de cada agente saem com ele.
+    for (const bot of [alpha, beta]) {
+      await world.pool.query(
+        `WITH followup AS (INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'consulta', now()) RETURNING id)
+         INSERT INTO proactive_decisions (bot_id, followup_id, source, local_day, model) SELECT $1, id, 'followup', current_date, 'anthropic/claude-haiku-5-5' FROM followup`,
+        [bot.id],
+      );
+      await world.pool.query("INSERT INTO proactive_cursors (bot_id, source, account_id, position) VALUES ($1, 'email', 'ca_compartilhada', '1')", [bot.id]);
+    }
     // Docs (phase 14, migration 0051): o doc é do dono e fica; só a associação depende do bot e sai com ele (a revisão de acesso do doc sobe). Um doc compartilhado com os dois bots, outro só com o alfa
     // (fica sem bot) e um sem nenhum bot (intacto). As versões não apontam para bot (o autor é "dono" ou "bot") e os recibos não apontam para o doc nem para o bot: tudo isso sobrevive à exclusão.
     const [sharedDoc, alphaDoc, looseDoc] = [randomUUID(), randomUUID(), randomUUID()];

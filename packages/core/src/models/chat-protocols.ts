@@ -61,6 +61,8 @@ export interface ChatRequest {
    * O teste de modelo e a sonda da chave não ligam: lá o 429 é o resultado da sonda, e esperar à toa só a atrasaria.
    */
   retryOnRateLimit?: boolean;
+  /** `false` tira as marcas de cache do `messages`: pedido avulso, que ninguém vai reler, não paga a gravação. Ausente = com cache. */
+  cache?: boolean;
 }
 
 /**
@@ -352,7 +354,8 @@ const messages: ProtocolAdapter = {
   // Só o OpenCode Go usa estes cabeçalhos: o SDK da Anthropic autentica com `x-api-key`; o gateway documenta Bearer. Mandar os dois não custa nada: o destino é o mesmo host fixo,
   // e cada variante de gateway lê o que conhece. A Anthropic nativa manda só `x-api-key` e a versão, sem Bearer (`credentials/anthropic.ts`).
   authHeaders: (apiKey) => ({ ...bearer(apiKey), 'x-api-key': apiKey, 'anthropic-version': ANTHROPIC_VERSION }),
-  body: ({ model, turns, tools, effort, maxTokens }) => {
+  body: ({ model, turns, tools, effort, maxTokens, cache = true }) => {
+    const mark = cache ? markLast : <T>(items: readonly T[]): T[] => [...items];
     const system = systemText(turns);
     const conversation = anthropicMessages(turns);
     const last = conversation.at(-1);
@@ -361,9 +364,9 @@ const messages: ProtocolAdapter = {
       stream: true,
       max_tokens: maxTokens,
       // O `system` é lista de blocos (e não texto) porque a marca de cache só existe em bloco; o conteúdo é o mesmo texto de antes, em um bloco só.
-      ...(system === undefined ? {} : { system: markLast([{ type: 'text', text: system }]) }),
-      messages: last === undefined ? conversation : [...conversation.slice(0, -1), { ...last, content: markLast(last.content) }],
-      ...(tools ? { tools: markLast(tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters }))) } : {}),
+      ...(system === undefined ? {} : { system: mark([{ type: 'text', text: system }]) }),
+      messages: last === undefined ? conversation : [...conversation.slice(0, -1), { ...last, content: mark(last.content) }],
+      ...(tools ? { tools: mark(tools.map(({ name, description, parameters }) => ({ name, description, input_schema: parameters }))) } : {}),
       ...(effort ? { output_config: { effort } } : {}),
     };
   },

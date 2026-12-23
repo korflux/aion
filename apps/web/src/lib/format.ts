@@ -74,6 +74,15 @@ export function formatNextRun(iso: string, timeZone: string, now: Date = new Dat
   return `${day}/${month} ${time}`;
 }
 
+/** Instante passado em poucas palavras ("Hoje, 14:20", "Ontem, 09:40", "05/10, 07:00"), no fuso dado. */
+export function formatPastInZone(iso: string, timeZone: string, now: Date = new Date()): string {
+  const target = new Date(iso);
+  const day = dayKeyInZone(target, timeZone);
+  const [, month, date] = day.split('-');
+  const name = day === dayKeyInZone(now, timeZone) ? 'Hoje' : day === dayKeyInZone(new Date(now.getTime() - 86_400_000), timeZone) ? 'Ontem' : `${date}/${month}`;
+  return `${name}, ${formatTimeInZone(iso, timeZone)}`;
+}
+
 /** Deslocamento do fuso em minutos num instante (`GMT-03:00` → -180), lido do próprio `Intl`. */
 function offsetMinutesInZone(date: Date, timeZone: string): number {
   const name = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'longOffset' }).formatToParts(date).find((part) => part.type === 'timeZoneName')?.value ?? 'GMT';

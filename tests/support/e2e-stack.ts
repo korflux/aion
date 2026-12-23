@@ -75,13 +75,41 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  * - `POST /sandbox-health?status=200|503` (phase 4, T8) troca a resposta da saúde do sandbox falso do Python: 503 é o sandbox configurado que não
  *   respondeu pronto ("Indisponível agora" em Configurações → Python), 200 o devolve a "Disponível". É a única forma de o E2E ver o estado sem
  *   derrubar o sandbox, que o worker da pilha usa nos outros specs. O spec sempre o devolve a 200.
+ * - `POST /ask-proactivity` volta a escolha da proatividade a "sem resposta". A pilha nasce com ela respondida (desligada), porque a pergunta abre sobre o Início e
+ *   bloquearia todos os outros specs; a API nunca desfaz uma escolha, então só daqui o E2E vê a pergunta.
+ * - `POST /proactive-scene?bot=<id>` liga a proatividade e grava na conversa do agente o que ele faria: a anotação de um acompanhamento (daqui a 3 dias) e uma mensagem
+ *   que ele começou. A decisão do modelo é provada em `proactivity/decisions.test.ts`; aqui interessam a tela e o cancelamento pela API.
  */
-function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<{ stop: () => Promise<void> }> {
+async function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<{ stop: () => Promise<void> }> {
   const pool = createPool(databaseUrl, { applicationName: 'e2e-control', max: 2 });
   const actions: Record<string, (query: URLSearchParams) => Promise<unknown>> = {
     'POST /reset-bots': async () => {
       await pool.query('TRUNCATE bots CASCADE');
       return { reset: true };
+    },
+    'POST /ask-proactivity': async () => {
+      await pool.query('UPDATE app_settings SET proactivity_enabled = NULL');
+      return { asked: true };
+    },
+    'POST /proactive-scene': async (query) => {
+      await pool.query('UPDATE app_settings SET proactivity_enabled = true');
+      await pool.query('DELETE FROM proactive_decisions'); // a lista de Ajustes soma os agentes: só as desta cena
+      const botId = query.get('bot');
+      const noted = await pool.query<{ id: string; due_at: Date }>("INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'Depois da consulta', now() + interval '3 days') RETURNING id, due_at", [botId]);
+      const { id, due_at: dueAt } = noted.rows[0]!;
+      const insert = (role: string, kind: string, content: string, data: unknown) => pool.query<{ id: string }>(
+        `INSERT INTO messages (conversation_id, role, kind, status, step, content, data, created_at) SELECT id, $2, $3, 'done', CASE WHEN $2 = 'assistant' THEN 0 END, $4, $5, now() FROM conversations WHERE bot_id = $1 RETURNING id::text`,
+        [botId, role, kind, content, JSON.stringify(data)]);
+      const card = await insert('system', 'card', '', { type: 'follow_up_noted', followUpId: id, subject: 'Depois da consulta', dueAt: dueAt.toISOString(), status: 'pending' });
+      await pool.query('UPDATE proactive_followups SET message_id = $2 WHERE id = $1', [id, card.rows[0]!.id]);
+      await insert('assistant', 'text', 'O Carlos pediu o contrato até amanhã. Quer que eu separe os pontos principais?', { proactive: { origin: 'E-mail de Carlos', email: true, model: 'anthropic/claude-haiku-5-5' } });
+      const spoke = await insert('assistant', 'text', 'A Ana ainda espera a proposta. Conseguiu terminar?', { proactive: { origin: 'Proposta para a Ana', model: 'anthropic/claude-haiku-5-5' } });
+      await pool.query(
+        `INSERT INTO proactive_decisions (bot_id, message_id, source, outcome, reason, local_day, model, created_at, finished_at)
+         VALUES ($1, $2, 'look', 'spoke', 'Pendência com a Ana', current_date, 'anthropic/claude-haiku-5-5', now(), now()),
+                ($1, NULL, 'look', 'silent', 'Nada que precisasse de você', current_date, 'anthropic/claude-haiku-5-5', now(), now() - interval '3 hours')`,
+        [botId, spoke.rows[0]!.id]);
+      return { noted: true };
     },
     'POST /mark-all-read': async () => {
       const updated = await pool.query(
@@ -111,6 +139,7 @@ function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<{ stop
       return { events: events.rows, readThrough: read.rows[0]?.readThrough ?? null };
     },
   };
+  await pool.query('UPDATE app_settings SET proactivity_enabled = false');
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const action = actions[`${req.method} ${url.pathname}`];

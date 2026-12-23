@@ -87,6 +87,18 @@ function cardForView(data: unknown): SystemCard {
   return card;
 }
 
+/** O modelo da mensagem que o agente começou sozinho: ela não tem execução, então ele fica junto da origem. */
+function proactiveModelOf(row: MessageRow): string | null {
+  const model = (row.data as { proactive?: { model?: unknown } } | null)?.proactive?.model;
+  return typeof model === 'string' ? model : null;
+}
+
+/** A origem da mensagem que o agente começou sozinho (gravada em `data.proactive`, ver `proactivity/decisions.ts`). */
+function proactiveOf(row: MessageRow): { proactive?: { origin: string; email?: boolean; less?: boolean } } {
+  const saved = row.role === 'assistant' ? (row.data as { proactive?: { origin?: unknown; email?: unknown; less?: unknown } } | null)?.proactive : undefined;
+  return typeof saved?.origin === 'string' ? { proactive: { origin: saved.origin, ...(saved.email === true ? { email: true } : {}), ...(saved.less === true ? { less: true } : {}) } } : {};
+}
+
 /**
  * Converte uma linha e os metadados já carregados, sem IO por item. `model` é o modelo da última chamada da execução (`runs.last_model`), que só
  * a resposta do assistente leva (F7); a mensagem do dono nunca leva o campo.
@@ -118,10 +130,11 @@ export function toMessageView(row: MessageRow, attachments: ConversationAttachme
     role: row.role as 'user' | 'assistant',
     status: row.status as 'streaming' | 'done' | 'discarded',
     content: row.content,
-    ...(row.role === 'assistant' ? { model } : {}),
+    ...(row.role === 'assistant' ? { model: model ?? proactiveModelOf(row) } : {}),
     ...(row.role === 'assistant' && (row.data as { incomplete?: unknown } | null)?.incomplete === true ? { incomplete: true } : {}),
     // Mensagem do dono lida como complemento durante a execução (phase 4, F5): a marca vive em `data` (ver `absorbComplements`).
     ...(row.role === 'user' && (row.data as { complement?: unknown } | null)?.complement === true ? { complement: true } : {}),
+    ...proactiveOf(row),
   };
 }
 

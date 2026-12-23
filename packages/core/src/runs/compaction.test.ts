@@ -20,11 +20,11 @@ import { AttachmentService } from '../attachments/service';
 import { readAttachmentTool } from './read-attachment';
 import * as checkpoints from './context-checkpoint';
 import { loadManagedContext } from './context-checkpoint';
-import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from './test-support';
+import { DEFAULT_WITHOUT_PROACTIVITY, ORIGIN, createRunsWorld, waitFor, type RunsWorld } from './test-support';
 import { SUMMARY_MAX_CALLS, SUMMARY_SECTIONS, coveredImpression, cutHistory, fitSummaryInput, judgeSummary, omittedNote, rowTokens, summaryPrompt, type SummaryInput } from './compaction';
 import { IMAGE_TOKENS, MAX_OUTPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, contextEnvelope, estimateChatPayload } from './context-budget';
 import { INLINE_FILE_CHARS, INLINE_MESSAGE_CHARS, type ContextAttachment, type ContextRow } from './context';
-import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
+import { ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 import { INTERNAL_TOOLS } from './engine';
 import { defineTool } from './tools';
 
@@ -278,7 +278,7 @@ describe('as mais usadas do bot mudam, com a conversa quente, só numa compacta�
       expect(firstWithCheckpoint).toBeGreaterThan(1);
       // Antes da primeira compactação: a lista padrão, em toda etapa. Do pedido que leva o checkpoint em diante: a lista do uso, em toda etapa e depois de cada nova compactação.
       const before = script.main.slice(0, firstWithCheckpoint), after = script.main.slice(firstWithCheckpoint);
-      for (const request of before) expect(names(request)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
+      for (const request of before) expect(names(request)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_WITHOUT_PROACTIVITY]);
       const recalculated = names(after[0]!);
       expect(recalculated.slice(0, 3)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY]);
       expect(recalculated.slice(3, 5)).toEqual(['table_create', 'search_history']);

@@ -22,6 +22,7 @@ import { SystemCard, SystemLine } from './card-frame';
 import { AgentNamedLine, AgentNamingCardView } from './agent-naming-card';
 import { ObjectiveCardView } from './objective';
 import { MemoryCardView } from './memory-card';
+import { FollowUpCardView } from './follow-up-card';
 import { SoulCardView } from './soul-card';
 import { VaultAccessRequestCardView, VaultDraftCardView, VaultItemCardView } from '@/components/vault/vault-cards';
 import {
@@ -104,6 +105,8 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
       return <MemoryCardView card={card} cardId={message.id} botId={bot.id} />;
     case 'soul_updated':
       return <SoulCardView card={card} cardId={message.id} botId={bot.id} />;
+    case 'follow_up_noted':
+      return <FollowUpCardView card={card} botId={bot.id} />;
     case 'agent_naming':
       return <AgentNamingCardView card={card} cardId={message.id} botId={bot.id} />;
     case 'agent_named':

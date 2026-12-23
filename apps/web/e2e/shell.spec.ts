@@ -25,8 +25,8 @@ const AGENTS_NAME = /^Agentes(, há novidades não lidas)?$/;
 /** Nome acessível do ícone Aprovações: o número de pendentes depende do que os outros specs deixaram. */
 const APPROVALS_NAME = /^Aprovações(, \d+ pendentes?)?$/;
 const rail = (page: Page) => page.getByRole('navigation', { name: 'Navegação principal' });
-/** As 8 seções do modal de Configurações, na ordem da navegação e da lista do celular (o Cofre saiu para a página `/cofre`, V16 do plano do cofre). */
-const SETTINGS = ['Geral', 'Agentes', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
+/** As 9 seções do modal de Configurações, na ordem da navegação e da lista do celular (o Cofre saiu para a página `/cofre`, V16 do plano do cofre). */
+const SETTINGS = ['Geral', 'Agentes', 'Proatividade', 'Conexões', 'Permissões', 'Regras globais', 'Notificações', 'Atividade e armazenamento', 'Conta e segurança'];
 /** Rota antiga de Configurações → seção do modal (`next.config.ts`); a chave vazia é o antigo índice `/configuracoes`. */
 const OLD_ROUTES: Record<string, string> = {
   '': '',
@@ -376,7 +376,7 @@ test.describe('shell no mobile (375 × 812)', () => {
     const list = dialog.getByRole('list');
     await expect(list.getByRole('listitem')).toHaveCount(SETTINGS.length);
     for (const [index, name] of SETTINGS.entries()) await expect(list.getByRole('listitem').nth(index)).toContainText(name);
-    await expect(list.getByRole('listitem').nth(2)).toContainText('OpenCode Go, Anthropic, Composio, pesquisa na web e Python');
+    await expect(list.getByRole('listitem').nth(SETTINGS.indexOf('Conexões'))).toContainText('OpenCode Go, Anthropic, Composio, pesquisa na web e Python');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'configuracoes-375-lista');

@@ -380,7 +380,7 @@ test('destino próprio (V16): Cofre no pé do trilho, fora de Ajustes, e o ender
   await expect(rail.getByRole('link', { name: 'Cofre' })).toHaveAttribute('aria-current', 'page');
   await expect(vaultPage(page).getByRole('heading', { level: 1, name: 'Cofre' })).toBeVisible();
 
-  // Ajustes tem 8 seções, sem o Cofre.
+  // Ajustes tem 9 seções, sem o Cofre.
   await page.goto('/?config=geral');
   await expect(page.getByRole('navigation', { name: 'Seções de Configurações' }).getByRole('link', { name: 'Cofre' })).toHaveCount(0);
 
