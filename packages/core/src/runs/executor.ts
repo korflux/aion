@@ -100,7 +100,7 @@ import { mergeEvidence, parseEvidence, attachmentEvidence, validateEvidence, typ
 import { DOC_DELETE_TOOL, docRemovalConfirmed, readDocRemovalReceipt } from './doc-tools';
 import { TextWriter } from './text-writer';
 import { AccountRefusal, ToolFailure, failureEnvelope, failureResult, toolFailure, type PreparedCall, type ToolAccount, type ToolHandler, type ToolOutcome, type ToolTargetRequest } from './tools';
-import type { FollowUpToolSource } from './follow-up-tools';
+import { FOLLOW_UP_TOOL, type FollowUpToolSource } from './follow-up-tools';
 import type { VaultToolSource } from './vault-tools';
 import type { WebToolSource } from './web-tools';
 import { activityReadTool } from './activity-read';
@@ -946,6 +946,7 @@ export class RunExecutor {
       language: settings.language,
       // `run_python` só é registrado quando o sandbox está configurado no deploy (engine.ts); é a mesma fonte do catálogo.
       pythonAvailable: this.deps.tools.has(RUN_PYTHON_TOOL),
+      followUpAvailable: registry.has(FOLLOW_UP_TOOL),
       // O índice da árvore de grupos (phase 15, passo 12) sai do registry desta execução, e só dele: não depende da lista das mais usadas, então o sistema não muda quando ela muda (A45).
       toolTree: treeIndex(registry),
     });

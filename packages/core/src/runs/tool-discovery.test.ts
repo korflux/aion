@@ -12,7 +12,7 @@ import { commitContextSummary, loadManagedContext } from './context-checkpoint';
 import { mergeEvidence } from './evidence-provenance';
 import { NOT_EXECUTED_RESULTS } from '../approvals/service';
 import { DocService } from '../docs';
-import { buildTurns, fullResultForModel, resultForModel, RESULT_PROMPT_MAX_CHARS, type ContextRow } from './context';
+import { BOT_FOLLOW_UP_RULE, buildTurns, fullResultForModel, resultForModel, RESULT_PROMPT_MAX_CHARS, type ContextRow } from './context';
 import { INTERRUPTED_CALL_RESULT } from './activity-read';
 import { COLD_AFTER_MS, COLD_MASK_MIN_CHARS, readMostUsedAnchor } from './cold-maintenance';
 import { COMPOSIO_EXECUTE_TOOL, COMPOSIO_SEARCH_TOOL } from './composio-tools';
@@ -784,6 +784,11 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
       await world.pool.query('UPDATE runs SET created_at = $1, started_at = $1, finished_at = $1 WHERE conversation_id = $2', [past, conversationId]);
       await world.waitForStatus(await world.send(bot, 'de novo'), 'completed');
       expect(toolNames(seen.at(-1)!)).toEqual([...start, ...busy]);
+      expect(seen.at(-1)!.turns[0]!.text).toContain(BOT_FOLLOW_UP_RULE);
+      await world.pool.query('UPDATE app_settings SET proactivity_enabled = false');
+      await world.waitForStatus(await world.send(bot, 'mais uma'), 'completed');
+      expect(toolNames(seen.at(-1)!)).not.toContain(FOLLOW_UP_TOOL);
+      expect(seen.at(-1)!.turns[0]!.text).not.toContain(BOT_FOLLOW_UP_RULE);
     } finally {
       await world.cleanup();
     }

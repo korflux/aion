@@ -157,7 +157,7 @@ describe('turno de sistema (CTX-01; A35: provado pelo efeito, não pela frase)',
     // Teto de contenção, não alvo: a reescrita só encolhe, e a folga acima do tamanho atual (5.549 bytes sem bases; com o Python, 5.868) comporta o índice da árvore
     // de grupos (passo 12). Subir o teto exige decisão registrada.
     const BOT_CEILING_BYTES = 8_000;
-    expect(Buffer.byteLength(buildSystemText({ ...empty, pythonAvailable: true }))).toBeLessThan(BOT_CEILING_BYTES);
+    expect(Buffer.byteLength(buildSystemText({ ...empty, pythonAvailable: true, followUpAvailable: true }))).toBeLessThan(BOT_CEILING_BYTES);
   });
 });
 

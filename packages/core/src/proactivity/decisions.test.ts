@@ -295,7 +295,9 @@ describe('anotar e cancelar', () => {
       await settings(`proactivity_enabled = ${enabled}`);
       const run = await world.send(bot, `ligada=${enabled}`);
       await waitFor('fim', async () => (await world.runRow(run)).status === 'completed');
-      expect(JSON.stringify(world.conversationRequests().at(-1)!.body).includes('ferramentas/acompanhamentos')).toBe(present);
+      // Pelo texto desta mensagem, e não pelo último pedido: a execução que o teste anterior deixou em curso, de outro agente, pode chegar depois.
+      const own = world.conversationRequests().map((request) => JSON.stringify(request.body)).filter((body) => body.includes(`ligada=${enabled}`)).at(-1)!;
+      expect(own.includes('ferramentas/acompanhamentos')).toBe(present);
     }
   });
 });

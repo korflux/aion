@@ -128,6 +128,15 @@ const agentRules = (name: string): string =>
 export const BOT_PYTHON_CALCULATION_RULE = '- Cálculos (somas, médias, porcentagens, juros, datas, conversões): use run_python em vez de calcular de cabeça.';
 
 /**
+ * Regra do acompanhamento: entra no "Funcionamento do Aion" SOMENTE quando `follow_up` está no registry (proatividade ligada). O que vale acompanhar segue na descrição da ferramenta; a linha diz só o que o
+ * modelo errava com a regra apenas lá, e reescrever a descrição piorou. No Haiku 5.5: compromisso pedido para a agenda 10 de 10 (caso `proativo-usado-agenda`; 12 de 14 sem a linha).
+ * ponytail: compromisso que JÁ estava na agenda sem anotação e é contado de novo só é anotado em 3 de 10 (0 de 8 sem a linha, caso `proativo-usado-ja-na-agenda`); se aparecer no uso com compromissos novos,
+ * mostrar no bloco `# Dados` o que está anotado, que é decisão do dono.
+ */
+export const BOT_FOLLOW_UP_RULE =
+  '- Acompanhamentos: quando o usuário citar um compromisso ou promessa que valha retomar, confira se você já o anotou com follow_up; se não, anote antes de responder. Agenda, lembrete e rotina não contam como anotado: eles avisam antes, e o acompanhamento é para você perguntar depois. Se for responder que algo já está na agenda, anote primeiro.';
+
+/**
  * "Formatação das respostas": o bloco aprovado na interview (Suposição 25), enxugado na correção do checkpoint 3 da phase 15 (873 para 757 bytes). As duas linhas do topo
  * são o que sobrou da linha "Use Markdown" e da seção "Código" depois de medidas no caso `formatacao-codigo-e-tabela`: cortar a linha do Markdown fez o bot responder a comparação em listas em vez de tabela
  * (9 de 24 respostas), e cortar a seção "Código" fez o código sair em ```text, o identificador da regra do texto para copiar, ou com o nome da função em itálico (4 de 48); com uma linha para cada, o
@@ -169,6 +178,8 @@ export interface SystemTextInput {
   language: LanguageCode;
   /** Sandbox de Python configurado no deploy: acrescenta `BOT_PYTHON_CALCULATION_RULE` ao Funcionamento do Aion. */
   pythonAvailable?: boolean;
+  /** `follow_up` no registry da execução (proatividade ligada): acrescenta `BOT_FOLLOW_UP_RULE` ao Funcionamento do Aion. */
+  followUpAvailable?: boolean;
   /**
    * O índice da árvore de grupos do bot (`treeIndex` sobre o registry da execução): vira a seção "Ferramentas fora da sua lista", logo depois do "Funcionamento do Aion"; vazio ou
    * ausente, a seção é omitida.
@@ -180,11 +191,11 @@ export interface SystemTextInput {
 const section = (title: string, body: string): string[] => (body.trim() === '' ? [] : [`# ${title}\n\n${body.trim()}`]);
 
 /** Turno de sistema estável (CTX-01): só muda quando o dono muda memória, regras ou idioma; sem hora, modelo nem variante de rodada. */
-export function buildSystemText({ botName, botSoul, botMemory, globalMemory, language, pythonAvailable = false, toolTree = '' }: SystemTextInput): string {
-  const withPython = (rules: string): string => (pythonAvailable ? `${rules}\n${BOT_PYTHON_CALCULATION_RULE}` : rules);
+export function buildSystemText({ botName, botSoul, botMemory, globalMemory, language, pythonAvailable = false, followUpAvailable = false, toolTree = '' }: SystemTextInput): string {
+  const rules = [agentRules(botName), ...(pythonAvailable ? [BOT_PYTHON_CALCULATION_RULE] : []), ...(followUpAvailable ? [BOT_FOLLOW_UP_RULE] : [])].join('\n');
   const data = `# Dados\n\n- Idioma: ${LANGUAGES[language].instruction}`;
   return [
-    withPython(agentRules(botName)),
+    rules,
     ...section('Ferramentas fora da sua lista', toolTree.trim() === '' ? '' : `${BOT_TOOL_TREE_INTRO}\n${toolTree.trim()}`),
     ...section('Regras Globais', globalMemory),
     data,

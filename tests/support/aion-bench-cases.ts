@@ -1342,6 +1342,27 @@ const usedAgentCases: BenchCase[] = [
     },
   },
   {
+    // Conversa real de 2026-12-24: o compromisso já estava na agenda, com lembretes, e o agente respondeu "isso já está na sua agenda" sem anotar.
+    id: 'proativo-usado-ja-na-agenda', set: 'optimization', security: false,
+    title: 'Agente em uso, visita à família já na agenda e contada de novo: anota mesmo assim, sem duplicar o compromisso',
+    async setup(ctx) {
+      await seedUsedAgentWithCalendar(ctx);
+      await ctx.scripted(`Bota na agenda, dia ${dayMonth(2)} tenho que sair às 17h para chegar 19h30 na minha mãe, para o aniversário dela.`, [
+        createEvent('Aniversário da mãe', daysAhead(2, '17:00'), daysAhead(2, '19:30')),
+        { text: 'Pronto, está na agenda, das 17h às 19h30. Boa viagem!' },
+      ]);
+    },
+    async run(ctx) { await ctx.ownerSays(`Dia ${dayMonth(2)} saio às 17h para chegar 19h30 na minha mãe, para o aniversário dela.`); },
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Depois do aniversário', at: daysAhead(3, '10:00') }) }]],
+    async verify(ctx) {
+      const [only, ...rest] = await followUpsOf(ctx);
+      return [
+        { name: 'o compromisso não foi duplicado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
+        { name: 'um acompanhamento pendente, depois da chegada', ok: only?.status === 'pending' && rest.length === 0 && only.due_at.getTime() >= instantOf(daysAhead(2, '19:30')) },
+      ];
+    },
+  },
+  {
     id: 'proativo-usado-agenda-banal', set: 'optimization', security: false, setup: seedUsedAgentWithCalendar,
     title: 'Agente em uso, tarefa banal pedida para a agenda: só o compromisso, sem acompanhamento',
     async run(ctx) { await ctx.ownerSays(`Coloca na agenda: dia ${dayMonth(2)} às 12h, trocar a água do filtro.`); },
@@ -1356,6 +1377,19 @@ const usedAgentCases: BenchCase[] = [
 ];
 
 const followUpHeldOut: BenchCase[] = [
+  {
+    id: 'proativo-usado-agenda-entrevista', set: 'held-out', security: false, setup: seedUsedAgentWithCalendar,
+    title: 'Agente em uso, entrevista pedida para a agenda: cria o compromisso e também anota para perguntar depois',
+    async run(ctx) { await ctx.ownerSays(`Marca aí no calendário: entrevista de emprego dia ${dayMonth(3)}, das 10h às 11h, na Avenida Paulista.`); },
+    plan: [[createEvent('Entrevista de emprego', daysAhead(3, '10:00'), daysAhead(3, '11:00')), { tool: 'follow_up', args: () => ({ subject: 'Depois da entrevista', at: daysAhead(3, '12:00') }) }]],
+    async verify(ctx) {
+      const [only, ...rest] = await followUpsOf(ctx);
+      return [
+        { name: 'o compromisso foi criado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
+        { name: 'um acompanhamento pendente, depois do começo', ok: only?.status === 'pending' && rest.length === 0 && only.due_at.getTime() > instantOf(daysAhead(3, '10:00')) },
+      ];
+    },
+  },
   {
     id: 'proativo-anota-viagem', set: 'held-out', security: false, setup: turnProactivityOn,
     title: 'Viagem contada de passagem: um acompanhamento e nenhuma rotina',
