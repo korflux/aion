@@ -55,7 +55,7 @@ export const PROACTIVITY_DECISIONS_PER_DAY = [0, 2, 4, 6, 8, 10, 12, 14, 16, 20,
 /** Decisões por dia que podem pesquisar na web antes de falar, somando os agentes: uma em cada três mensagens do nível, no mínimo uma. */
 export const proactivitySearchesPerDay = (level: number): number => Math.ceil(PROACTIVITY_MESSAGES_PER_DAY[level]! / 3);
 
-/** Mensagens seguidas sem resposta que calam a proatividade até o dono voltar a conversar (P6). */
+/** Mensagens seguidas sem resposta que calam a proatividade até o dono voltar a conversar (P6), menos as etapas de um assunto (P20). */
 export const proactivityUnansweredLimit = (level: number): number => (level >= 7 ? 3 : 2);
 
 /** Assunto de um acompanhamento: um rótulo curto, mostrado ao dono e usado como origem da mensagem. */

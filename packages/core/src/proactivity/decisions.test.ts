@@ -158,6 +158,34 @@ describe('não chama o modelo', () => {
     await world.waitForStatus(await world.send(other, 'voltei'), 'completed');
     expect(await loop().tickOnce()).toBe(1);
   });
+  it('a etapa de um assunto segue depois das mensagens sem resposta, mas não passa do silêncio nem do teto do dia', async () => {
+    const step = async (dueInMinutes: number) => {
+      const id = await followUp(dueInMinutes, bot, 'Hora de sair');
+      const topic = await world.pool.query<{ id: string }>("INSERT INTO proactive_topics (bot_id, title, source, created_at) VALUES ($1, $2, 'conversation', $3) RETURNING id", [bot.id, `Viagem ${id}`, clock]);
+      await world.pool.query('UPDATE proactive_followups SET topic_id = $2 WHERE id = $1', [id, topic.rows[0]!.id]);
+      return id;
+    };
+    for (let n = 0; n < 2; n += 1) {
+      await followUp();
+      expect(await loop().tickOnce()).toBe(1);
+      clock = minutes(60);
+    }
+    const [plain, first] = [await followUp(-10), await step(-5)];
+    expect(await loop().tickOnce()).toBe(1);
+    expect([await statusOf(plain), await statusOf(first)]).toEqual(['pending', 'done']);
+    await world.pool.query('DELETE FROM proactive_followups WHERE id = $1', [plain]);
+
+    clock = minutes(60); // três mensagens hoje: o teto do nível 5
+    const capped = await step(-5);
+    requests = [];
+    expect(await loop().tickOnce()).toBe(0);
+    clock = new Date('2026-12-22T09:00:00Z'); // 6h do dia seguinte: teto zerado, ainda em silêncio
+    expect(await loop().tickOnce()).toBe(0);
+    expect([requests.length, await statusOf(capped)]).toEqual([0, 'pending']);
+    clock = new Date('2026-12-22T11:30:00Z');
+    expect(await loop().tickOnce()).toBe(1);
+    expect(await statusOf(capped)).toBe('done');
+  });
   it('um dia depois da hora marcada, quando expira', async () => {
     const id = await followUp(-25 * 60);
     expect(await loop().tickOnce()).toBe(0);

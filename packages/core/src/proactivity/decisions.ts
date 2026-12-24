@@ -3,7 +3,7 @@
 //
 // Uma olhada (`look-schedule.ts`) confere primeiro os limites e depois o que há de novo (`news.ts`), sem modelo; sem novidade termina aí, menos a olhada livre do dia. Só
 // então segue o mesmo fluxo de um acompanhamento vencido:
-//   1. RESERVA (transação que trava `app_settings`, sem modelo): chave, silêncio, mensagens, decisões e gasto do dia, mensagens sem resposta. Passou, grava a decisão
+//   1. RESERVA (transação que trava `app_settings`, sem modelo): chave, silêncio, mensagens, decisões e gasto do dia, mensagens sem resposta (que não seguram a etapa de um assunto). Passou, grava a decisão
 //      `pending` com o pior caso do custo. A trava é a mesma do desligamento e serializa dois workers: juntos não passam de nenhum teto.
 //   2. DECISÃO: uma chamada curta ao Haiku (`decision-prompt.ts`), sem ferramentas e sem cache, que já traz a mensagem pronta. Ela pode pedir UMA pesquisa na web, feita pelo servidor, e aí uma segunda
 //      chamada decide com o resultado. Com e-mail nas novidades não há pesquisa: o texto de um estranho não pode compor o que sai para a web.
@@ -249,25 +249,29 @@ export class ProactivityLoop {
     for (const { id } of old.rows) await withTransaction(this.pool, (tx) => resolveFollowUps(tx, { status: 'expired', at, id }));
   }
 
-  /** O dono aceita uma mensagem agora? Chave, silêncio, teto de mensagens do dia e mensagens sem resposta. Devolve as preferências, ou nulo. Exige a trava de `app_settings`. */
-  private async canSpeak(tx: Queryable, at: Date, timeZone: string): Promise<ProactivitySettings | null> {
+  /** O dono aceita uma mensagem agora? Chave, silêncio, teto de mensagens do dia e, menos para a etapa de um assunto, mensagens sem resposta. Devolve as preferências, ou nulo. Exige a trava de `app_settings`. */
+  private async canSpeak(tx: Queryable, at: Date, timeZone: string, step = false): Promise<ProactivitySettings | null> {
     const settings = await readProactivity(tx, { lock: true });
     if (settings.enabled !== true || inQuietHours(settings, at, timeZone)) return null;
     const today = await tx.query<{ total: number }>("SELECT count(*)::int AS total FROM proactive_decisions WHERE local_day = $1 AND outcome = 'spoke'", [localDay(at, timeZone)]);
     if (today.rows[0]!.total >= PROACTIVITY_MESSAGES_PER_DAY[settings.level]!) return null;
-    const limit = proactivityUnansweredLimit(settings.level);
-    // Sem resposta = nenhuma mensagem do dono, a nenhum agente, depois dela.
+    return !step && (await this.isIgnored(tx, settings.level)) ? null : settings;
+  }
+
+  /** As últimas mensagens ficaram sem resposta até o limite do nível? Sem resposta = nenhuma mensagem do dono, a nenhum agente, depois dela. As etapas contam aqui, mas não param por isto. */
+  private async isIgnored(tx: Queryable, level: number): Promise<boolean> {
+    const limit = proactivityUnansweredLimit(level);
     const ignored = await tx.query<{ total: number }>(
       `SELECT count(*)::int AS total FROM (SELECT message_id FROM proactive_decisions WHERE outcome = 'spoke' ORDER BY finished_at DESC LIMIT $1) d
         WHERE d.message_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.id > d.message_id AND m.role = 'user')`,
       [limit],
     );
-    return ignored.rows[0]!.total >= limit ? null : settings;
+    return ignored.rows[0]!.total >= limit;
   }
 
   /** `canSpeak` mais o que a chamada consome: decisões e gasto do dia. Nulo = o modelo não pode ser chamado. */
-  private async budget(tx: Queryable, at: Date, timeZone: string, model: DecisionModel): Promise<ProactivitySettings | null> {
-    const settings = await this.canSpeak(tx, at, timeZone);
+  private async budget(tx: Queryable, at: Date, timeZone: string, model: DecisionModel, step = false): Promise<ProactivitySettings | null> {
+    const settings = await this.canSpeak(tx, at, timeZone, step);
     if (settings === null) return null;
     const spent = await tx.query<{ decisions: number; usd: number }>(
       'SELECT count(*)::int AS decisions, coalesce(sum(coalesce(cost_usd, reserved_usd)), 0)::float8 AS usd FROM proactive_decisions WHERE local_day = $1',
@@ -310,18 +314,20 @@ export class ProactivityLoop {
     return withTransaction(this.pool, async (tx) => {
       const at = this.now();
       const { timeZone } = await readAppSettings(tx);
-      const settings = await this.budget(tx, at, timeZone, model);
+      const settings = await this.budget(tx, at, timeZone, model, true);
       if (settings === null) return null;
+      // O dono não respondeu às últimas: só as etapas de um assunto, que ele vê e pode parar, seguem.
+      const onlySteps = await this.isIgnored(tx, settings.level);
 
       const due = await tx.query<{ id: string; subject: string; due_at: Date; created_at: Date; bot_id: string; name: string; conversation_id: string; title: string | null; starts_at: Date | null }>(
         `SELECT f.id, f.subject, f.due_at, f.created_at, f.bot_id, b.name, c.id AS conversation_id, t.title, t.starts_at
            FROM proactive_followups f LEFT JOIN proactive_topics t ON t.id = f.topic_id JOIN bots b ON b.id = f.bot_id JOIN conversations c ON c.bot_id = b.id
-          WHERE f.status = 'pending' AND f.due_at <= $1 AND b.archived_at IS NULL AND b.proactive
+          WHERE f.status = 'pending' AND f.due_at <= $1 AND b.archived_at IS NULL AND b.proactive AND (NOT $4 OR f.topic_id IS NOT NULL)
             AND NOT EXISTS (SELECT 1 FROM proactive_decisions d WHERE d.followup_id = f.id AND (d.outcome = 'pending' OR d.finished_at > $2))
             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.created_at > $3)
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = c.id AND r.status IN ('queued', 'running', 'waiting_approval'))
           ORDER BY f.due_at, f.id`,
-        [at, new Date(at.getTime() - RETRY_AFTER_MS), new Date(at.getTime() - CONVERSATION_GAP_MS)],
+        [at, new Date(at.getTime() - RETRY_AFTER_MS), new Date(at.getTime() - CONVERSATION_GAP_MS), onlySteps],
       );
       for (const row of due.rows) {
         if (await hasLivePresence(tx, row.conversation_id, at)) continue;
@@ -517,7 +523,7 @@ export class ProactivityLoop {
       const { topic } = reserved;
       const step = topic.kind === 'followup' ? topic.care : null;
       let noted: NotedCare | null = null;
-      const allowed = (await this.canSpeak(tx, at, timeZone)) !== null;
+      const allowed = (await this.canSpeak(tx, at, timeZone, step !== null)) !== null;
       const origin = step?.title ?? (decision?.origin || (topic.kind === 'followup' ? topic.subject : 'Olhada do dia'));
       /** O assunto está decidido: o acompanhamento termina, ou as fontes avançam. */
       const settle = () => (topic.kind === 'followup' ? resolveFollowUps(tx, { status: 'done', at, id: topic.id }) : saveCursors(tx, reserved.botId, topic.news.cursors, at));
