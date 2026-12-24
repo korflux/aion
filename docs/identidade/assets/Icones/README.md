@@ -4,4 +4,4 @@
 - `app-icon-maskable.svg`: versão maskable, estrela chapada dentro da zona segura de 80% (o Android recorta em círculo ou squircle).
 - `favicon.svg`: a mesma estrela chapada sobre tinta, 32 e 16 px.
 - `push-badge.svg`: estrela branca sobre transparente. Ícone pequeno da notificação no Android, que só usa o alfa.
-- `push-icone-grande.svg`: Faísca simples sobre disco tinta, ícone grande da notificação.
+- `push-icone-grande.svg`: Faísca simples sobre disco tinta, ícone grande da notificação até 2026-12-23 (hoje sai de `gerador/faisca.mjs`, na cor do agente).

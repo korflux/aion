@@ -20,9 +20,9 @@ import { readAttachmentTool } from './read-attachment';
 import { getRoutineTool, listRoutinesTool, proposeRoutineChangeTool } from './routine-tools';
 import { searchHistoryTool } from './search-history';
 import { editSoulTool } from './edit-soul';
-import { DEFAULT_WITHOUT_PROACTIVITY, createRunsWorld, type RunsWorld } from './test-support';
+import { createRunsWorld, type RunsWorld } from './test-support';
 import { describeArgumentIssues, modelJsonSchema, parseToolArguments, TOOL_ARGUMENTS_MAX_BYTES } from './tool-arguments';
-import { ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
+import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 
 /** Teto de regressão, em caracteres, das definições que o bot publica no pedido inicial (portas e mais usadas, ~20,7 mil medidos em 07/11/2026 sem conector; o catálogo core de antes pesava até 29.000). */
 const TOOLS_CHARS_CEILING = 22_000;
@@ -310,10 +310,10 @@ describe('motor real: chamada com texto no lugar de objeto executa; lista fixa d
       const request = world.conversationRequests().at(-1)!.body as { tools: { function: { name: string; description: string } }[]; messages: { content: string }[] };
       const offered = request.tools.map((entry) => entry.function.name);
       // Bot (phase 15, passo 11): as portas, depois a lista padrão das mais usadas (DEFAULT_MOST_USED, a parte que o passo 12 recalcula por bot).
-      expect(offered).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_WITHOUT_PROACTIVITY]);
+      expect(offered).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
       // O índice da árvore (seção "Ferramentas fora da sua lista" do turno de sistema, phase 15, passo 12) lista o catálogo inteiro por galho, sem marcar o que já está na lista: estrutura de tabela, importação, exclusões, gestão de rotinas, docs.
       const index = request.messages[0]!.content;
-      for (const name of ['table_update', 'get_routine', 'table_delete_table', 'doc_list', 'table_import_attachment', 'edit_soul', 'search_history', ...DEFAULT_WITHOUT_PROACTIVITY]) expect(index).toContain(name);
+      for (const name of ['table_update', 'get_routine', 'table_delete_table', 'doc_list', 'table_import_attachment', 'edit_soul', 'search_history', ...DEFAULT_MOST_USED]) expect(index).toContain(name);
 
       // Custo do catálogo base publicado (reenviado a cada etapa; estável, então fica em cache): teto de regressão em caracteres (o catálogo core de antes pesava até 29.000).
       const toolsChars = JSON.stringify(request.tools.map((entry) => entry.function)).length;

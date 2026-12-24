@@ -6,9 +6,11 @@
 import type { Bot, RoutineInput, RoutineProposal, RoutineProposalCard, RoutineReplace, RoutineScheduleSettings } from '@aion/shared';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { DomainError } from '../errors';
+import { PushService } from '../push/service';
 import { proposeRoutineTool } from '../runs/propose-routine';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
 import type { ToolContext } from '../runs/tools';
+import { parseQuietEnding } from './quiet';
 import { RoutineScheduler } from './scheduler';
 import { RoutineService } from './service';
 
@@ -41,6 +43,85 @@ const every5: RoutineScheduleSettings = { schedule: { type: 'interval', every: 5
 async function createRoutine(botId: string, overrides: Partial<RoutineInput> = {}) {
   return world.routines.create({ name: 'Resumo', botId, instruction: 'Resuma o dia', ...daily('07:00'), ...overrides }, ORIGIN);
 }
+
+describe('rotina que termina sem aviso (QUIET-01)', () => {
+  const unreadOf = async (botId: string) => (await world.bots.list()).find((bot) => bot.id === botId);
+  const pushesOf = async (runId: string) => (await world.pool.query("SELECT 1 FROM push_events WHERE run_id = $1", [runId])).rowCount;
+  const repliesOf = async (bot: Bot) => (await world.timeline(bot)).filter((entry) => entry.kind === 'text' && entry.role === 'assistant' && entry.status !== 'discarded').map((entry) => entry.content);
+  const cardOf = async (bot: Bot) => (await world.timeline(bot)).find((entry) => entry.data?.type === 'routine_run');
+  async function fire(bot: Bot, instruction: string): Promise<string> {
+    const routine = await createRoutine(bot.id, { instruction });
+    clock = new Date('2026-10-01T10:00:30Z');
+    expect(await world.scheduler.tickOnce()).toBe(1);
+    const runId = (await runsOf(routine.id))[0]!.id;
+    return runId;
+  }
+
+  beforeAll(async () => {
+    // Um aparelho registrado: sem ele nenhum push nasce, e a ausência de push não provaria nada.
+    await new PushService({ pool: world.pool, config: { enabled: false }, now: () => clock }).registerDevice('device-quiet', ORIGIN);
+  });
+  afterAll(async () => { await world.pool.query('DELETE FROM push_devices'); });
+
+  it('disparada pela agenda: nenhum texto, push, bolinha nem prévia; o cartão guarda o motivo e o modelo o lê depois', async () => {
+    const bot = await world.createBot();
+    const before = (await unreadOf(bot.id))?.preview;
+    const runId = await fire(bot, '[quieta-pesquisar:nada urgente]');
+    await world.waitForStatus(runId, 'completed');
+    expect(await repliesOf(bot)).toEqual([]);
+    expect((await cardOf(bot))?.data).toMatchObject({ state: 'completed', quietReason: 'nada urgente' });
+    expect((await world.timeline(bot)).some((entry) => entry.kind === 'activity' && entry.status === 'completed')).toBe(true);
+    expect(await pushesOf(runId)).toBe(0);
+    expect(await unreadOf(bot.id)).toMatchObject({ unread: false, preview: before });
+
+    const next = await world.send(bot, 'A rotina rodou?');
+    await world.waitForStatus(next, 'completed');
+    expect(JSON.stringify(world.conversationRequests().at(-1)?.body)).toContain('concluída sem avisar o dono. Motivo: nada urgente');
+    // Para o modelo a rodada quieta termina num turno do agente; sem ele os resultados antigos ficam colados na rodada seguinte.
+    expect(JSON.stringify(world.conversationRequests().at(-1)?.body)).toContain('[SEM_AVISO] nada urgente');
+  });
+
+  it('a que tem o que contar segue com resposta, push e bolinha', async () => {
+    const bot = await world.createBot();
+    const runId = await fire(bot, 'Resuma o dia');
+    await world.waitForStatus(runId, 'completed');
+    expect(await repliesOf(bot)).toHaveLength(1);
+    expect(await pushesOf(runId)).toBe(1);
+    expect((await unreadOf(bot.id))?.unread).toBe(true);
+  });
+
+  it('sem nenhuma consulta nesta execução o servidor manda conferir uma vez; se ainda assim nada for consultado, avisa', async () => {
+    const bot = await world.createBot();
+    const runId = await fire(bot, '[quieta:nada urgente]');
+    await world.waitForStatus(runId, 'completed');
+    expect((await cardOf(bot))?.data).toMatchObject({ quietRechecked: true });
+    expect((await cardOf(bot))?.data).not.toHaveProperty('quietReason');
+    const requests = world.conversationRequests().slice(-2).map((request) => JSON.stringify(request.body));
+    expect(requests.map((body) => body.includes('Verificação do sistema'))).toEqual([false, true]);
+    expect(await repliesOf(bot)).toEqual(['nada urgente']);
+    expect(await pushesOf(runId)).toBe(1);
+  });
+
+  it('"Executar agora" e mensagem do dono sempre têm resposta: o marcador sai e o motivo vira o texto', async () => {
+    const bot = await world.createBot();
+    const routine = await createRoutine(bot.id, { instruction: '[quieta:nada urgente]' });
+    const manual = await world.routines.runNow(routine.id, ORIGIN);
+    await world.waitForStatus(manual.id, 'completed');
+    expect((await cardOf(bot))?.data).not.toHaveProperty('quietReason');
+    expect(await pushesOf(manual.id)).toBe(1);
+    const sent = await world.send(bot, '[quieta:tudo certo]');
+    await world.waitForStatus(sent, 'completed');
+    expect(await repliesOf(bot)).toEqual(['nada urgente', 'tudo certo']);
+  });
+
+  it('o marcador só vale no começo do texto e com uma única linha curta; o que passa disso é resposta', () => {
+    expect(parseQuietEnding('Há 2 e-mails urgentes. [SEM_AVISO]')).toBeNull();
+    expect(parseQuietEnding('\n[SEM_AVISO]: nada de novo\n')).toEqual({ text: 'nada de novo', quiet: true });
+    expect(parseQuietEnding('[SEM_AVISO]')).toEqual({ text: 'Nada de novo para contar.', quiet: true });
+    expect(parseQuietEnding('[SEM_AVISO] Corrigindo:\n\nO Leite está com 3.')).toEqual({ text: 'Corrigindo:\n\nO Leite está com 3.', quiet: false });
+    expect(parseQuietEnding(`[SEM_AVISO] ${'a'.repeat(201)}`)?.quiet).toBe(false);
+  });
+});
 
 const runsOf = async (routineId: string) =>
   (await world.pool.query<{ id: string; status: string; input: string; routine_name: string | null; routine_id: string | null }>(
@@ -110,7 +191,7 @@ describe('disparo no horário previsto (F13, A12)', () => {
     // T20: o resultado do bot NÃO é copiado para o cartão (apareceria duas vezes na conversa); ele é a mensagem do bot logo abaixo.
     expect(card?.data).not.toHaveProperty('result');
     const reply = timeline.find((entry) => entry.kind === 'text' && entry.role === 'assistant');
-    expect(String(reply?.content)).toContain('Resuma o dia'); // o provedor falso ecoa o último turno
+    expect(String(reply?.content)).toContain('Rotina "Resumo" iniciada'); // o provedor falso ecoa o começo do último turno; a instrução é conferida no pedido, abaixo
     // A execução de rotina não gera o cartão de falha nem a bolha do dono; o cartão da rotina abre a rodada.
     expect(timeline.some((entry) => entry.role === 'user')).toBe(false);
 

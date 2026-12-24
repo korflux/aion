@@ -1,8 +1,6 @@
 // Apoio dos testes das execuções (T6): um mundo completo e descartável com PostgreSQL real, o provedor falso e os serviços de
 // verdade (bots, modelos, conversa e motor de execução), com tempos curtos no motor para provar cada limite sem esperar.
 // Só testes importam este arquivo; ele não sai no bundle de produção (nada em `src/index.ts` o exporta).
-import { FOLLOW_UP_TOOL } from './follow-up-tools';
-import { DEFAULT_MOST_USED } from './tool-discovery';
 import { providerOfModel, type Bot, type BotCreate, type ContextWindowTokens } from '@aion/shared';
 import { inject } from 'vitest';
 import { ApprovalService } from '../approvals/service';
@@ -42,8 +40,6 @@ export const FAST_ENGINE: Partial<RunEngineConfig> = { pollMs: 20, heartbeatMs: 
  */
 export const REAL_MODEL_ENGINE: Partial<RunEngineConfig> = { pollMs: 50, heartbeatMs: 5_000, flushMs: 50, leaseMs: 60_000 };
 
-/** A lista padrão das mais usadas num mundo com a proatividade sem resposta (o padrão): `follow_up` só existe com ela ligada. */
-export const DEFAULT_WITHOUT_PROACTIVITY: readonly string[] = DEFAULT_MOST_USED.filter((name) => name !== FOLLOW_UP_TOOL);
 
 export const ORIGIN = { ip: '127.0.0.1', userAgent: 'teste' };
 

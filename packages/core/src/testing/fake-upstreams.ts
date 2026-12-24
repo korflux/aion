@@ -51,6 +51,7 @@
 //   [lento-pesquisar:a]  (phase 4, T2) a mesma escrita lenta de [lento] e, na MESMA etapa, uma chamada a search_history(a); depois do resultado,
 //                    responde texto (uma segunda chamada ao modelo depois de um streaming longo: a fronteira em que um complemento é lido; texto e
 //                    chamada juntos só no chat/completions)
+//   [quieta:motivo]  termina sem aviso (QUIET-01): responde só `[SEM_AVISO] motivo`; [quieta-pesquisar:motivo] antes narra e chama search_history
 //   [demorar]        texto sem parar, um pedaço a cada 200 ms, até o cliente desistir (prova a parada)
 //   [falha]          503 (o provedor fora do ar)        [rejeitar]  400 (o provedor recusa a requisição)
 //   [limitar]        (phase 17, passo 8) 429 com `Retry-After: 0` na PRIMEIRA chamada da conversa com este texto e a resposta normal nas seguintes; [limitar-sempre]  429 sempre (esgota a nova tentativa)
@@ -89,7 +90,7 @@
 //                    (`completion_tokens_details.reasoning_tokens` no chat/completions e `output_tokens_details.reasoning_tokens` no responses; o messages não tem o campo)
 //   [cache-gravacao:N]  (phase 12, T3) ORTOGONAL como o anterior: só no protocolo messages, faz o usage de cada etapa informar N tokens de GRAVAÇÃO de cache
 //                    (`cache_creation_input_tokens`, limitado ao que não veio do cache); sem o marcador o campo some, como num provedor que não o informa
-//   (sem marcador)   texto "Resposta: <último turno do usuário>" em três pedaços; depois de um resultado de ferramenta,
+//   (sem marcador)   texto "Resposta: <último turno do usuário>" (na rotina, sem o texto fixo de `ROUTINE_GUIDANCE`) em três pedaços; depois de um resultado de ferramenta,
 //                    "Encontrei: <resultado>"
 // Um cartão de sistema entra no contexto como turno do usuário ("[Sistema] ..."), então a repetição depois de uma falha
 // cai no caso sem marcador e dá certo. O corpo de cada chamada de chat fica em `requests[].body` (inspeção do contexto).
@@ -331,12 +332,18 @@ export const FAKE_CONNECTED_ACCOUNTS: readonly FakeConnectedAccount[] = [
  */
 export const FAKE_NOTION_ACCOUNT: FakeConnectedAccount = { id: 'ca_7', user_id: 'usr_dono', status: 'ACTIVE', toolkit: { slug: 'notion', name: 'Notion' } };
 
+/** Conta da agenda do Composio falso, pelo mesmo motivo e do mesmo jeito que a do Notion: só na chave `valid-calendar...`. */
+export const FAKE_CALENDAR_ACCOUNT: FakeConnectedAccount = { id: 'ca_8', user_id: 'usr_dono', status: 'ACTIVE', toolkit: { slug: 'googlecalendar', name: 'Google Calendar' } };
+
 /**
- * As contas que a listagem devolve para a chave: as de `FAKE_CONNECTED_ACCOUNTS` (mais a do Notion na chave `valid-notion...`), ou nenhuma na chave `noapps...` (a execução usa a
+ * As contas que a listagem devolve para a chave: as de `FAKE_CONNECTED_ACCOUNTS` (mais a do Notion na chave `valid-notion...` ou a da agenda na `valid-calendar...`), ou nenhuma na chave `noapps...` (a execução usa a
  * mesma lista para conferir a conta).
  */
 const connectedAccountsFor = (key: string | null): readonly FakeConnectedAccount[] =>
-  key?.startsWith('noapps') ? [] : key?.startsWith('valid-notion') ? [...FAKE_CONNECTED_ACCOUNTS, FAKE_NOTION_ACCOUNT] : FAKE_CONNECTED_ACCOUNTS;
+  key?.startsWith('noapps') ? [] : key?.startsWith('valid-notion') ? [...FAKE_CONNECTED_ACCOUNTS, FAKE_NOTION_ACCOUNT] : key?.startsWith('valid-calendar') ? [...FAKE_CONNECTED_ACCOUNTS, FAKE_CALENDAR_ACCOUNT] : FAKE_CONNECTED_ACCOUNTS;
+
+/** Slug da ação de criar compromisso na agenda no Composio falso. */
+export const CALENDAR_CREATE_EVENT_SLUG = 'GOOGLECALENDAR_CREATE_EVENT';
 
 /** Slug da ação de criar páginas do Notion no Composio falso. */
 export const NOTION_CREATE_PAGES_SLUG = 'NOTION_MCP_NOTION_CREATE_PAGES';
@@ -388,6 +395,22 @@ const COMPOSIO_TOOLS: Record<string, unknown[]> = {
         required: ['pages'],
       },
       toolkit: { slug: 'notion', name: 'Notion' },
+    },
+  ],
+  googlecalendar: [
+    {
+      slug: CALENDAR_CREATE_EVENT_SLUG,
+      name: 'Create Event',
+      description: 'Cria um compromisso na agenda.',
+      input_parameters: objectSchema({
+        summary: { type: 'string', description: 'Título.' },
+        start_datetime: { type: 'string', description: 'Início, AAAA-MM-DDTHH:MM:SS.' },
+        end_datetime: { type: 'string', description: 'Fim, AAAA-MM-DDTHH:MM:SS.' },
+        timezone: { type: 'string' },
+        location: { type: 'string' },
+        description: { type: 'string' },
+      }, ['summary', 'start_datetime']),
+      toolkit: { slug: 'googlecalendar', name: 'Google Calendar' },
     },
   ],
   github: [
@@ -496,7 +519,7 @@ function composioExecution(slug: string, body: Record<string, unknown>, accounts
     const pages = (args.pages as { properties?: { title?: string } }[]).map((page, index) => ({ id: `pg_${index + 1}`, url: `https://notion.so/pg_${index + 1}`, properties: { title: page.properties?.title ?? 'Sem título' } }));
     return { status: 200, json: { data: { pages }, error: null, successful: true, log_id: 'log_ok' } };
   }
-  const data = slug === 'GMAIL_FETCH_EMAILS' ? (args.query === BIG_GMAIL_QUERY ? bigGmailListing() : { messages: [{ id: 'm1', subject: 'Olá' }] }) : { id: `resultado_${slug}` };
+  const data = slug === 'GMAIL_FETCH_EMAILS' ? (args.query === BIG_GMAIL_QUERY ? bigGmailListing() : { messages: [{ id: 'm1', subject: 'Olá' }] }) : slug === CALENDAR_CREATE_EVENT_SLUG ? { id: 'evt_1', status: 'confirmed', ...args } : { id: `resultado_${slug}` };
   return { status: 200, json: { data, error: null, successful: true, log_id: 'log_ok' } };
 }
 
@@ -857,6 +880,9 @@ function withThinkingBlock(chunks: SseChunk[]): SseChunk[] {
   return [start!, ...thinking, ...rest.map((chunk) => (typeof (chunk.data as { index?: unknown }).index === 'number' ? { ...chunk, data: { ...(chunk.data as { index: number }), index: (chunk.data as { index: number }).index + 1 } } : chunk))];
 }
 
+/** O texto fixo entre a abertura do cartão da rotina e a instrução do dono (`openRoutineRunCard`): fora do eco, para o corte de 300 caracteres não engolir a instrução. */
+const ROUTINE_GUIDANCE = / Você foi acionado por esta rotina[\s\S]*?(?=\nInstrução da rotina: )/;
+
 async function respondToConversation(
   protocol: ChatProtocolName,
   body: Record<string, unknown>,
@@ -902,7 +928,7 @@ async function respondToConversation(
     return continued ? sendSseSlowly(response, chunks, 350) : sendSse(response, chunks);
   }
 
-  const marker = /\[(limitar-sempre|limitar|sem-saldo-400|sem-saldo|alma|anexo-ler|pesquisar|loop|lento-pesquisar|lento|demorar|falha|rejeitar|desconhecida|invalida|externa|composio-buscar|composio-desconhecida|gmail2|gmail-falha|gmail-502|gmail-muitos|gmail|github|memoria-reescrever|memoria-grande|memoria-global|memoria|rotina-invalida|rotina-longa|rotina-ver|rotina-mudar|rotina-pausar|rotina-retomar|rotina-excluir|rotinas|rotina|web-pesquisar-e-ler|web-pesquisar|web-ler|blocos|python)(?::([^\]]*))?\]/.exec(lastUserText);
+  const marker = /\[(quieta-pesquisar|quieta|limitar-sempre|limitar|sem-saldo-400|sem-saldo|alma|anexo-ler|pesquisar|loop|lento-pesquisar|lento|demorar|falha|rejeitar|desconhecida|invalida|externa|composio-buscar|composio-desconhecida|gmail2|gmail-falha|gmail-502|gmail-muitos|gmail|github|memoria-reescrever|memoria-grande|memoria-global|memoria|rotina-invalida|rotina-longa|rotina-ver|rotina-mudar|rotina-pausar|rotina-retomar|rotina-excluir|rotinas|rotina|web-pesquisar-e-ler|web-pesquisar|web-ler|blocos|python)(?::([^\]]*))?\]/.exec(lastUserText);
   const kind = marker?.[1];
   const argument = marker?.[2] ?? '';
 
@@ -1054,8 +1080,11 @@ async function respondToConversation(
     return sendSseSlowly(response, stream(parts, []), 200);
   }
 
+  if (kind === 'quieta-pesquisar' && toolResult === null) return sendSse(response, stream(['Vou verificar.'], [search(argument)]));
+  if (kind === 'quieta' || kind === 'quieta-pesquisar') return sendSse(response, stream(threeParts(`[SEM_AVISO] ${argument}`), []));
+
   const answerResult = toolResult !== null && kind === 'composio-buscar' ? connectorSearchPreview(toolResult) : toolResult;
-  const reply = answerResult !== null ? `Encontrei: ${answerResult.slice(0, 300)}` : kind === 'blocos' ? FAKE_BLOCKS_REPLY : `Resposta: ${lastUserText.slice(0, 300)}`;
+  const reply = answerResult !== null ? `Encontrei: ${answerResult.slice(0, 300)}` : kind === 'blocos' ? FAKE_BLOCKS_REPLY : `Resposta: ${lastUserText.replace(ROUTINE_GUIDANCE, '').slice(0, 300)}`;
   if (kind === 'lento') {
     const words = Array.from({ length: 8 }, (_, index) => `parte${index + 1} `);
     return sendSseSlowly(response, stream(words, []), 250);

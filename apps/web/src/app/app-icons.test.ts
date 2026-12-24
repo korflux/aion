@@ -2,7 +2,7 @@
 // gerados por `tests/support/generate-app-icons.mjs` a partir dos SVG de `docs/identidade/assets/Icones`, e confere o que o aceite pede: cada arquivo do manifesto,
 // do `metadata`, do favicon e do push existe com o tamanho declarado; o ícone do app é a estrela chapada sobre a tinta com os cantos transparentes (desde
 // 2026-11-15; antes era a Faísca inteira); o apple-touch é um quadrado opaco sem cantos; o desenho do ícone mascarável cabe na zona segura (círculo de 80 %
-// central que os sistemas preservam ao recortar); o favicon é a mesma estrela, em arquivo próprio de 32 e 16 px; o ícone grande do push é a Faísca sobre o disco tinta e o pequeno só tem alfa (branco sobre transparente). Fecha com o manifesto
+// central que os sistemas preservam ao recortar); o favicon é a mesma estrela, em arquivo próprio de 32 e 16 px; os ícones grandes do push são a Faísca num disco no tom da cor dela e o pequeno só tem alfa (branco sobre transparente). Fecha com o manifesto
 // (as cores do fundo do app e os dois atalhos).
 // ENDEREÇO PELO CONTEÚDO (T9): todo endereço de ícone leva o hash do conteúdo no nome, e o registro `lib/app-icons.json` (gravado pelo gerador) é a fonte única que o
 // manifesto e o layout leem. O bloco `ícones: endereço pelo conteúdo` reprova se um arquivo mudar sem o nome mudar (a borda e o Android continuariam com o desenho
@@ -15,6 +15,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { inflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
+import { BOT_COLORS } from '@aion/shared';
 import appIcons from '@/lib/app-icons.json';
 import { metadata, viewport } from './layout';
 import manifest from './manifest';
@@ -150,9 +151,9 @@ const APP_ICONS = [APPLE_TOUCH, ...MANIFEST_ICONS];
 
 /**
  * Ícones que o `sw.js` põe no aviso, lidos EXECUTANDO o worker de verdade: carrega o arquivo num contexto isolado com um `self` mínimo, dispara um `push` sem
- * dados (o aviso genérico) e devolve o `icon` e o `badge` que ele passou a `showNotification`. Sem id de evento não há conferência no servidor, então não precisa de `fetch`.
+ * dados (o aviso genérico) e devolve o `icon` e o `badge` que ele passou a `showNotification`, mais o mapa das Faíscas por cor e pose. Sem id de evento não há conferência no servidor, então não precisa de `fetch`.
  */
-async function iconsOfServiceWorker(): Promise<{ icon: string; badge: string }> {
+async function iconsOfServiceWorker(): Promise<{ icon: string; badge: string; agents: Record<string, Record<string, string>> }> {
   type PushEvent = { data: null; waitUntil(work: Promise<unknown>): void };
   let onPush: ((event: PushEvent) => void) | undefined;
   let shown: { icon: string; badge: string } | undefined;
@@ -170,12 +171,15 @@ async function iconsOfServiceWorker(): Promise<{ icon: string; badge: string }> 
     },
     clients: { claim: async () => undefined, matchAll: async () => [] },
   };
-  vm.runInContext(SERVICE_WORKER_SOURCE, vm.createContext({ self, URL }));
+  const context = vm.createContext({ self, URL });
+  vm.runInContext(SERVICE_WORKER_SOURCE, context);
+  // `const` de topo não vira propriedade do contexto, mas um segundo script nele a enxerga.
+  const agents = JSON.parse(vm.runInContext('JSON.stringify(AGENT_ICONS)', context) as string) as Record<string, Record<string, string>>;
   const pending: Promise<unknown>[] = [];
   onPush?.({ data: null, waitUntil: (work) => pending.push(work) });
   await Promise.all(pending);
   if (!shown) throw new Error('o sw.js não mostrou notificação para o push sem dados');
-  return shown;
+  return { ...shown, agents };
 }
 
 describe('ícones: endereço pelo conteúdo (T9)', () => {
@@ -207,6 +211,7 @@ describe('ícones: endereço pelo conteúdo (T9)', () => {
       layoutIcons.apple,
       worker.icon,
       worker.badge,
+      ...Object.values(worker.agents).flatMap((poses) => Object.values(poses)),
     ];
     for (const publicPath of referenced) {
       expect(Object.values(appIcons), `${publicPath} está no registro`).toContain(publicPath);
@@ -215,7 +220,10 @@ describe('ícones: endereço pelo conteúdo (T9)', () => {
     // Nenhum ícone gerado fica sem uso: cada endereço do registro é referenciado por manifesto, layout ou push.
     expect([...new Set(referenced)].sort()).toEqual(Object.values(appIcons).sort());
     // O aviso usa os dois arquivos próprios do push, não os do app.
-    expect(worker).toEqual({ icon: appIcons.notificationIcon, badge: appIcons.notificationBadge });
+    expect(worker).toMatchObject({ icon: appIcons.notificationIcon, badge: appIcons.notificationBadge });
+    // Toda cor de agente tem a Faísca nas três poses do aviso: uma cor nova em BOT_COLORS exige rodar o gerador.
+    expect(Object.keys(worker.agents)).toEqual(BOT_COLORS.map(({ hex }) => hex));
+    for (const poses of Object.values(worker.agents)) expect(Object.keys(poses)).toEqual(['idle', 'waiting', 'error']);
   });
 });
 
@@ -308,21 +316,32 @@ describe('favicon: a estrela da marca', () => {
 const NOTIFICATION_ICON = appIcons.notificationIcon;
 const NOTIFICATION_BADGE = appIcons.notificationBadge;
 
+/** Os discos do push: nome, cor da Faísca e arquivo (o genérico do Aion e cada cor de agente nas três poses). */
+const DISCS: [string, string, string][] = [
+  ['Aion', FAISCA, NOTIFICATION_ICON],
+  ...BOT_COLORS.flatMap(({ name, hex: color }) =>
+    ['idle', 'waiting', 'error'].map((pose): [string, string, string] => [`${name} ${pose}`, color.toLowerCase(), (appIcons as Record<string, string>)[`agent-${color.slice(1).toLowerCase()}-${pose}`]!]),
+  ),
+];
+
 describe('push: ícone grande e ícone pequeno', () => {
   it('os dois arquivos do aviso existem e nenhum deles é um ícone do app', () => {
     expect(APP_ICONS.map((icon) => icon.src)).not.toContain(NOTIFICATION_ICON);
     expect(APP_ICONS.map((icon) => icon.src)).not.toContain(NOTIFICATION_BADGE);
   });
 
-  it('o ícone grande é a Faísca simples sobre o disco tinta de 192 px: cantos transparentes, borda do disco opaca e o azul da Faísca no centro', () => {
-    const png = readIcon(NOTIFICATION_ICON);
+  it.each(DISCS)('ícone grande, %s: disco de 192 px com cantos transparentes, borda opaca no tom escuro da cor e a cor no corpo da Faísca', (_name, color, path) => {
+    const png = readIcon(path);
     expect([png.width, png.height]).toEqual([192, 192]);
     expect(png.hasAlpha).toBe(true);
     for (const [x, y] of corners(png)) expect(png.pixel(x, y)[3], `canto ${x},${y}`).toBe(0);
-    // Um disco encostado nos quatro lados: a poucos pixels do meio de cada borda já é tinta opaca.
-    for (const [x, y] of [[96, 4], [96, 187], [4, 96], [187, 96]] as const) expect(hex(png.pixel(x, y)), `borda ${x},${y}`).toBe(TINTA);
+    // Um disco encostado nos quatro lados: a poucos pixels do meio de cada borda já é o tom opaco (24 % da cor sobre o fundo do app).
+    const channel = (value: string, index: number) => Number.parseInt(value.slice(1 + index * 2, 3 + index * 2), 16);
+    const tint = `#${[0, 1, 2].map((index) => Math.round(channel(color, index) * 0.24 + channel(BG_APP, index) * 0.76).toString(16).padStart(2, '0')).join('')}`;
+    for (const [x, y] of [[96, 4], [96, 187], [4, 96], [187, 96]] as const) expect(hex(png.pixel(x, y)), `borda ${x},${y}`).toBe(tint);
     expect(png.pixel(4, 96)[3]).toBe(255);
-    expect(hex(png.pixel(96, 96))).toBe(FAISCA);
+    // A testa, entre os olhos e o tufo: corpo liso na cor do agente. O filtro de pelo arredonda cada canal em até 2 unidades.
+    png.pixel(96, 82).slice(0, 3).forEach((value, index) => expect(Math.abs(value - channel(color, index)), `testa, canal ${index}`).toBeLessThanOrEqual(2));
   });
 
   it('o ícone pequeno é só alfa: 96 px, RGB branco em TODOS os pixels, cantos transparentes, estrela cheia no centro, centrada e ocupando cerca de 85 % da altura', () => {

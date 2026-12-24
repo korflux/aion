@@ -1,11 +1,11 @@
 // Gerador dos ícones do app (phase 1 T14; refeito na phase 5 T3, spec A3; endereço pelo conteúdo na phase 5 T9): rasteriza os SVG de
-// `docs/identidade/assets/Icones` (a identidade da Faísca) nos PNGs que o app publica em `apps/web/public/icons` e copia o `favicon.svg`. Os SVG são
-// a fonte única do desenho: nada aqui redesenha o mascote, só escolhe tamanho e grava.
+// `docs/identidade/assets/Icones` (a identidade da Faísca) nos PNGs que o app publica em `apps/web/public/icons` e copia o `favicon.svg`. Os discos do
+// push vêm de `docs/identidade/gerador/faisca.mjs`. Essas são as fontes do desenho: nada aqui redesenha o mascote, só escolhe tamanho, cor e pose e grava.
 //
 // Como rodar (da raiz do repositório, depois de `pnpm install`; o Chromium do Playwright já faz parte do E2E):
 //   node tests/support/generate-app-icons.mjs
 // A SAÍDA ESTÁ COMMITADA: este script NÃO roda em build, em teste nem no CI; só se roda de novo se um SVG da identidade mudar, e então os arquivos
-// regenerados são commitados junto. `apps/web/src/app/app-icons.test.ts` confere os arquivos gerados (tamanho, transparência, zona segura e o
+// regenerados são commitados junto (o mesmo vale para uma cor nova de agente). `apps/web/src/app/app-icons.test.ts` confere os arquivos gerados (tamanho, transparência, zona segura e o
 // endereço pelo conteúdo), não este script. Rodar de novo sem mudar um SVG não muda nenhum byte nem nome (o Chromium rasteriza igual).
 //
 // ENDEREÇO PELO CONTEÚDO (T9): todo arquivo sai com o hash curto do próprio conteúdo no nome (`icon-192.<hash8>.png`). A borda (Cloudflare) e o
@@ -19,12 +19,13 @@
 //   - `icon-maskable-512`: `app-icon-maskable.svg`, quadrado cheio com a Faísca dentro da zona segura de 80 % (o Android recorta);
 //   - `apple-touch-icon` (180): o mesmo `app-icon.svg` SEM os cantos arredondados (o iOS arredonda e pinta de preto o que for transparente);
 //   - `favicon` (SVG, cópia) e `favicon-32` e `favicon-16`: a estrela sobre tinta, para a aba do navegador;
-//   - `notification-icon` (192): ícone grande do push, a Faísca simples sobre o disco tinta (`push-icone-grande.svg`);
+//   - `notification-icon` (192): ícone grande do aviso genérico, a Faísca azul do Aion num disco no tom dela;
+//   - `agent-<cor>-<pose>` (192): o mesmo disco com a Faísca em cada cor de agente (`BOT_COLORS`) nas poses normal, esperando o dono e erro;
 //   - `notification-badge` (96): ícone pequeno do push (`push-badge.svg`). O Android usa SÓ o canal alfa do `badge` (um PNG opaco vira um
 //     quadrado branco), então o RGB é branco em todos os pixels e o desenho mora no alfa (ver `renderAlpha` e `encodeWhitePng`).
 //
 // FONTE ÚNICA DOS ENDEREÇOS (T9): além dos arquivos, o script grava `apps/web/src/lib/app-icons.json` (chave -> caminho público com hash), que
-// `manifest.ts`, `layout.tsx` e os testes importam, e reescreve em `apps/web/public/sw.js` as duas constantes do push (o worker é um arquivo
+// `manifest.ts`, `layout.tsx` e os testes importam, e reescreve em `apps/web/public/sw.js` as três constantes do push (o worker é um arquivo
 // estático e não importa o JSON). Os ícones de uma rodada anterior (nome com outro hash) são apagados de `public/icons`, que é inteiramente gerado
 // por este script.
 import { createHash } from 'node:crypto';
@@ -32,16 +33,19 @@ import { mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { crc32, deflateSync } from 'node:zlib';
+import { faiscaInner, furFilter } from '../../docs/identidade/gerador/faisca.mjs';
 
 const SOURCE_DIR = new URL('../../docs/identidade/assets/Icones/', import.meta.url);
 const OUTPUT_DIR = new URL('../../apps/web/public/icons/', import.meta.url);
 /** Registro chave -> caminho público com hash que o app importa (`manifest.ts`, `layout.tsx` e os testes). */
 const REGISTRY_FILE = new URL('../../apps/web/src/lib/app-icons.json', import.meta.url);
-/** Service worker estático: as duas constantes do push são reescritas aqui (ver `pointServiceWorkerAt`). */
+/** Cores dos agentes (`BOT_COLORS`), lidas do código-fonte: o módulo é TypeScript e este script roda no Node puro. */
+const BOT_COLORS_FILE = new URL('../../packages/shared/src/bots.ts', import.meta.url);
+/** Service worker estático: as três constantes do push são reescritas aqui (ver `pointServiceWorkerAt`). */
 const SERVICE_WORKER_FILE = new URL('../../apps/web/public/sw.js', import.meta.url);
 const webRequire = createRequire(new URL('../../apps/web/package.json', import.meta.url));
 
-/** Prefixo público da pasta de saída e tamanho do hash que entra no nome (32 bits bastam para nove arquivos; o teste confere o nome contra o conteúdo). */
+/** Prefixo público da pasta de saída e tamanho do hash que entra no nome (32 bits bastam para estes arquivos; o teste confere o nome contra o conteúdo). */
 const PUBLIC_DIR = '/icons/';
 const HASH_LENGTH = 8;
 
@@ -59,8 +63,16 @@ const RENDERED = [
   { key: 'appleTouch', file: 'apple-touch-icon.png', svg: 'app-icon.svg', size: 180, squareCorners: true },
   { key: 'favicon32', file: 'favicon-32.png', svg: 'favicon.svg', size: 32 },
   { key: 'favicon16', file: 'favicon-16.png', svg: 'favicon.svg', size: 16 },
-  { key: 'notificationIcon', file: 'notification-icon.png', svg: 'push-icone-grande.svg', size: 192 },
 ];
+
+/** Lado do ícone grande do push e o corpo do Aion (`--faisca` de `globals.css`), usado no aviso genérico. */
+const DISC_SIZE = 192;
+const AION_COLOR = '#3B82F6';
+/** Fundo do app (`--bg-app`), que escurece a cor do agente no disco: a Faísca clara destaca no aviso claro e no escuro. */
+const DISC_BASE = [0x0e, 0x0e, 0x13];
+const DISC_TINT = 0.24;
+/** Poses que o aviso usa: resposta, aprovação pendente e falha. */
+const DISC_POSES = ['idle', 'waiting', 'error'];
 
 /** Ícone pequeno do push: só alfa (ver o cabeçalho). */
 const BADGE = { key: 'notificationBadge', file: 'notification-badge.png', svg: 'push-badge.svg', size: 96 };
@@ -70,6 +82,24 @@ const COPIED = [{ key: 'favicon', file: 'favicon.svg' }];
 
 /** Constantes do `sw.js` que levam o endereço do ícone do push: nome da constante -> chave no registro. */
 const SERVICE_WORKER_CONSTANTS = { NOTIFICATION_ICON: 'notificationIcon', NOTIFICATION_BADGE: 'notificationBadge' };
+
+/** As cores de `BOT_COLORS`, na ordem do código. Falha alto se a lista mudar de forma. */
+function readBotColors() {
+  const list = /export const BOT_COLORS = \[([\s\S]*?)\] as const;/.exec(readFileSync(BOT_COLORS_FILE, 'utf8'))?.[1] ?? '';
+  const colors = [...list.matchAll(/hex: '(#[0-9A-F]{6})'/g)].map((match) => match[1]);
+  if (colors.length === 0) throw new Error('BOT_COLORS não foi encontrado em packages/shared/src/bots.ts');
+  return colors;
+}
+
+/** Disco do push: a Faísca completa na cor e na pose dadas, a 79 % do lado, recortada pelo disco no tom escuro da mesma cor. */
+function discSvg(color, state) {
+  const tint = DISC_BASE.map((base, index) => Math.round(Number.parseInt(color.slice(1 + index * 2, 3 + index * 2), 16) * DISC_TINT + base * (1 - DISC_TINT)));
+  const scale = (0.79 * DISC_SIZE) / 128;
+  const offset = (DISC_SIZE * (1 - 0.79)) / 2;
+  const half = DISC_SIZE / 2;
+  // O desenho ocupa o quadro -4 -8 128 128 (o mesmo de `faiscaSvg`), daí a compensação de 4 e 8.
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${DISC_SIZE} ${DISC_SIZE}"><defs>${furFilter()}<clipPath id="disc"><circle cx="${half}" cy="${half}" r="${half}"/></clipPath></defs><g clip-path="url(#disc)"><rect width="${DISC_SIZE}" height="${DISC_SIZE}" fill="rgb(${tint.join(' ')})"/><g transform="translate(${offset + 4 * scale} ${offset + 8 * scale}) scale(${scale})">${faiscaInner({ color, state })}</g></g></svg>`;
+}
 
 /** Texto do SVG de origem; no apple-touch, sem os cantos. Falha alto se o SVG deixar de ter o canto esperado (a identidade mudou). */
 function readSvg({ svg, squareCorners }) {
@@ -171,8 +201,8 @@ function removeStaleIcons(kept) {
   }
 }
 
-/** Reescreve no `sw.js` o caminho das duas constantes do push, sem mexer no resto (nem nas quebras de linha). Falha alto se uma constante sumiu. */
-function pointServiceWorkerAt(registry) {
+/** Reescreve no `sw.js` os endereços do push (as duas constantes de um ícone e o mapa `AGENT_ICONS`, cor -> pose), sem mexer no resto (nem nas quebras de linha). Falha alto se uma constante sumiu. */
+function pointServiceWorkerAt(registry, agentIcons) {
   const before = readFileSync(SERVICE_WORKER_FILE, 'utf8');
   let after = before;
   for (const [constant, key] of Object.entries(SERVICE_WORKER_CONSTANTS)) {
@@ -180,12 +210,18 @@ function pointServiceWorkerAt(registry) {
     if (!declaration.test(after)) throw new Error(`sw.js não declara a constante ${constant} entre aspas simples`);
     after = after.replace(declaration, (_match, head, tail) => `${head}${registry[key]}${tail}`);
   }
+  const map = /(const AGENT_ICONS = \{)[\s\S]*?(\r?\n)\};/;
+  if (!map.test(after)) throw new Error('sw.js não declara a constante AGENT_ICONS');
+  after = after.replace(map, (_match, head, eol) => {
+    const lines = Object.entries(agentIcons).map(([color, poses]) => `  '${color}': { ${Object.entries(poses).map(([pose, path]) => `${pose}: '${path}'`).join(', ')} },`);
+    return [head, ...lines, '};'].join(eol);
+  });
   if (after !== before) writeFileSync(SERVICE_WORKER_FILE, after);
 }
 
 /**
  * Renderiza cada saída no Chromium (sem movimento, escala 1), grava os PNGs e o ícone pequeno do push e copia o favicon em SVG, tudo com nome por
- * conteúdo; depois apaga os nomes antigos, grava o registro (chave -> caminho público) e aponta o `sw.js` para os dois arquivos do push.
+ * conteúdo; depois apaga os nomes antigos, grava o registro (chave -> caminho público) e aponta o `sw.js` para os arquivos do push.
  */
 async function main() {
   const { chromium } = webRequire('@playwright/test');
@@ -193,14 +229,26 @@ async function main() {
   /** Registro na ordem em que as saídas são gravadas: o JSON sai sempre igual para o mesmo conteúdo. */
   const registry = {};
   const kept = new Set();
+  /** Cor do agente -> pose -> caminho público, para o `sw.js`. */
+  const agentIcons = {};
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ deviceScaleFactor: 1, reducedMotion: 'reduce' });
-    for (const output of RENDERED) {
+    const render = async (output, svg) => {
       await page.setViewportSize({ width: output.size, height: output.size });
-      await page.setContent(iconPage(readSvg(output), output.size));
+      await page.setContent(iconPage(svg, output.size));
       const png = await page.screenshot({ type: 'png', animations: 'disabled', omitBackground: true });
       kept.add(writeIcon(registry, output, png));
+    };
+    for (const output of RENDERED) await render(output, readSvg(output));
+    await render({ key: 'notificationIcon', file: 'notification-icon.png', size: DISC_SIZE }, discSvg(AION_COLOR, 'idle'));
+    for (const color of readBotColors()) {
+      agentIcons[color] = {};
+      for (const pose of DISC_POSES) {
+        const name = `agent-${color.slice(1).toLowerCase()}-${pose}`;
+        await render({ key: name, file: `${name}.png`, size: DISC_SIZE }, discSvg(color, pose));
+        agentIcons[color][pose] = registry[name];
+      }
     }
 
     const svgDataUrl = `data:image/svg+xml;base64,${Buffer.from(readSvg(BADGE)).toString('base64')}`;
@@ -213,7 +261,7 @@ async function main() {
 
   removeStaleIcons(kept);
   writeFileSync(REGISTRY_FILE, `${JSON.stringify(registry, null, 2)}\n`);
-  pointServiceWorkerAt(registry);
+  pointServiceWorkerAt(registry, agentIcons);
 }
 
 await main();

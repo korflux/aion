@@ -9,6 +9,7 @@ import type { RoutineRunCard } from '@aion/shared';
 import { recordConversationEvent } from '../conversation/events';
 import type { Queryable } from '../db/pool';
 import { readAppSettings } from '../settings/service';
+import { QUIET_INSTRUCTION } from './quiet';
 
 /** O que o motor sabe da execução ao abrir o cartão. */
 export interface OpeningRun {
@@ -44,7 +45,8 @@ export async function openRoutineRunCard(tx: Queryable, run: OpeningRun, started
   };
   const { timeZone } = await readAppSettings(tx);
   const trigger = manual ? 'disparada agora pelo dono' : `horário previsto: ${formatForModel(scheduledFor, timeZone)}`;
-  const content = `Rotina "${run.routine_name}" iniciada (${trigger}). Você foi acionado por esta rotina, sem o dono presente. Execute a instrução da rotina e responda com o resultado.\nInstrução da rotina: ${run.input}`;
+  // Só a execução da agenda pode terminar sem resposta (QUIET-01): em "Executar agora" o dono está esperando.
+  const content = `Rotina "${run.routine_name}" iniciada (${trigger}). Você foi acionado por esta rotina, sem o dono presente. Execute a instrução da rotina e responda com o resultado.${manual ? '' : ` ${QUIET_INSTRUCTION}`}\nInstrução da rotina: ${run.input}`;
   const inserted = await tx.query<{ id: string }>(
     `INSERT INTO messages (conversation_id, run_id, role, kind, status, opens_round, content, data, created_at)
      VALUES ($1, $2, 'system', 'card', 'done', true, $3, $4, $5) RETURNING id::text AS id`,
@@ -56,15 +58,18 @@ export async function openRoutineRunCard(tx: Queryable, run: OpeningRun, started
 }
 
 /** Como a execução terminou, no vocabulário do cartão. */
-export type RoutineRunEnd = Pick<RoutineRunCard, 'state' | 'failureCode'>;
+export type RoutineRunEnd = Pick<RoutineRunCard, 'state' | 'failureCode' | 'quietReason'>;
 
-/** Fecha o cartão da execução (se ela for de rotina) com o desfecho e a hora do fim. Sem cartão (execução de mensagem), não faz nada. */
+/**
+ * Fecha o cartão da execução (se ela for de rotina) com o desfecho e a hora do fim. Sem cartão (execução de mensagem), não faz nada. Concluída sem aviso, o motivo também entra no
+ * `content`: a rodada fica sem resposta, e é por ali que o modelo sabe depois que a rotina rodou e por que ficou quieta.
+ */
 export async function settleRoutineRunCard(tx: Queryable, run: { id: string; conversation_id: string }, end: RoutineRunEnd, at: Date): Promise<void> {
-  const patch: Partial<RoutineRunCard> = { state: end.state, finishedAt: end.state === 'running' ? null : at.toISOString(), failureCode: end.failureCode };
+  const patch: Partial<RoutineRunCard> = { state: end.state, finishedAt: end.state === 'running' ? null : at.toISOString(), failureCode: end.failureCode, ...(end.quietReason === undefined ? {} : { quietReason: end.quietReason }) };
   const updated = await tx.query<{ id: string }>(
-    `UPDATE messages SET data = data || $2::jsonb
+    `UPDATE messages SET data = data || $2::jsonb, content = content || $3::text
      WHERE run_id = $1 AND kind = 'card' AND data->>'type' = 'routine_run' RETURNING id::text AS id`,
-    [run.id, JSON.stringify(patch)],
+    [run.id, JSON.stringify(patch), end.quietReason === undefined ? '' : `\nResultado: concluída sem avisar o dono. Motivo: ${end.quietReason}`],
   );
   for (const row of updated.rows) await recordConversationEvent(tx, run.conversation_id, 'message', row.id, at);
 }

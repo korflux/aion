@@ -10,7 +10,7 @@ import { createLogger } from '../logging';
 import { ORIGIN, createRunsWorld, type RunsWorld } from '../runs/test-support';
 import { createLegacyChatSession, seedLegacyChatApproval } from '../testing/legacy-chat-approval';
 import { generateKeyPairSync } from 'node:crypto';
-import { clipAtWord } from './content';
+import { clipAtWord, replyExcerpt } from './content';
 import { createFcmClient } from './fcm';
 import { PushDispatcher } from './dispatcher';
 import { PushService } from './service';
@@ -92,13 +92,28 @@ describe('clipAtWord', () => {
   });
 });
 
+describe('replyExcerpt', () => {
+  it('junta as linhas em texto puro e separa com " · " a que não termina em pontuação', () => {
+    expect(replyExcerpt('As contas somam R$ 4.320.\n\nTrês vencem até sexta.')).toBe('As contas somam R$ 4.320. Três vencem até sexta.');
+    expect(replyExcerpt('## Vencem hoje\n- **Luz**\n- Internet')).toBe('Vencem hoje · Luz · Internet');
+  });
+
+  it('tira a abertura curta só quando há texto depois, e nunca uma notícia mais longa nem o que está na mesma linha', () => {
+    expect(replyExcerpt('Claro!\n\nAqui está o resumo:\n\nTrês contas vencem.')).toBe('Três contas vencem.');
+    expect(replyExcerpt('Claro!')).toBe('Claro!');
+    expect(replyExcerpt('O pagamento foi recusado!\nTente outro cartão.')).toBe('O pagamento foi recusado! Tente outro cartão.');
+    expect(replyExcerpt('Pronto: relatório enviado.\nSão 12 linhas.')).toBe('Pronto: relatório enviado. São 12 linhas.');
+    expect(replyExcerpt('```\n```')).toBe('');
+  });
+});
+
 describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e corpo em texto puro de até 160 caracteres', () => {
   it('run_completed de um bot: o título é o nome do bot e o corpo é o começo da resposta sem Markdown, cortado em palavra com reticências', async () => {
     const bot = await world.createBot({ name: 'Bot do conteúdo' });
     const runId = await world.send(bot, 'pergunta qualquer');
     await world.waitForStatus(runId, 'completed');
     const filler = Array.from({ length: 60 }, (_, index) => `detalhe${index}`).join(' ');
-    await setReply(runId, `**Pronto**: o [relatório de vendas](https://exemplo.test/x) ficou \`pronto\` e ${filler}\n\nSegunda linha que não entra.`);
+    await setReply(runId, `**Pronto**: o [relatório de vendas](https://exemplo.test/x) ficou \`pronto\` e ${filler}\n\nLinha além do limite.`);
 
     const check = await checkOne(await eventOf(runId, 'run_completed'));
     expect(check.valid).toBe(true);
@@ -106,8 +121,11 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     expectPlain(check.body);
     expect(check.body.startsWith('Pronto: o relatório de vendas ficou pronto e detalhe0 detalhe1')).toBe(true);
     expect(check.body.endsWith('…')).toBe(true);
-    expect(check.body).not.toContain('Segunda linha');
+    expect(check.body).not.toContain('Linha além');
     expect(check.approvalId).toBeUndefined();
+    // A cor escolhe a Faísca do aviso e a hora é a do acontecimento, não a da conferência.
+    const created = (await world.pool.query<{ created_at: Date }>('SELECT created_at FROM push_events WHERE id = $1', [check.id])).rows[0]!.created_at;
+    expect(check).toMatchObject({ color: bot.color, at: created.toISOString() });
   });
 
   it('run_completed: uma resposta curta vai inteira, e sem texto aproveitável o corpo volta ao tipo do evento', async () => {
@@ -123,25 +141,24 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     expect(bare.title).toBe(bot.name);
   });
 
-  it('run_failed e limite atingido: o corpo é o título do cartão e, na falha, o motivo seguro do código (o texto público do registro de erros)', async () => {
+  it('run_failed e limite atingido: o título diz que não terminou e o corpo é o motivo seguro (o texto público do registro de erros, ou o limite)', async () => {
     const failing = await world.createBot({ name: 'Bot que falha' });
     const failedRun = await world.send(failing, '[falha] provedor fora');
     await world.waitForStatus(failedRun, 'failed');
     const failed = await checkOne(await eventOf(failedRun, 'run_failed'));
     expectPlain(failed.body);
-    expect(failed.title).toBe('Bot que falha');
+    expect(failed.title).toBe('Bot que falha não conseguiu terminar');
     const code = (await world.pool.query<{ failure_code: string }>('SELECT failure_code FROM runs WHERE id = $1', [failedRun])).rows[0]!.failure_code as keyof typeof ERROR_CODES;
     expect(ERROR_CODES[code]).toBeDefined();
-    expect(failed.body.startsWith('A execução falhou: ')).toBe(true);
-    expect(failed.body.slice('A execução falhou: '.length)).toBe(clipAtWord(ERROR_CODES[code].message, PUSH_CONTENT_MAX - 'A execução falhou: '.length));
+    expect(failed.body).toBe(clipAtWord(ERROR_CODES[code].message));
 
     const limited = await world.createBot({ stepLimit: 2 });
     const limitedRun = await world.send(limited, '[loop] sem parar');
     await world.waitForStatus(limitedRun, 'limit_reached');
-    expect((await checkOne(await eventOf(limitedRun, 'run_failed'))).body).toBe('Limite atingido');
+    expect((await checkOne(await eventOf(limitedRun, 'run_failed')))).toMatchObject({ title: `${limited.name} não conseguiu terminar`, body: 'Atingiu o limite de etapas.' });
   });
 
-  it('rotina: o corpo é o nome e o desfecho, com o motivo seguro na falha', async () => {
+  it('rotina: o título leva o agente e a tarefa; o corpo é a resposta, ou o motivo seguro na falha', async () => {
     const bot = await world.createBot({ name: 'Bot da rotina' });
     const routine = await world.routines.create(
       { name: 'Resumo', botId: bot.id, instruction: '[falha] rotina', schedule: { type: 'daily', times: ['07:00'] }, timezone: 'America/Sao_Paulo', startsAt: null, endsAt: null, maxRuns: null },
@@ -151,8 +168,8 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     await world.waitForStatus(failedRun, 'failed');
     const failed = await checkOne(await eventOf(failedRun, 'run_failed'));
     expectPlain(failed.body);
-    expect(failed.title).toBe('Bot da rotina');
-    expect(failed.body.startsWith('Tarefa “Resumo” falhou: ')).toBe(true);
+    expect(failed.title).toBe('Bot da rotina · Resumo falhou');
+    expect(Object.values(ERROR_CODES).map((entry) => clipAtWord(entry.message))).toContain(failed.body);
 
     const good = await world.routines.create(
       { name: 'Bom dia', botId: bot.id, instruction: 'diga ok', schedule: { type: 'daily', times: ['07:00'] }, timezone: 'America/Sao_Paulo', startsAt: null, endsAt: null, maxRuns: null },
@@ -160,7 +177,8 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     );
     const doneRun = (await world.routines.runNow(good.id, ORIGIN)).id;
     await world.waitForStatus(doneRun, 'completed');
-    expect((await checkOne(await eventOf(doneRun, 'run_completed'))).body).toBe('Tarefa “Bom dia” concluída');
+    await setReply(doneRun, 'Bom dia, tudo em ordem.');
+    expect(await checkOne(await eventOf(doneRun, 'run_completed'))).toMatchObject({ title: 'Bot da rotina · Bom dia', body: 'Bom dia, tudo em ordem.' });
   });
 
   it('approval_pending e approval_expired: o corpo é a ação e o nome da conta como no cartão, e só o pendente válido leva o id da aprovação', async () => {
@@ -171,16 +189,16 @@ describe('A3: com a chave ligada, o aviso de cada tipo de evento traz título e 
     const approval = (await world.approvalOf(runId))!;
     const card = (await world.pool.query<{ data: { actionLabel: string; accountLabel?: string } }>("SELECT data FROM messages WHERE run_id = $1 AND data->>'type' = 'approval'", [runId])).rows[0]!.data;
     expect(card.accountLabel).toBeTruthy();
-    const what = `${card.actionLabel} · ${card.accountLabel}`;
+    const what = `${card.actionLabel}, na conta ${card.accountLabel}`;
 
     const pending = await checkOne(await eventOf(runId, 'approval_pending'));
-    expect(pending).toMatchObject({ valid: true, title: 'Bot que pede', body: `Aprovação pendente: ${what}`, approvalId: String(approval.id) });
+    expect(pending).toMatchObject({ valid: true, title: 'Bot que pede precisa da sua aprovação', body: what, approvalId: String(approval.id) });
     expectPlain(pending.body);
 
     await world.pool.query("UPDATE approvals SET expires_at = now() - interval '1 second' WHERE id = $1", [approval.id]);
     await world.waitForStatus(runId, 'expired');
     const expired = await checkOne(await eventOf(runId, 'approval_expired'));
-    expect(expired).toMatchObject({ valid: true, title: 'Bot que pede', body: `Aprovação expirada: ${what}` });
+    expect(expired).toMatchObject({ valid: true, title: 'O pedido de Bot que pede expirou', body: what });
     expect(expired.approvalId).toBeUndefined();
     // O pedido que já não está pendente é inválido: sem texto e sem id, mesmo com a chave ligada.
     const stale = await checkOne(await eventOf(runId, 'approval_pending'));

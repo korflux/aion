@@ -188,14 +188,14 @@ describe('conferência do service worker (phase 3, T3; F2)', () => {
     expect(bot.statusCode).toBe(201);
     const botId = json<{ id: string }>(bot).id;
     // Criado agora, depois de qualquer abertura gravada antes neste arquivo: vale.
-    const event = await api.pool.query<{ id: string }>("INSERT INTO push_events (kind, bot_id, created_at) VALUES ('run_completed', $1, now()) RETURNING id::text AS id", [botId]);
+    const event = await api.pool.query<{ id: string; created_at: Date }>("INSERT INTO push_events (kind, bot_id, created_at) VALUES ('run_completed', $1, now()) RETURNING id::text AS id, created_at", [botId]);
     const eventId = event.rows[0]!.id;
     const checker = await api.login(CLIENT_IP);
 
     const answer = await call('GET', `/api/push/events/check?ids=${eventId},999999999`, undefined, {}, checker);
     expect(answer.statusCode).toBe(200);
-    // Chave ligada (padrão): o evento válido traz título e corpo; o desconhecido, só `valid: false`. Sem mensagem a resumir, o corpo é o tipo do evento.
-    expect(json(answer)).toEqual({ events: [{ id: eventId, valid: true, title: 'Bot da conferência', body: 'Execução concluída' }, { id: '999999999', valid: false }] });
+    // Chave ligada (padrão): o evento válido traz título, corpo, cor e hora; o desconhecido, só `valid: false`. Sem mensagem a resumir, o corpo é o tipo do evento.
+    expect(json(answer)).toEqual({ events: [{ id: eventId, valid: true, title: 'Bot da conferência', body: 'Nova resposta', color: '#60A5FA', at: event.rows[0]!.created_at.toISOString() }, { id: '999999999', valid: false }] });
 
     const tooMany = Array.from({ length: PUSH_CHECK_IDS_MAX + 1 }, (_, index) => String(index + 1)).join(',');
     for (const query of ['', 'ids=', 'ids=abc', 'ids=1,,2', 'ids=-1', 'ids=1.5', `ids=${'9'.repeat(19)}`, `ids=${tooMany}`, 'ids=1&extra=2']) {

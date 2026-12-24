@@ -5,6 +5,7 @@
 // para o que pede o dono (proposta, rotina criada ou alterada com Recusar e Editar, execução que falhou, atingiu o limite ou expirou) e LINHA discreta (`SystemLine`)
 // para o que só informa (execução iniciada, concluída ou interrompida, perdida, confirmada, recusada, editada).
 // - "Tarefa <nome> ..." (`routine_run`): criado quando a execução COMEÇA e atualizado quando termina. Mostra o horário previsto e o real.
+//   Com `quietReason` (QUIET-01) o agente não respondeu: a linha diz "sem aviso" e o motivo, que é tudo o que a conversa mostra da execução.
 //   O resultado do bot NÃO está aqui (T20): é a mensagem do bot logo abaixo, e repeti-lo o mostrava duas vezes.
 //   Os desfechos de cartão (falhou, atingiu o limite e expirou, `RUN_AS_CARD`) mostram a Faísca do bot de erro (pela função única `mascotStateOfRunStatus`),
 //   sempre parada; a execução concluída, iniciada ou interrompida é linha, com o ícone e o link "Ver tarefa", sem Faísca.
@@ -109,7 +110,7 @@ export function RoutineRunCardView({ card, bot }: { card: RoutineRunCard; bot: B
   const outcome = mascotStateOfRunStatus(card.state);
   const zone = localZone();
   const failure = card.failureCode !== null && card.failureCode in ERROR_CODES ? ERROR_CODES[card.failureCode as ErrorCode].message : null;
-  const title = `Tarefa “${card.routineName}” ${RUN_TITLE[card.state]}`;
+  const title = `Tarefa “${card.routineName}” ${RUN_TITLE[card.state]}${card.quietReason === undefined ? '' : ' sem aviso'}`;
   const link = card.routineId ? (
     <Button asChild variant="ghost" size="sm">
       <Link href={taskHref(bot.id, card.routineId)}>Ver tarefa</Link>
@@ -126,6 +127,7 @@ export function RoutineRunCardView({ card, bot }: { card: RoutineRunCard; bot: B
   if (!RUN_AS_CARD.has(card.state)) {
     return (
       <SystemLine icon={CalendarClock} title={title} tone={RUN_TONE[card.state]} actions={link}>
+        {card.quietReason === undefined ? null : <p>Motivo: {card.quietReason}</p>}
         {times}
       </SystemLine>
     );

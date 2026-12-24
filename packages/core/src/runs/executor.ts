@@ -87,6 +87,7 @@ import { ProviderRateLimited } from '../credentials/upstream-http';
 import { ChatRejected, ChatStreamError, type ChatEvent, type ChatRequest, type ChatUsage, type ChatProtocol, type ChatToolCall, type ChatTurn } from '../models/chat-protocols';
 import { modelCredentialKind, type ModelService } from '../models/service';
 import { enqueuePushEvent } from '../push/outbox';
+import { parseQuietEnding, quietVerdict, requestRecheck } from '../routines/quiet';
 import { settleRoutineRunCard } from '../routines/run-card';
 import { readAppSettings, resolveSummaryModel } from '../settings/service';
 import { READ_ATTACHMENT_TOOL, RESULT_PAGE_MAX_BYTES, readAttachmentArgsSchema } from './read-attachment';
@@ -177,7 +178,8 @@ type AbortReason = 'stop' | 'deadline' | 'shutdown' | 'lease_lost' | 'idle';
  * (a execução pausou esperando o dono; a transação da pausa já gravou tudo, e o motor a retoma quando houver decisão).
  */
 type Outcome =
-  | { status: 'completed' }
+  /** `quietReason`: rotina concluída sem aviso (QUIET-01), sem resposta nem push. */
+  | { status: 'completed'; quietReason?: string }
   | { status: 'interrupted' }
   | { status: 'limit_reached'; limit: 'steps' | 'time' | 'tokens'; cardId?: string }
   | { status: 'failed'; code: ErrorCode }
@@ -232,6 +234,8 @@ interface ModelProfile { status: string | null; protocol: ChatProtocol; levels: 
 interface StepResult {
   step: number;
   calls: ChatToolCall[];
+  /** O texto da etapa pediu para terminar sem aviso e o servidor aceitou (`settleQuiet`). */
+  quietReason?: string;
 }
 
 /** Desfecho de `modelStep`: a etapa concluída, um desfecho da execução ou a continuação automática depois de um corte de saída. */
@@ -600,6 +604,7 @@ export class RunExecutor {
 
       const after = this.halted();
       if (after) return after;
+      if (step.quietReason !== undefined) return { status: 'completed', quietReason: step.quietReason };
       if (step.calls.length === 0) return this.finalAnswer();
 
       // Uma chamada que estouraria o limite não é executada nem gravada: a execução encerra com o relatório.
@@ -1479,6 +1484,8 @@ export class RunExecutor {
     const idle = this.startIdleWatchdog();
     const calls: ChatToolCall[] = [];
     let usage: ChatUsage = {};
+    /** O texto da etapa, para reconhecer o pedido de terminar sem aviso (o `TextWriter` grava em pedaços e não o guarda). */
+    let answer = '';
     let outputLimited = false;
     let sawTerminal = false;
     let events: AsyncGenerator<ChatEvent> | undefined;
@@ -1526,7 +1533,7 @@ export class RunExecutor {
         if (next.done) break;
         const event = next.value;
         idle.touch();
-        if (event.type === 'text') writer.push(event.text);
+        if (event.type === 'text') { writer.push(event.text); answer += event.text; }
         else if (event.type === 'usage') usage = event.usage;
         else if (event.type === 'done') {
           if (event.reason === 'unknown') throw new ChatStreamError('motivo terminal desconhecido');
@@ -1566,7 +1573,15 @@ export class RunExecutor {
     }
     idle.stop();
     let cutoff: Outcome | { continueAutomatically: true } | undefined;
-    await writer.finish(outputLimited, outputLimited ? async (tx) => { cutoff = await this.checkpointOutputCut(tx); } : undefined);
+    let quietReason: string | undefined;
+    // Texto final que pede para terminar sem aviso (QUIET-01): resolvido na MESMA transação que fecha a mensagem, para o marcador nunca aparecer pronto na conversa.
+    const askedQuiet = outputLimited || calls.length > 0 ? null : parseQuietEnding(answer);
+    await writer.finish(outputLimited, outputLimited ? async (tx) => { cutoff = await this.checkpointOutputCut(tx); }
+      : askedQuiet !== null ? async (tx) => {
+        const verdict = await this.settleQuiet(tx, step, askedQuiet);
+        if (verdict === 'accepted') quietReason = askedQuiet.text;
+        else if (verdict === 'unchecked') cutoff = { continueAutomatically: true };
+      } : undefined);
     // A resposta concluída muda a revisão da conversa: a medição passa a ser a entrada real desta chamada, sem "Desatualizado" pelo que o próprio bot gravou.
     // O usage só vira medição se for plausível frente à estimativa crua do mesmo pedido (a regra da âncora); a decisão fica em `settleMeasurementAfterResponse`.
     // Fechar o indicador é acessório: a resposta já está gravada e a próxima preparação mede e regrava a medição. Por isso uma falha de banco aqui (que não
@@ -1586,7 +1601,23 @@ export class RunExecutor {
     }, 'uso de tokens do modelo');
     // O motivo terminal vale para a resposta inteira: nem chamadas aparentemente completas desta etapa são autorizadas.
     if (cutoff) return cutoff;
-    return { step, calls };
+    return { step, calls, ...(quietReason === undefined ? {} : { quietReason }) };
+  }
+
+  /**
+   * O agente pediu para terminar sem aviso (QUIET-01, `quietVerdict`). Aceito, descarta os textos da execução (o do marcador e os que narravam as etapas); as atividades ficam. Sem
+   * nenhuma consulta nesta execução, descarta só o do marcador e pede a consulta: o laço faz outra etapa. Recusado, o marcador sai e o resto segue como resposta comum.
+   */
+  private async settleQuiet(tx: PoolClient, step: number, asked: { text: string; quiet: boolean }): Promise<Awaited<ReturnType<typeof quietVerdict>>> {
+    const verdict = this.run.routine_name === null || !asked.quiet ? 'refused' : await quietVerdict(tx, this.run.id);
+    if (verdict === 'unchecked') await requestRecheck(tx, this.run.id);
+    const changed = verdict === 'accepted'
+      ? await tx.query<{ id: string }>("UPDATE messages SET status = 'discarded' WHERE run_id = $1 AND kind = 'text' AND role = 'assistant' AND status <> 'discarded' RETURNING id", [this.run.id])
+      : verdict === 'unchecked'
+        ? await tx.query<{ id: string }>("UPDATE messages SET status = 'discarded' WHERE run_id = $1 AND kind = 'text' AND role = 'assistant' AND status = 'done' AND step = $2 RETURNING id", [this.run.id, step])
+        : await tx.query<{ id: string }>("UPDATE messages SET content = $3 WHERE run_id = $1 AND kind = 'text' AND role = 'assistant' AND status = 'done' AND step = $2 RETURNING id", [this.run.id, step, asked.text]);
+    for (const row of changed.rows) await recordConversationEvent(tx, this.run.conversation_id, 'message', row.id, this.deps.now());
+    return verdict;
   }
 
   /** Estado real da preparação automática/manual, sem cartão ou execução paralela. */
@@ -2205,11 +2236,12 @@ export class RunExecutor {
         );
         await recordConversationEvent(tx, this.run.conversation_id, 'message', (card.rows[0] as { id: string }).id, at);
       }
+      const quietReason = outcome.status === 'completed' ? outcome.quietReason : undefined;
       if (this.run.routine_name !== null) {
-        await settleRoutineRunCard(tx, this.run, { state: outcome.status, failureCode: outcome.status === 'failed' ? outcome.code : null }, at);
+        await settleRoutineRunCard(tx, this.run, { state: outcome.status, failureCode: outcome.status === 'failed' ? outcome.code : null, ...(quietReason === undefined ? {} : { quietReason }) }, at);
       }
       // Push do desfecho, na mesma transação (depois dos cartões, para o toque abrir o último que o dono vê).
-      const pushKind = PUSH_KIND_OF_OUTCOME[outcome.status];
+      const pushKind = quietReason === undefined ? PUSH_KIND_OF_OUTCOME[outcome.status] : null;
       if (pushKind) await enqueuePushEvent(tx, pushKind, this.run.id, at);
       await tx.query(
         `UPDATE runs SET status = $2, finished_at = $3, lease_until = NULL, active_ms = $4, failure_code = $5 WHERE id = $1`,

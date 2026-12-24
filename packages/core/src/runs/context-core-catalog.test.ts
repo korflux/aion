@@ -21,9 +21,9 @@ import { readAttachmentTool } from './read-attachment';
 import { getRoutineTool, listRoutinesTool, proposeRoutineChangeTool } from './routine-tools';
 import { searchHistoryTool } from './search-history';
 import { tableTools } from './table-tools';
-import { DEFAULT_WITHOUT_PROACTIVITY, ORIGIN, createRunsWorld } from './test-support';
+import { ORIGIN, createRunsWorld } from './test-support';
 import { MIN_SCALE } from './token-calibration';
-import { ABRIR_GRUPO, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
+import { ABRIR_GRUPO, DEFAULT_MOST_USED, READ_ACTIVITY, USE_TOOL } from './tool-discovery';
 import { defineTool, type ToolHandler } from './tools';
 import { editSoulTool } from './edit-soul';
 
@@ -41,7 +41,7 @@ vi.mock('../models/context-capacity', () => ({
 /** Entrada máxima de cada janela (saída reservada pela regra da phase 12, 25% da janela até 32.768, mais a margem de 2.048): 47.104 em 64k e 22.528 em 32k, como o executor mede. */
 const budgetOf = (window: number): number => contextEnvelope(window, MAX_OUTPUT_TOKENS).inputBudget;
 /** O que um bot recebe com o catálogo ligado: as portas e as mais usadas (a lista fixa), sem opcional; sem conta do conector liberada ele não tem as portas do Composio. */
-const BOT_CATALOG = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_WITHOUT_PROACTIVITY].sort();
+const BOT_CATALOG = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED].sort();
 /** Fração do orçamento que define o piso "alto" das provas de pressão: era o teto do catálogo (`CATALOG_SHARE`, retirado com o Chat geral), acima do qual o LRU tirava ferramentas da lista. */
 const HIGH_FLOOR_SHARE = 0.65;
 

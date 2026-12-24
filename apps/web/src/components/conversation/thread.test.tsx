@@ -283,6 +283,12 @@ describe('cartões da conversa', () => {
     expect(html).toContain('Na fila');
   });
 
+  it('rotina concluída sem aviso: a linha diz que não avisou e o motivo (QUIET-01)', () => {
+    const html = render(BOT, { items: [cardMessage({ ...routineRun('completed'), quietReason: 'nenhum e-mail urgente' } as SystemCard)] });
+    expect(html).toContain('concluída sem aviso');
+    expect(html).toContain('Motivo: nenhum e-mail urgente');
+  });
+
   it('orçamento de movimento: numa conversa com todos os cartões, só a aprovação pendente se mexe (a Faísca que trabalha é a da linha fixa, fora da lista)', () => {
     const html = render(BOT, {
       items: [

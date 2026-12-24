@@ -136,15 +136,19 @@ function stripInline(text: string): string {
     .trim();
 }
 
-/** A primeira linha da resposta que sobra com texto depois de tirar o Markdown ('' se nenhuma sobra). */
-export function firstPlainLine(markdown: string): string {
+/** As linhas da resposta que sobram com texto depois de tirar o Markdown, uma a uma (quem lê para quando já tem o bastante). */
+export function* plainLines(markdown: string): Generator<string> {
   for (const raw of markdown.split(/\r?\n/)) {
     const line = raw.trim().slice(0, LINE_SCAN_MAX);
     if (line === '' || FENCE.test(line)) continue;
     const plain = stripInline(stripBlock(line));
-    if (plain !== '') return plain;
+    if (plain !== '') yield plain;
   }
-  return '';
+}
+
+/** A primeira linha com texto ('' se nenhuma sobra). */
+export function firstPlainLine(markdown: string): string {
+  return plainLines(markdown).next().value ?? '';
 }
 
 /** Corta em `BOT_PREVIEW_MAX` caracteres (pontos de código, reticências incluídas): o texto cortado termina em "…" e nunca passa do limite. */

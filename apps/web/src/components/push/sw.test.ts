@@ -9,6 +9,7 @@
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BOT_COLORS } from '@aion/shared';
 import appIcons from '@/lib/app-icons.json';
 
 const ORIGIN = 'https://aion.exemplo.com';
@@ -24,6 +25,7 @@ interface ShownOptions {
   actions?: Array<{ action: string; title: string }>;
   icon: string;
   badge: string;
+  timestamp?: number;
   data: { url: string; eventId?: string; previous?: number; approvalId?: string };
 }
 
@@ -427,7 +429,7 @@ describe('service worker: silêncio quando o dono já está olhando a conversa (
 
 describe('service worker: conferência na chegada (phase 3, T4; Suposições 8 e 10; A4 e A5)', () => {
   const BOT = '4380ae7e-11a7-4110-98f3-f2767965bfa1';
-  const push = { title: 'Bot', body: 'Execução concluída', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
+  const push = { title: 'Bot', body: 'Nova resposta', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
 
   afterEach(() => {
     vi.useRealTimers();
@@ -528,7 +530,7 @@ describe('service worker: conferência na chegada (phase 3, T4; Suposições 8 e
 
 describe('service worker: registro do que o aparelho fez com o aviso (phase 16, passo 2; A1 e A9)', () => {
   const BOT = '4380ae7e-11a7-4110-98f3-f2767965bfa1';
-  const push = { title: 'Bot', body: 'Execução concluída', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
+  const push = { title: 'Bot', body: 'Nova resposta', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
   const stored: DeviceStorage = { deviceId: DEVICE };
 
   afterEach(() => {
@@ -553,7 +555,7 @@ describe('service worker: registro do que o aparelho fez com o aviso (phase 16, 
       expect(Object.keys(receipt.body).filter((key) => !['eventId', 'deviceId', 'state', 'reason'].includes(key))).toEqual([]); // nenhum conteúdo
       expect(receipt.body).toMatchObject({ eventId: '77', deviceId: DEVICE });
     }
-    expect(JSON.stringify(worker.receipts)).not.toContain('Execução concluída');
+    expect(JSON.stringify(worker.receipts)).not.toContain('Nova resposta');
   });
 
   it('aviso que o servidor dá como obsoleto: registra recebido e suprimido por invalid, e não mostra', async () => {
@@ -685,11 +687,11 @@ describe('service worker: registro do que o aparelho fez com o aviso (phase 16, 
 });
 
 // Conteúdo e agrupamento do aviso (phase 16, passo 5; NOTIF-02; A4 no lado do aparelho e A10): o título e o corpo vêm da conferência quando o servidor os manda,
-// e o genérico do FCM vale em qualquer outra situação; cada aprovação é uma notificação, e as respostas de uma conversa dividem uma, com o contador das anteriores.
+// e o genérico do FCM vale em qualquer outra situação; cada aprovação é uma notificação, e as respostas de uma conversa dividem uma, com a quantidade no título.
 describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A4 e A10)', () => {
   const BOT = '4380ae7e-11a7-4110-98f3-f2767965bfa1';
-  const activity = { title: 'Bot', body: 'Execução concluída', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
-  const approval = (approvalId: string, eventId: string) => ({ title: 'Bot', body: 'Aprovação pendente', tag: `aion-approval-${approvalId}`, url: `/bots/${BOT}?mensagem=${eventId}`, kind: 'approval_pending', eventId });
+  const activity = { title: 'Bot', body: 'Nova resposta', tag: `aion-activity-${BOT}`, url: `/bots/${BOT}?mensagem=42`, kind: 'run_completed', eventId: '77' };
+  const approval = (approvalId: string, eventId: string) => ({ title: 'Bot', body: 'Precisa da sua aprovação', tag: `aion-approval-${approvalId}`, url: `/bots/${BOT}?mensagem=${eventId}`, kind: 'approval_pending', eventId });
 
   afterEach(() => {
     vi.useRealTimers();
@@ -697,7 +699,7 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
 
   /** Resposta da conferência em que cada id vale e os listados em `content` trazem título e corpo. */
   const withContent =
-    (content: Record<string, { title?: string; body?: string; approvalId?: string }>) =>
+    (content: Record<string, { title?: string; body?: string; approvalId?: string; color?: string; at?: string }>) =>
     (ids: string[]): CheckAnswer => ({ status: 200, body: { events: ids.map((id) => ({ id, valid: true, ...content[id] })) } });
 
   it('A4: com título e corpo da conferência o aviso diz o que aconteceu; o genérico do FCM só vale sem eles', async () => {
@@ -717,7 +719,7 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
       const generic = loadWorker();
       generic.answerChecks(withContent({ '77': entry as { title?: string } }));
       await generic.fire('push', pushOf(activity));
-      expect(generic.shown[0], name).toMatchObject({ title: 'Bot', options: { body: 'Execução concluída' } });
+      expect(generic.shown[0], name).toMatchObject({ title: 'Bot', options: { body: 'Nova resposta' } });
     }
   });
 
@@ -726,7 +728,7 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
       const worker = loadWorker();
       worker.answerChecks(() => failure);
       await worker.fire('push', pushOf(activity));
-      expect(worker.shown[0]).toMatchObject({ title: 'Bot', options: { body: 'Execução concluída' } });
+      expect(worker.shown[0]).toMatchObject({ title: 'Bot', options: { body: 'Nova resposta' } });
     }
     vi.useFakeTimers();
     const silent = loadWorker();
@@ -734,7 +736,7 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
     const arrival = silent.fire('push', pushOf(activity));
     await vi.advanceTimersByTimeAsync(3_000);
     await arrival;
-    expect(silent.shown[0]).toMatchObject({ title: 'Bot', options: { body: 'Execução concluída' } });
+    expect(silent.shown[0]).toMatchObject({ title: 'Bot', options: { body: 'Nova resposta' } });
   });
 
   it('o corte de 160 conta pontos de código: um emoji na fronteira nunca vira meio caractere, e o texto que já cabe passa intacto', async () => {
@@ -768,25 +770,21 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
     await worker.fire('push', pushOf(approval('502', '82')));
     expect(worker.tray.map((item) => item.tag)).toEqual(['aion-approval-501', 'aion-approval-502']);
 
-    await worker.fire('push', pushOf({ ...approval('501', '83'), kind: 'approval_expired', body: 'Aprovação expirada' }));
+    await worker.fire('push', pushOf({ ...approval('501', '83'), kind: 'approval_expired', body: 'Um pedido expirou' }));
     expect(worker.tray.map((item) => [item.tag, item.data.eventId])).toEqual([['aion-approval-502', '82'], ['aion-approval-501', '83']]);
     // Nenhuma aprovação carrega o contador das anteriores.
-    expect(worker.shown.map((entry) => entry.options.body)).toEqual(['Aprovação pendente', 'Aprovação pendente', 'Aprovação expirada']);
+    expect(worker.shown.map((entry) => entry.options.body)).toEqual(['Precisa da sua aprovação', 'Precisa da sua aprovação', 'Um pedido expirou']);
   });
 
-  it('A10: três respostas da mesma conversa viram uma notificação com "+2 anteriores" e novo alerta; outra conversa não entra na conta', async () => {
+  it('A10: três respostas da mesma conversa viram uma notificação com a quantidade no título e novo alerta; outra conversa não entra na conta', async () => {
     const worker = loadWorker();
     await worker.fire('push', pushOf({ ...activity, eventId: '91' }));
     await worker.fire('push', pushOf({ ...activity, eventId: '92' }));
     await worker.fire('push', pushOf({ ...activity, eventId: '93' }));
     await worker.fire('push', pushOf({ ...activity, tag: 'aion-activity-outra', eventId: '94' }));
 
-    expect(worker.shown.map((entry) => entry.options.body)).toEqual([
-      'Execução concluída',
-      'Execução concluída · +1 anterior',
-      'Execução concluída · +2 anteriores',
-      'Execução concluída',
-    ]);
+    expect(worker.shown.map((entry) => entry.title)).toEqual(['Bot', 'Bot · 2 mensagens', 'Bot · 3 mensagens', 'Bot']);
+    expect(worker.shown.every((entry) => entry.options.body === 'Nova resposta')).toBe(true);
     expect(worker.shown.every((entry) => entry.options.renotify === true)).toBe(true);
     expect(worker.tray.map((item) => [item.tag, item.data.eventId, item.data.previous])).toEqual([
       [activity.tag, '93', 2],
@@ -800,16 +798,49 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
     await worker.fire('push', pushOf({ ...activity, eventId: '92' }));
     worker.answerChecks(verdicts(['92']));
     await worker.fire('push', pushOf({ ...activity, eventId: '93' }));
-    expect(worker.shown.at(-1)?.options.body).toBe('Execução concluída');
+    expect(worker.shown.at(-1)?.title).toBe('Bot');
     expect(worker.tray.map((item) => item.data.previous)).toEqual([undefined]);
   });
 
-  it('o contador também vale com o conteúdo da conferência', async () => {
+  it('o contador também vale com o conteúdo da conferência, e a falha mantém o próprio título', async () => {
     const worker = loadWorker();
     worker.answerChecks(withContent({ '91': { title: 'Bot', body: 'Primeira' }, '92': { title: 'Bot', body: 'Segunda' } }));
     await worker.fire('push', pushOf({ ...activity, eventId: '91' }));
     await worker.fire('push', pushOf({ ...activity, eventId: '92' }));
-    expect(worker.shown.map((entry) => entry.options.body)).toEqual(['Primeira', 'Segunda · +1 anterior']);
+    worker.answerChecks(withContent({ '93': { title: 'Bot não conseguiu terminar', body: 'Motivo' } }));
+    await worker.fire('push', pushOf({ ...activity, kind: 'run_failed', eventId: '93' }));
+    expect(worker.shown.map((entry) => [entry.title, entry.options.body])).toEqual([
+      ['Bot', 'Primeira'],
+      ['Bot · 2 mensagens', 'Segunda'],
+      ['Bot não conseguiu terminar', 'Motivo'],
+    ]);
+    expect(worker.tray[0]?.data.previous).toBe(2);
+  });
+
+  it('com conteúdo, a Faísca vem na cor do agente e na pose do evento, com a hora do acontecimento; sem conteúdo ou com cor desconhecida, a azul do Aion', async () => {
+    const at = '2026-12-23T10:00:00.000Z';
+    const words = { title: 'Bot', body: 'texto', at };
+    const showOf = async (kind: string, entry: Parameters<typeof withContent>[0][string]) => {
+      const worker = loadWorker();
+      worker.answerChecks(withContent({ '77': entry }));
+      await worker.fire('push', pushOf({ ...activity, kind }));
+      return worker.shown[0]?.options;
+    };
+    for (const { hex } of BOT_COLORS) {
+      const icon = (pose: string) => (appIcons as Record<string, string>)[`agent-${hex.slice(1).toLowerCase()}-${pose}`];
+      expect(icon('idle'), hex).toBeTruthy();
+      expect((await showOf('run_completed', { ...words, color: hex }))?.icon).toBe(icon('idle'));
+      expect((await showOf('approval_expired', { ...words, color: hex }))?.icon).toBe(icon('idle'));
+      expect((await showOf('approval_pending', { ...words, color: hex }))?.icon).toBe(icon('waiting'));
+      expect((await showOf('run_failed', { ...words, color: hex }))?.icon).toBe(icon('error'));
+    }
+    expect((await showOf('run_completed', words))?.timestamp).toBe(Date.parse(at));
+    for (const color of ['#123456', 'constructor', undefined]) expect((await showOf('run_completed', { ...words, color }))?.icon).toBe(appIcons.notificationIcon);
+
+    const generic = await showOf('run_failed', { color: '#F87171', at });
+    expect(generic?.icon).toBe(appIcons.notificationIcon);
+    expect(generic).not.toHaveProperty('timestamp');
+    expect(await showOf('run_completed', { ...words, at: 'ontem' })).not.toHaveProperty('timestamp');
   });
 });
 
@@ -820,12 +851,12 @@ describe('service worker: conteúdo do aviso e agrupamento (phase 16, passo 5; A
 describe('service worker: botões Aprovar e Recusar na notificação (phase 16, passo 6)', () => {
   const BOT = '4380ae7e-11a7-4110-98f3-f2767965bfa1';
   const CARD_URL = `/bots/${BOT}?mensagem=42`;
-  const pending = { title: 'Bot', body: 'Aprovação pendente', tag: 'aion-approval-501', url: CARD_URL, kind: 'approval_pending', eventId: '77' };
+  const pending = { title: 'Bot', body: 'Precisa da sua aprovação', tag: 'aion-approval-501', url: CARD_URL, kind: 'approval_pending', eventId: '77' };
   const withApproval =
     (approvalId: string | undefined) =>
     (ids: string[]): CheckAnswer => ({
       status: 200,
-      body: { events: ids.map((id) => ({ id, valid: true, title: 'Bot', body: 'Aprovação pendente: Send Email · Gmail', ...(approvalId === undefined ? {} : { approvalId }) })) },
+      body: { events: ids.map((id) => ({ id, valid: true, title: 'Bot', body: 'Send Email · Gmail', ...(approvalId === undefined ? {} : { approvalId }) })) },
     });
 
   afterEach(() => {

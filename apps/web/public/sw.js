@@ -6,12 +6,12 @@
 //      b) conferência local (T17, `ownerIsLookingAt`): o dono já está olhando a conversa do aviso neste aparelho.
 //      A mensagem do FCM traz só `data` (título = nome do bot, corpo = tipo do evento, caminho de abertura, tag, id do evento): é o aviso GENÉRICO, e
 //      nada da conversa viaja pelo FCM. Desde a phase 16 (NOTIF-02, SEC-07) a conferência acima também devolve, para o evento válido de uma origem
-//      com "Mostrar conteúdo" ligado, o título e o corpo com o conteúdo (começo da resposta, ação da aprovação, desfecho da rotina): é o ÚNICO canal
+//      com "Mostrar conteúdo" ligado, o título e o corpo com o conteúdo (resposta, ação da aprovação, motivo da falha), a cor do agente e a hora do acontecimento: é o ÚNICO canal
 //      desse texto, e este arquivo só o repete (cortado em 160 caracteres), sem montar nem guardar nada além da notificação. Sem esse conteúdo (chave
 //      desligada, sem resposta em 3 s, sem sessão, erro) vale o genérico do FCM.
 //      Agrupamento (phase 16): a tag vem do servidor. Cada aprovação tem a sua (`aion-approval-<id da aprovação>`), então duas aprovações seguidas são duas
 //      notificações; as respostas e rotinas de uma conversa dividem uma (`aion-activity-<conversa>`), que a mais nova substitui com novo alerta
-//      (`renotify`) e o contador das anteriores ainda não vistas ("+2 anteriores").
+//      (`renotify`) e a quantidade no título ("Financeiro · 3 mensagens").
 //   2. Abrir o cartão quando o dono toca na notificação: reaproveita uma janela do app já aberta (navega nela) ou abre uma nova.
 //      Aprovar e Recusar (phase 16, SEC-07): a notificação de aprovação pendente cuja conferência devolveu o id da aprovação (só com "Mostrar conteúdo" ligado) ganha
 //      os dois botões. O toque decide pela MESMA rota da tela (`POST /api/approvals/:id/respond`, cookie da sessão e token CSRF de `GET /api/auth/session`), só com
@@ -28,16 +28,33 @@
 // (`//host`, `/\host` e `/<tab>/host` começam com `/` e viram outro host no parser de URL), então `safePath` resolve e confere a origem.
 // Assim uma mensagem adulterada não leva o dono para fora do app.
 
-// Ícone grande da notificação: a Faísca simples sobre o disco tinta (`push-icone-grande.svg`, 192 px), em arquivo próprio e distinto do ícone do app
-// (`icon-192`, com cantos e o pelo da Faísca completa). Os arquivos ficam em `public/icons`, que o proxy libera sem sessão, e saem dos SVG da identidade
-// por `tests/support/generate-app-icons.mjs`.
+// Ícone grande do aviso GENÉRICO: a Faísca azul do Aion num disco de 192 px. O aviso com conteúdo usa `AGENT_ICONS`, a Faísca na cor do agente e na pose do
+// evento. Os arquivos ficam em `public/icons`, que o proxy libera sem sessão, e saem de `tests/support/generate-app-icons.mjs`.
 // ENDEREÇO PELO CONTEÚDO (phase 5, T9): o nome de cada ícone leva o hash do conteúdo (`notification-icon.<hash8>.png`), para a borda e o navegador nunca
-// servirem um desenho antigo atrás do cache. As DUAS constantes abaixo (`NOTIFICATION_ICON` e `NOTIFICATION_BADGE`) são reescritas pelo gerador, junto
+// servirem um desenho antigo atrás do cache. As constantes abaixo (`NOTIFICATION_ICON`, `NOTIFICATION_BADGE` e `AGENT_ICONS`) são reescritas pelo gerador, junto
 // com `src/lib/app-icons.json` (a fonte única que manifesto e layout leem): este worker é estático e não importa o JSON. Não editar os nomes à mão.
-const NOTIFICATION_ICON = '/icons/notification-icon.efbedc1e.png';
+const NOTIFICATION_ICON = '/icons/notification-icon.c6596b7a.png';
 // Ícone pequeno (`badge`, barra de status e cabeçalho do aviso no Android): o sistema usa só o canal alfa, então é a estrela da marca em branco sobre fundo
 // transparente (`push-badge.svg`, 96 px, mesmo gerador); um ícone opaco ali viraria um quadrado branco.
 const NOTIFICATION_BADGE = '/icons/notification-badge.e1040d71.png';
+
+// Faísca do aviso com conteúdo: cor do agente -> pose. Cor fora do mapa usa `NOTIFICATION_ICON`.
+const AGENT_ICONS = {
+  '#F87171': { idle: '/icons/agent-f87171-idle.4b6e1785.png', waiting: '/icons/agent-f87171-waiting.e3feb175.png', error: '/icons/agent-f87171-error.bf14ce3a.png' },
+  '#FB923C': { idle: '/icons/agent-fb923c-idle.044afb9f.png', waiting: '/icons/agent-fb923c-waiting.7ceb48e5.png', error: '/icons/agent-fb923c-error.96b07596.png' },
+  '#FBBF24': { idle: '/icons/agent-fbbf24-idle.72bbe344.png', waiting: '/icons/agent-fbbf24-waiting.a11ce368.png', error: '/icons/agent-fbbf24-error.5e39e41a.png' },
+  '#A3E635': { idle: '/icons/agent-a3e635-idle.4ed49ebd.png', waiting: '/icons/agent-a3e635-waiting.c8ca51d2.png', error: '/icons/agent-a3e635-error.fa31aea1.png' },
+  '#4ADE80': { idle: '/icons/agent-4ade80-idle.854100e6.png', waiting: '/icons/agent-4ade80-waiting.7bf7528f.png', error: '/icons/agent-4ade80-error.55e419e2.png' },
+  '#2DD4BF': { idle: '/icons/agent-2dd4bf-idle.4e3fa43a.png', waiting: '/icons/agent-2dd4bf-waiting.7389eab2.png', error: '/icons/agent-2dd4bf-error.65596722.png' },
+  '#22D3EE': { idle: '/icons/agent-22d3ee-idle.edbd553c.png', waiting: '/icons/agent-22d3ee-waiting.849565a3.png', error: '/icons/agent-22d3ee-error.04b3096c.png' },
+  '#60A5FA': { idle: '/icons/agent-60a5fa-idle.a4c4023b.png', waiting: '/icons/agent-60a5fa-waiting.1a42c24a.png', error: '/icons/agent-60a5fa-error.c7af0679.png' },
+  '#818CF8': { idle: '/icons/agent-818cf8-idle.ffdb360f.png', waiting: '/icons/agent-818cf8-waiting.efdf211e.png', error: '/icons/agent-818cf8-error.3cb723b9.png' },
+  '#A78BFA': { idle: '/icons/agent-a78bfa-idle.1f486be9.png', waiting: '/icons/agent-a78bfa-waiting.e62e79e9.png', error: '/icons/agent-a78bfa-error.f2e08b1e.png' },
+  '#F472B6': { idle: '/icons/agent-f472b6-idle.9c52eb41.png', waiting: '/icons/agent-f472b6-waiting.f5b8d982.png', error: '/icons/agent-f472b6-error.d7379225.png' },
+  '#9CA3AF': { idle: '/icons/agent-9ca3af-idle.6c3fc9e1.png', waiting: '/icons/agent-9ca3af-waiting.aca1d69c.png', error: '/icons/agent-9ca3af-error.5870b12a.png' },
+};
+// Pose por tipo de evento; os demais tipos usam a normal (`idle`).
+const EVENT_POSES = { approval_pending: 'waiting', run_failed: 'error' };
 
 // Conferência na chegada (phase 3, T4): prazo da consulta ao servidor, quantas notificações exibidas entram junto com o evento novo (o
 // servidor aceita até 21 ids por consulta) e o formato do id de `push_events` (texto de dígitos, como `bigintIdSchema` de @aion/shared).
@@ -57,9 +74,9 @@ const FAILURE_REASONS = {
 };
 // Título e corpo com conteúdo (phase 16): o servidor já corta em 160 caracteres; o worker corta de novo, porque repete o que recebe.
 const CONTENT_MAX = 160;
-// A tag das respostas e rotinas de uma conversa (uma notificação por conversa, com o contador das anteriores). A das aprovações é outra (uma por aprovação) e não conta.
+// A tag das respostas e rotinas de uma conversa (uma notificação por conversa, com a quantidade no título). A das aprovações é outra (uma por aprovação) e não conta.
 const ACTIVITY_TAG_PREFIX = 'aion-activity-';
-// Teto do contador: acima disso "+99 anteriores" já diz tudo e o dado guardado na notificação não cresce sem limite.
+// Teto do contador das anteriores: acima dele o número exato não importa e o dado guardado na notificação não cresce sem limite.
 const PREVIOUS_MAX = 99;
 
 // Registro do que o aparelho fez com o aviso (phase 16). O id do dispositivo (o que o servidor devolveu no registro do push) é guardado pela página na
@@ -137,8 +154,8 @@ function eventIdOf(value) {
 
 /**
  * Pergunta ao servidor quais destes eventos ainda valem (`GET /api/push/events/check`, com o cookie da sessão deste aparelho). Devolve um
- * mapa id -> { valid, title, body } (`title` e `body` só existem quando o servidor mandou o conteúdo: evento válido de uma origem com "Mostrar
- * conteúdo" ligado, e ambos textos não vazios), ou `null` quando não há resposta utilizável: prazo de `CHECK_TIMEOUT_MS` estourado, rede, sessão
+ * mapa id -> { valid, title, body, approvalId, color, at } (tudo além de `valid` só existem quando o servidor mandou o conteúdo: evento válido de uma origem com "Mostrar
+ * conteúdo" ligado, e título e corpo não vazios), ou `null` quando não há resposta utilizável: prazo de `CHECK_TIMEOUT_MS` estourado, rede, sessão
  * vencida, erro HTTP ou corpo fora do contrato. Quem chama trata `null` como "não sei" e mostra o aviso genérico (falha aberta, Suposição 8). O prazo
  * cobre também a leitura do corpo, porque o `abort` interrompe o fluxo da resposta.
  */
@@ -160,7 +177,7 @@ async function checkEvents(ids) {
       const hasContent = entry.valid && typeof entry.title === 'string' && entry.title !== '' && typeof entry.body === 'string' && entry.body !== '';
       // O id da aprovação só vale junto do conteúdo (a chave ligada) e no formato de dígitos; qualquer outra coisa deixa a notificação sem botões.
       const approvalId = hasContent && eventIdOf(entry.approvalId) !== null ? entry.approvalId : undefined;
-      verdicts.set(entry.id, hasContent ? { valid: true, title: entry.title, body: entry.body, approvalId } : { valid: entry.valid });
+      verdicts.set(entry.id, hasContent ? { valid: true, title: entry.title, body: entry.body, approvalId, color: entry.color, at: entry.at } : { valid: entry.valid });
     }
     return verdicts;
   } catch {
@@ -241,7 +258,7 @@ async function reportReceipts(eventId, entries) {
  * Primeira camada da decisão de mostrar (Suposição 8): confere no servidor o evento novo e as notificações do Aion já exibidas neste
  * aparelho, fecha as exibidas que deixaram de valer e responde `{ verdict, content }`: `verdict` é `'valid'`, `'invalid'` (o servidor disse que o evento
  * novo não vale) ou `'unknown'` (sem resposta utilizável: prazo de 3 s, rede, sessão vencida, erro HTTP ou corpo fora do contrato), e `content` é o
- * `{ title, body, approvalId }` que o servidor mandou para o evento novo (`approvalId` só no pedido de aprovação pendente) ou `null` (então vale o genérico do FCM, sem botões). Só `'invalid'` impede o aviso; `'unknown'` o
+ * `{ title, body, approvalId, color, at }` que o servidor mandou para o evento novo (`approvalId` só no pedido de aprovação pendente) ou `null` (então vale o genérico do FCM, sem botões). Só `'invalid'` impede o aviso; `'unknown'` o
  * mostra (falha aberta) e é registrado como `check_timeout` junto do exibido. Push sem id (formato anterior à T3, ou ilegível) é `'valid'`.
  * Fallback da Suposição 10 (notificação "Aion" silenciosa no lugar do push descartado) não existe: na prova E2E do Chromium (push entregue
  * pelo DevTools) o navegador não mostrou aviso genérico pelo push não exibido.
@@ -261,7 +278,7 @@ async function eventStillValid(eventId) {
   }
   const mine = eventId === null ? undefined : verdicts.get(eventId);
   if (mine !== undefined && mine.valid === false) return { verdict: 'invalid', content: null };
-  return { verdict: 'valid', content: mine !== undefined && mine.title !== undefined ? { title: mine.title, body: mine.body, approvalId: mine.approvalId } : null };
+  return { verdict: 'valid', content: mine !== undefined && mine.title !== undefined ? mine : null };
 }
 
 /**
@@ -321,14 +338,24 @@ function clipCodePoints(value, max) {
   return chars.length <= max ? value : chars.slice(0, max).join('');
 }
 
+/** A Faísca na cor do agente e na pose do evento; a azul do Aion quando a cor não está no mapa. */
+function agentIcon(color, kind) {
+  if (typeof color !== 'string' || !Object.hasOwn(AGENT_ICONS, color)) return NOTIFICATION_ICON;
+  return AGENT_ICONS[color][Object.hasOwn(EVENT_POSES, kind) ? EVENT_POSES[kind] : 'idle'];
+}
+
 /**
  * Mostra a notificação. Com `content` (título e corpo da conferência) o aviso diz o que aconteceu; sem ele vale o genérico da mensagem do FCM (campos validados
- * e cortados por `text`). `previous` > 0 acrescenta ao corpo o contador das anteriores da conversa ainda não vistas ("+2 anteriores"), e fica guardado na notificação
- * para a próxima somar.
+ * e cortados por `text`). `previous` > 0 (anteriores da conversa ainda não vistas) troca o título por "<agente> · N mensagens" e fica guardado na notificação para a
+ * próxima somar; a falha mantém o título dela, que é o que diz que algo deu errado. O nome do agente é sempre o título do FCM.
  */
 function showAlert(data, url, eventId, content, previous) {
-  const title = content ? clipCodePoints(content.title, CONTENT_MAX) : text(data.title, 'Aion', 80);
+  const name = text(data.title, 'Aion', 80);
+  const single = content ? clipCodePoints(content.title, CONTENT_MAX) : name;
+  const title = previous > 0 && data.kind !== 'run_failed' ? `${name} · ${previous + 1} mensagens` : single;
   const body = content ? clipCodePoints(content.body, CONTENT_MAX) : text(data.body, 'Há uma novidade no Aion.', 120);
+  // Hora do acontecimento, não da chegada; ausente ou ilegível, o sistema usa a da chegada.
+  const timestamp = content ? Date.parse(content.at) : NaN;
   const saved = { url };
   if (eventId !== null) saved.eventId = eventId;
   if (previous > 0) saved.previous = previous;
@@ -344,12 +371,13 @@ function showAlert(data, url, eventId, content, previous) {
             { action: 'deny', title: 'Recusar' },
           ],
         }),
-    body: previous > 0 ? `${body} · +${previous} ${previous === 1 ? 'anterior' : 'anteriores'}` : body,
+    body,
+    ...(Number.isNaN(timestamp) ? {} : { timestamp }),
     // Tag por conversa e categoria (do servidor): o aviso novo SUBSTITUI o anterior da mesma conversa e categoria, e `renotify` faz a
     // substituição alertar de novo (som/vibração), em vez de trocar o texto em silêncio.
     tag: text(data.tag, 'aion', 80),
     renotify: true,
-    icon: NOTIFICATION_ICON,
+    icon: content ? agentIcon(content.color, data.kind) : NOTIFICATION_ICON,
     badge: NOTIFICATION_BADGE,
     // `eventId` fica guardado para a conferência das notificações exibidas na chegada de um push seguinte, e `previous` para o contador da próxima.
     data: saved,

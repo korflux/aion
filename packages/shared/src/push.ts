@@ -2,7 +2,7 @@
 //
 // O push que viaja pelo FCM é só um AVISO: leva o nome do bot e o tipo do evento, nunca conteúdo da conversa (spec decisão 18, "Never" da spec). O
 // toque na notificação abre o cartão correspondente por um caminho relativo da própria web (`url`). Desde a phase 16 o aparelho pode mostrar o CONTEÚDO (começo da
-// resposta, ação da aprovação, desfecho da rotina), mas ele chega só pela resposta da conferência do service worker (`pushEventCheckSchema`), com sessão, para o evento
+// resposta, ação da aprovação, motivo da falha), mas ele chega só pela resposta da conferência do service worker (`pushEventCheckSchema`), com sessão, para o evento
 // válido e com a chave "Mostrar conteúdo" da origem ligada: nunca pelo FCM.
 //
 // Quem fala com o FCM é o servidor (token do dispositivo + conta de serviço no worker). O navegador só obtém o token com a
@@ -17,10 +17,10 @@ export const pushEventKindSchema = z.enum(PUSH_EVENT_KINDS);
 
 /** Texto do tipo no corpo do aviso genérico (o que o FCM leva e o que vale com a chave "Mostrar conteúdo" desligada ou sem resposta da conferência). É só o tipo: o conteúdo da execução nunca entra no push. */
 export const PUSH_EVENT_LABELS: Record<PushEventKind, string> = {
-  run_completed: 'Execução concluída',
-  run_failed: 'Execução com falha',
-  approval_pending: 'Aprovação pendente',
-  approval_expired: 'Aprovação expirada',
+  run_completed: 'Nova resposta',
+  run_failed: 'Não conseguiu terminar',
+  approval_pending: 'Precisa da sua aprovação',
+  approval_expired: 'Um pedido expirou',
 };
 
 /**
@@ -175,7 +175,8 @@ export const PUSH_CONTENT_MAX = 160;
 /**
  * Resposta da conferência: se cada evento ainda vale, na ordem pedida. Id desconhecido (inexistente ou já apagado) volta inválido.
  * Phase 16 (NOTIF-02, SEC-07): o evento VÁLIDO de uma origem com "Mostrar conteúdo" ligado traz também `title` e `body` (texto puro, até `PUSH_CONTENT_MAX`) e,
- * se é um `approval_pending` ainda pendente, o `approvalId` que habilita Aprovar e Recusar. Os três são opcionais e ausentes quando a chave está desligada, o evento
+ * se é um `approval_pending` ainda pendente, o `approvalId` que habilita Aprovar e Recusar; `color` (cor do agente) escolhe a Faísca do aviso e `at` é a hora do
+ * acontecimento. Todos são opcionais e ausentes quando a chave está desligada, o evento
  * é inválido ou o conteúdo não se monta, então o service worker anterior, que lê só `id` e `valid`, segue funcionando. É o ÚNICO canal do texto: nunca vai ao FCM.
  */
 export const pushEventCheckSchema = z.object({
@@ -186,6 +187,8 @@ export const pushEventCheckSchema = z.object({
       title: z.string().max(PUSH_CONTENT_MAX * 4).optional(),
       body: z.string().max(PUSH_CONTENT_MAX * 4).optional(),
       approvalId: bigintIdSchema.optional(),
+      color: z.string().optional(),
+      at: z.iso.datetime().optional(),
     }),
   ),
 });

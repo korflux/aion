@@ -446,7 +446,7 @@ test.describe('o push de ponta a ponta', () => {
     expect(sent?.status).toBe(200);
     // `eventId` (phase 3, T3) é o id do evento em `push_events`, que o service worker confere na chegada; a tag é a da conversa e categoria.
     expect(Object.keys(sent?.data ?? {}).sort()).toEqual(['body', 'eventId', 'kind', 'tag', 'title', 'url']);
-    expect(sent?.data).toMatchObject({ title: botName, body: 'Execução concluída', kind: 'run_completed', tag: activityTag(botId) });
+    expect(sent?.data).toMatchObject({ title: botName, body: 'Nova resposta', kind: 'run_completed', tag: activityTag(botId) });
     expect(sent?.data.eventId).toMatch(/^\d+$/);
     expect(sent?.data.url).toMatch(new RegExp(`^/bots/${botId}\\?mensagem=\\d+$`));
     // A privacidade da tela de bloqueio: nada da conversa (nem a mensagem do dono, nem a resposta que o provedor falso ecoa) vai ao FCM.

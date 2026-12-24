@@ -75,7 +75,7 @@ describe('cliente do FCM', () => {
     const fcm = createFcmClient({ serviceAccount: ACCOUNT, baseUrl: world.upstreams.fcmBaseUrl, tokenUrl: world.upstreams.fcmTokenUrl, now: () => clock });
     world.upstreams.fcmMessages.length = 0;
     const exchangesBefore = world.upstreams.tokenExchanges.length;
-    const message = { title: 'Bot', body: 'Execução concluída', url: '/bots/x', tag: 'aion-activity-x', kind: 'run_completed', eventId: '1' } as const;
+    const message = { title: 'Bot', body: 'Nova resposta', url: '/bots/x', tag: 'aion-activity-x', kind: 'run_completed', eventId: '1' } as const;
 
     expect(await fcm.send('device-token-1', message)).toEqual({ result: 'sent', status: 200 });
     expect(await fcm.send('device-token-2', message)).toEqual({ result: 'sent', status: 200 });
@@ -93,7 +93,7 @@ describe('cliente do FCM', () => {
     const sent = world.upstreams.fcmMessages.at(-1);
     expect(sent?.authorization).toBe('Bearer fake-fcm-access-token');
     expect(Object.keys(sent?.message ?? {}).sort()).toEqual(['data', 'token', 'webpush']);
-    expect(sent?.data).toEqual({ title: 'Bot', body: 'Execução concluída', url: '/bots/x', tag: 'aion-activity-x', kind: 'run_completed', eventId: '1' });
+    expect(sent?.data).toEqual({ title: 'Bot', body: 'Nova resposta', url: '/bots/x', tag: 'aion-activity-x', kind: 'run_completed', eventId: '1' });
     expect((sent?.message as { webpush?: unknown }).webpush).toEqual({ headers: { TTL: '86400', Urgency: 'high' } });
 
     // Perto do vencimento do token de acesso (1 hora), ele é renovado uma vez.

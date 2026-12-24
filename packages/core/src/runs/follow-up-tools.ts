@@ -22,8 +22,8 @@ const MAX_AHEAD_MS = 366 * 86_400_000;
 
 const FOLLOW_UP_DESCRIPTION =
   'Anota quando VOCÊ volta por conta própria a um assunto que o dono contou, sem ele pedir. Chame na mesma resposta em que ele contar algo com data ou desfecho ' +
-  'pela frente e que valha retomar: consulta, exame, viagem, entrevista, reunião importante ("como foi?", depois da hora provável do fim), ou algo que ele prometeu ' +
-  'fazer ou espera de alguém (perto do prazo). Não chame para o que já aconteceu, comentário sem data nem desfecho, compromisso banal do dia a dia, nem quando ele ' +
+  'pela frente e que valha retomar: consulta, exame, viagem, entrevista, reunião importante, festa ou visita à família ("como foi?", depois da hora provável do fim), ou algo que ele prometeu ' +
+  'fazer ou espera de alguém (perto do prazo). Vale também quando isso vem dentro de outro pedido: se ele mandar pôr a consulta ou a viagem na agenda, faça o pedido e anote aqui também. Não chame para o que já aconteceu, comentário sem data nem desfecho, compromisso banal do dia a dia, nem quando ele ' +
   'pedir um lembrete ou tarefa com hora (isso é rotina). Não é lembrete: não prometa avisar. Um por assunto; se ele mudar ou desmarcar, cancele com cancel_follow_up. ' +
   'Não peça permissão e não explique: o dono vê a anotação na tela com Desfazer. Responda à mensagem dele normalmente.';
 

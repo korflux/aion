@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { describe, expect, it, vi } from 'vitest';
 import { PROTOCOLS, type ChatEvent, type ChatProtocol, type ChatRequest, type ChatTool, type ChatTurn } from '../models/chat-protocols';
-import { DEFAULT_WITHOUT_PROACTIVITY, createRunsWorld, ORIGIN } from './test-support';
+import { createRunsWorld, ORIGIN } from './test-support';
 import { defineTool, type ToolHandler } from './tools';
 import { ABRIR_GRUPO, CONNECTOR_PORTS, DEFAULT_MOST_USED, MOST_USED_MAX_BYTES, MOST_USED_MAX_TOOLS, MOST_USED_TOGETHER, READ_ACTIVITY, RESERVED_RUNTIME_TOOLS, TOOL_TREE, USE_TOOL, USE_TOOL_UNREACHABLE, abrirGrupoTool, assertRuntimeToolNames, assertToolTree, botCatalogNames, catalogDefinitions, groupOpeningResults, parseGroupOpening, resolveMostUsed, resolveTreePath, selectMostUsed, treeIndex, ungroupedTools, useToolPort, type ToolGroup } from './tool-discovery';
 import type { Bot } from '@aion/shared';
@@ -571,7 +571,7 @@ describe('a árvore de grupos e abrir_grupo (phase 15, passo 11)', () => {
       const level1 = JSON.parse(toolTurns(seen[4]!).find((text) => text.includes('"path":"ferramentas"'))!) as { path: string; opened: string[]; inYourList: string[] };
       expect(level1).toEqual({ path: 'ferramentas', opened: ['propose_routine', 'propose_routine_change', 'list_routines', 'get_routine', 'search_history', 'read_attachment'], inYourList: ['edit_memory', 'edit_soul', READ_ACTIVITY] });
       for (const request of seen) expect(JSON.stringify(request.tools)).toBe(JSON.stringify(seen[0]!.tools));
-      expect(toolNames(seen[0]!)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_WITHOUT_PROACTIVITY]);
+      expect(toolNames(seen[0]!)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
     } finally { await world.cleanup(); }
   }, 60_000);
 });
@@ -757,7 +757,7 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
   /** Sem teto de bytes: a prova da regra de ranking não depende do valor escolhido para `MOST_USED_MAX_BYTES`. */
   const WIDE = { maxTools: MOST_USED_MAX_TOOLS, maxBytes: 1_000_000 };
 
-  it('com a proatividade ligada, `follow_up` completa a lista padrão, dentro do teto em bytes', async () => {
+  it('com a proatividade ligada, `follow_up` fica sempre na lista, no agente novo e no que já encheu as vagas com outras ferramentas', async () => {
     const world = await createRunsWorld({ coreCatalog: true });
     try {
       await world.pool.query('UPDATE app_settings SET proactivity_enabled = true');
@@ -771,25 +771,34 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
       });
       world.engine.start();
       await world.waitForStatus(await world.send(bot, 'oi'), 'completed');
-      expect(toolNames(seen[0]!)).toEqual([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED]);
-      const published = seen[0]!.tools!.filter((tool) => DEFAULT_MOST_USED.includes(tool.name));
-      expect(published.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool), 'utf8'), 0)).toBeLessThanOrEqual(MOST_USED_MAX_BYTES);
-      expect(Buffer.byteLength(JSON.stringify(published.find((tool) => tool.name === 'follow_up')), 'utf8')).toBeLessThan(1_500);
+      const start = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, FOLLOW_UP_TOOL];
+      expect(toolNames(seen[0]!)).toEqual([...start, ...DEFAULT_MOST_USED]);
+      expect(Buffer.byteLength(JSON.stringify(seen[0]!.tools!.find((tool) => tool.name === FOLLOW_UP_TOOL)), 'utf8')).toBeLessThan(1_500);
+
+      // Agente em uso: cinco outras ferramentas ocupam as vagas e a conversa esfria, o que recalcula a lista pelo uso.
+      const conversationId = await world.conversations.conversationIdOf(bot.id);
+      const past = new Date(Date.now() - 3 * COLD_AFTER_MS);
+      const busy = ['table_get', 'table_list', 'search_history', 'list_routines', 'doc_list'];
+      for (const [index, tool] of busy.entries()) await seedUse(world, conversationId, tool, 20 - index, past);
+      await world.pool.query('UPDATE model_call_usage SET created_at = $1 WHERE conversation_id = $2', [past, conversationId]);
+      await world.pool.query('UPDATE runs SET created_at = $1, started_at = $1, finished_at = $1 WHERE conversation_id = $2', [past, conversationId]);
+      await world.waitForStatus(await world.send(bot, 'de novo'), 'completed');
+      expect(toolNames(seen.at(-1)!)).toEqual([...start, ...busy]);
     } finally {
       await world.cleanup();
     }
   });
 
   it('A44: sem uso a lista é a padrão do Aion, que cabe nas até 5 ferramentas e no teto em bytes; uso de porta, de slug do conector e de nome desconhecido não conta', () => {
-    expect(selectMostUsed(registry, usage({}))).toEqual([...DEFAULT_WITHOUT_PROACTIVITY]);
+    expect(selectMostUsed(registry, usage({}))).toEqual([...DEFAULT_MOST_USED]);
     expect(DEFAULT_MOST_USED.length).toBeLessThanOrEqual(MOST_USED_MAX_TOOLS);
-    expect(bytesOf(DEFAULT_WITHOUT_PROACTIVITY)).toBeLessThanOrEqual(MOST_USED_MAX_BYTES);
+    expect(bytesOf(DEFAULT_MOST_USED)).toBeLessThanOrEqual(MOST_USED_MAX_BYTES);
     const noise = usage({ [READ_ACTIVITY]: 99, [ABRIR_GRUPO]: 99, [USE_TOOL]: 99, composio_execute_action: 99, composio_search_actions: 99, GMAIL_FETCH_EMAILS: 99, fantasma: 99 });
-    expect(selectMostUsed(registry, noise)).toEqual([...DEFAULT_WITHOUT_PROACTIVITY]);
+    expect(selectMostUsed(registry, noise)).toEqual([...DEFAULT_MOST_USED]);
     // Nenhuma porta jamais é candidata, nem com a lista inteira de registry (as do conector e as de exposição).
     const withPorts = new Map(registry);
     for (const name of [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]) withPorts.set(name, localTool(name, 1));
-    expect(selectMostUsed(withPorts, noise)).toEqual([...DEFAULT_WITHOUT_PROACTIVITY]);
+    expect(selectMostUsed(withPorts, noise)).toEqual([...DEFAULT_MOST_USED]);
   });
 
   it('A42: o uso do bot ordena a lista (até 5), o titular completa as vagas que o uso não preenche, e só entra o que o registry tem', () => {
@@ -941,7 +950,7 @@ describe('a lista vigente das mais usadas, lida do banco (phase 15, passo 12; A4
       const bot = await world.createBot();
       const conversationId = await world.conversations.conversationIdOf(bot.id);
       const { seen, round } = driver(world);
-      const portsAndDefault = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_WITHOUT_PROACTIVITY];
+      const portsAndDefault = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...DEFAULT_MOST_USED];
       // Rodada 1 (duas etapas: abre um grupo e responde) e rodada 2: a lista padrão, byte a byte igual em toda etapa e rodada (A44, A43).
       const first = await round(bot, 'Abra os docs', [[event(ABRIR_GRUPO, { path: 'artefatos/docs' })]]);
       const second = await round(bot, 'Outra mensagem');
@@ -1014,7 +1023,7 @@ describe('as mais usadas recalculam quando a conversa esfria ou é compactada, e
       const first = await round(bot, 'Primeira');
       const usedSoFar = portsAnd(selectMostUsed(registry, usage({ table_create: 12, search_history: 9 })));
       expect(toolNames(first[0]!)).toEqual(usedSoFar);
-      expect(toolNames(first[0]!)).not.toEqual(portsAnd(DEFAULT_WITHOUT_PROACTIVITY));
+      expect(toolNames(first[0]!)).not.toEqual(portsAnd(DEFAULT_MOST_USED));
       expect(await count(world, 'SELECT count(*)::int AS n FROM context_cold_masks')).toBe(0);
       expect(await count(world, 'SELECT coalesce(max(revision), 0)::int AS n FROM conversation_context')).toBe(0);
       const baseline = toolsBytes('chat_completions', first[0]!);

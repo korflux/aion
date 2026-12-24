@@ -2,21 +2,18 @@
 // com "Mostrar conteúdo" ligado. É a ÚNICA peça que lê texto da conversa para o aviso, e o texto só sai pela resposta da conferência (`PushService.checkEvents`): o
 // despachante nunca chama este módulo, então nada disso vai ao FCM, e nada aqui escreve em log ou auditoria.
 //
-// O que cada tipo mostra (decisão 2 da spec), sempre cortado em `PUSH_CONTENT_MAX` caracteres, em palavra, com reticências:
-//   run_completed     o COMEÇO da resposta do bot (a primeira linha com texto, sem Markdown, `firstPlainLine` da prévia da lista de bots); numa rotina, o nome e o desfecho
-//   run_failed        o título do cartão de falha ou de limite e, na falha, o motivo seguro: o texto público do código de erro; numa rotina, o nome e o desfecho
-//   approval_pending  "Aprovação pendente: <ação> · <conta>", como o cartão de aprovação mostra, mais o id da aprovação (que habilita Aprovar e Recusar)
-//   approval_expired  "Aprovação expirada: <ação> · <conta>"
-// O título é o nome do agente. Quando o conteúdo do tipo não se monta (mensagem apagada, cartão ilegível), o corpo volta ao tipo do evento (`PUSH_EVENT_LABELS`);
-// quando nem o bot existe mais, nada é devolvido e o aparelho mostra o aviso genérico.
+// O que cada tipo mostra (protótipo `16-notificacoes-ui.html`), sempre cortado em `PUSH_CONTENT_MAX` caracteres, em palavra, com reticências:
+//   run_completed     "<agente>" (numa rotina, "<agente> · <tarefa>") e o começo da resposta em texto puro (`replyExcerpt`)
+//   run_failed        "<agente> não conseguiu terminar" (numa rotina, "<agente> · <tarefa> falhou") e o motivo seguro: o texto público do código de erro, ou o limite
+//   approval_pending  "<agente> precisa da sua aprovação" e "<ação>, na conta <conta>", mais o id da aprovação (que habilita Aprovar e Recusar)
+//   approval_expired  "O pedido de <agente> expirou" e a mesma ação
+// Junto vão a cor do agente (a Faísca do aviso) e a hora do acontecimento. Quando o corpo não se monta (mensagem apagada, cartão ilegível), ele volta ao tipo do evento
+// (`PUSH_EVENT_LABELS`); quando nem o bot existe mais, nada é devolvido e o aparelho mostra o aviso genérico.
 //
 // Fontes de verdade: o texto da resposta é `messages.content`; o cartão (aprovação, falha, limite, rotina) é `messages.data`, o mesmo que a conversa mostra, validado pelo schema
 // dos cartões; a aprovação pendente é a tabela `approvals`. Nada é copiado para outra tabela.
-//
-// ponytail: o corpo da resposta é só a primeira linha com texto (`firstPlainLine`), então uma resposta que abre com "Claro!" mostra só isso; juntar as linhas seguintes até o
-// limite se o dono achar o aviso curto demais.
 import { ERROR_CODES, PUSH_CONTENT_MAX, PUSH_EVENT_LABELS, systemCardSchema, type SystemCard } from '@aion/shared';
-import { cardTitleOf, firstPlainLine } from '../bots/preview';
+import { plainLines } from '../bots/preview';
 import type { Queryable } from '../db/pool';
 import type { PushEventFacts } from './validity';
 
@@ -24,6 +21,8 @@ import type { PushEventFacts } from './validity';
 export interface PushContent {
   title: string;
   body: string;
+  color: string;
+  at: string;
   approvalId?: string;
 }
 
@@ -73,9 +72,6 @@ function reasonOf(code: string | null): string | null {
   return code !== null && Object.hasOwn(ERROR_CODES, code) ? ERROR_CODES[code as keyof typeof ERROR_CODES].message : null;
 }
 
-/** "<título>: <motivo>" quando há motivo seguro; só o título senão. */
-const withReason = (title: string, reason: string | null): string => (reason === null ? title : `${title}: ${reason}`);
-
 /** O cartão de rotina da execução (criado ao começar e atualizado ao terminar), ou nulo se a execução não é de uma rotina. */
 async function routineCardOf(db: Queryable, runId: string | null): Promise<Extract<SystemCard, { type: 'routine_run' }> | null> {
   if (runId === null) return null;
@@ -84,33 +80,56 @@ async function routineCardOf(db: Queryable, runId: string | null): Promise<Extra
   return card?.type === 'routine_run' ? card : null;
 }
 
-/** "<ação> · <conta>" como o cartão de aprovação mostra; sem conta (ação local de tabela ou doc), só a ação. */
-function approvalWhat(card: Extract<SystemCard, { type: 'approval' }>): string {
-  return [card.actionLabel, card.accountLabel].filter((part): part is string => part !== undefined && part !== '').join(' · ');
+/** Abertura em linha própria que não diz nada sozinha: "Claro!", "Aqui está o resumo:". Curta de propósito, para não descartar uma notícia. */
+const isOpening = (line: string): boolean => (line.endsWith('!') && line.length <= 15) || (line.endsWith(':') && line.length <= 40);
+
+/**
+ * O começo da resposta para o aviso: as linhas em texto puro juntas (com " · " depois da que não termina em pontuação, como itens de lista), sem a abertura curta quando há texto
+ * depois dela. Só lê as linhas que cabem no aviso.
+ */
+export function replyExcerpt(markdown: string): string {
+  let excerpt = '';
+  for (const line of plainLines(markdown)) {
+    excerpt = excerpt === '' || isOpening(excerpt) ? line : `${excerpt}${/[.!?:;,…]$/u.test(excerpt) ? ' ' : ' · '}${line}`;
+    if (excerpt.length > PUSH_CONTENT_MAX * 2) break;
+  }
+  return excerpt;
 }
 
-/** O corpo específico do tipo, ou nulo se não se monta (o chamador cai no tipo do evento). */
-async function bodyOf(db: Queryable, event: PushEventFacts): Promise<string | null> {
+/** A última resposta em texto da execução: na rotina o evento pode apontar para o cartão, e o aviso mostra a resposta. */
+async function lastReplyOf(db: Queryable, runId: string): Promise<string | null> {
+  const found = await db.query<{ content: string }>("SELECT content FROM messages WHERE run_id = $1 AND role = 'assistant' AND kind = 'text' AND status = 'done' ORDER BY id DESC LIMIT 1", [runId]);
+  return found.rows[0]?.content ?? null;
+}
+
+/** Fim do título da rotina que não concluiu, pelo estado do cartão. */
+const ROUTINE_FAILURE_TITLE: Partial<Record<Extract<SystemCard, { type: 'routine_run' }>['state'], string>> = { limit_reached: 'parou no limite', expired: 'expirou', interrupted: 'foi interrompida' };
+const LIMIT_REASON: Record<Extract<SystemCard, { type: 'run_limit' }>['limit'], string> = {
+  steps: 'Atingiu o limite de etapas.',
+  time: 'Atingiu o limite de tempo.',
+  tokens: 'A resposta passou do tamanho máximo.',
+};
+
+/** O título e o corpo do evento do agente `name`; corpo nulo quando não se monta (o chamador cai no tipo do evento). */
+async function wordsOf(db: Queryable, event: PushEventFacts, name: string): Promise<{ title: string; body: string | null }> {
   const message = await readMessage(db, event.message_id);
   const card = cardOf(message);
 
   if (event.kind === 'approval_pending' || event.kind === 'approval_expired') {
-    if (card?.type !== 'approval') return null;
-    const label = event.kind === 'approval_pending' ? 'Aprovação pendente' : 'Aprovação expirada';
-    return `${label}: ${approvalWhat(card)}`;
+    const title = event.kind === 'approval_pending' ? `${name} precisa da sua aprovação` : `O pedido de ${name} expirou`;
+    if (card?.type !== 'approval') return { title, body: null };
+    return { title, body: card.accountLabel ? `${card.actionLabel}, na conta ${card.accountLabel}` : card.actionLabel };
   }
 
-  // Execução de rotina: o nome e o desfecho, como o cartão da rotina na conversa; o motivo só quando falhou.
   const routine = await routineCardOf(db, event.run_id);
-  if (routine !== null) {
-    const failed = routine.state === 'failed';
-    return withReason(cardTitleOf(routine), failed ? reasonOf(routine.failureCode) : null);
+  const source = routine === null ? name : `${name} · ${routine.routineName}`;
+  if (event.kind === 'run_completed') {
+    const reply = message?.kind === 'text' ? message.content : event.run_id === null ? null : await lastReplyOf(db, event.run_id);
+    return { title: source, body: reply === null ? null : replyExcerpt(reply) };
   }
-
-  if (event.kind === 'run_completed') return message?.kind === 'text' ? firstPlainLine(message.content) || null : null;
-  // run_failed: o cartão de falha ou de limite.
-  if (card === null) return null;
-  return withReason(cardTitleOf(card), card.type === 'run_failed' ? reasonOf(card.code) : null);
+  const limit = card?.type === 'run_limit' ? LIMIT_REASON[card.limit] : null;
+  if (routine !== null) return { title: `${source} ${ROUTINE_FAILURE_TITLE[routine.state] ?? 'falhou'}`, body: limit ?? reasonOf(routine.failureCode) };
+  return { title: `${name} não conseguiu terminar`, body: limit ?? (card?.type === 'run_failed' ? reasonOf(card.code) : null) };
 }
 
 /** O id da aprovação que o `approval_pending` espera: a do cartão do evento ou, sem cartão, a pendente da execução (a mesma regra de `validity.ts`). */
@@ -130,10 +149,16 @@ async function pendingApprovalIdOf(db: Queryable, event: PushEventFacts): Promis
  */
 export async function pushContentOf(db: Queryable, event: PushEventFacts): Promise<PushContent | null> {
   if (event.bot_id === null) return null;
-  const bot = await db.query<{ name: string }>('SELECT name FROM bots WHERE id = $1', [event.bot_id]);
-  if (bot.rows[0] === undefined) return null;
-  const title = bot.rows[0].name;
-  const body = plain((await bodyOf(db, event)) ?? '') || PUSH_EVENT_LABELS[event.kind];
+  const found = await db.query<{ name: string; color: string }>('SELECT name, color FROM bots WHERE id = $1', [event.bot_id]);
+  const bot = found.rows[0];
+  if (bot === undefined) return null;
+  const words = await wordsOf(db, event, bot.name);
   const approvalId = event.kind === 'approval_pending' ? await pendingApprovalIdOf(db, event) : null;
-  return { title: clipAtWord(plain(title) || PUSH_EVENT_LABELS[event.kind]), body: clipAtWord(body), ...(approvalId === null ? {} : { approvalId }) };
+  return {
+    title: clipAtWord(plain(words.title)),
+    body: clipAtWord(plain(words.body ?? '') || PUSH_EVENT_LABELS[event.kind]),
+    color: bot.color,
+    at: event.created_at.toISOString(),
+    ...(approvalId === null ? {} : { approvalId }),
+  };
 }

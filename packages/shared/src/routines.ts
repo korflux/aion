@@ -238,6 +238,9 @@ export const routineHistoryQuerySchema = z.strictObject({ cursor: idText.optiona
 // Cartões da conversa (membros de `systemCardSchema`)
 // ---------------------------------------------------------------------------------------------
 
+/** Teto do motivo de uma rotina concluída sem aviso, em pontos de código (mais que isso o servidor trata como resposta). */
+export const ROUTINE_QUIET_REASON_MAX = 200;
+
 /**
  * "Rotina <nome> iniciada/concluída/falhou" (F13): um cartão por execução, criado quando ela COMEÇA e atualizado quando termina.
  * `routineId` fica nulo se a rotina foi excluída depois. O cartão NÃO leva o texto final do bot: ele já é a mensagem do bot logo abaixo
@@ -253,6 +256,8 @@ export const routineRunCardSchema = z.object({
   state: z.enum(['running', 'completed', 'failed', 'interrupted', 'limit_reached', 'expired']),
   finishedAt: z.iso.datetime().nullable(),
   failureCode: z.string().nullable(),
+  /** Concluída sem aviso (QUIET-01): por que o agente não respondeu. Ausente quando respondeu e nos cartões antigos. */
+  quietReason: z.string().optional(),
 });
 export type RoutineRunCard = z.infer<typeof routineRunCardSchema>;
 

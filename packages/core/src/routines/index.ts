@@ -2,6 +2,7 @@
 export * from './describe';
 export * from './civil-date';
 export * from './queue';
+export * from './quiet';
 export * from './scheduler';
 export * from './schedule';
 export * from './service';

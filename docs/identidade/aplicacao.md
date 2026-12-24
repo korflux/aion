@@ -11,7 +11,7 @@ Onde a identidade entra em cada superfície do Aion: o mapa da phase 5 e o redes
 | Apple touch | `app-icon.svg` | PNG 180 px, sem cantos (o iOS arredonda) |
 | Favicon | `favicon.svg` | a mesma estrela chapada sobre `tinta`; SVG mais PNG 32 e 16 px |
 | Push, ícone pequeno | `push-badge.svg` | estrela branca sobre transparente, PNG 96 px; o Android usa só o alfa |
-| Push, ícone grande | `push-icone-grande.svg` | Faísca simples sobre disco `tinta`, PNG 192 px |
+| Push, ícone grande | `gerador/faisca.mjs` | Faísca na cor do agente e na pose do evento, disco no tom escuro da cor, PNG 192 px (azul do Aion no aviso genérico) |
 | Manifesto | tokens | `theme_color` e `background_color` = `bg-app` (#0E0E13) |
 | Login e TOTP | Faísca + logotipo | Faísca de 112 px (96 no celular, 72 em telas baixas) com halo, `enter` e olhar que segue o cursor; logotipo de 36 px no lugar do título; no TOTP a Faísca fica com 72 px e parada |
 | Cabeçalho do Início (celular) | logotipo claro | 22 px; no desktop, a estrela no topo da barra de ícones |

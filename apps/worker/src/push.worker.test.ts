@@ -58,8 +58,8 @@ describe('despachante de push no worker', () => {
     expect(
       upstreams.fcmMessages.map((message) => [message.token, message.data.title, message.data.body, message.data.kind, message.data.eventId, message.data.tag]).sort(),
     ).toEqual([
-      ['device-ok', 'Bot do push', 'Execução concluída', 'run_completed', eventId, `aion-activity-${botId}`],
-      ['unregistered-x', 'Bot do push', 'Execução concluída', 'run_completed', eventId, `aion-activity-${botId}`],
+      ['device-ok', 'Bot do push', 'Nova resposta', 'run_completed', eventId, `aion-activity-${botId}`],
+      ['unregistered-x', 'Bot do push', 'Nova resposta', 'run_completed', eventId, `aion-activity-${botId}`],
     ]);
 
     for (let i = 0; i < 100; i += 1) {

@@ -52,12 +52,13 @@
 // das chamadas também entram como foram gravados: nenhuma projeção em referência recuperável existe fora do colapso.
 // O banco conserva todos os argumentos e resultados originais.
 import { createHash } from 'node:crypto';
-import { LANGUAGES, ROUNDS_IN_CONTEXT, TABLE_IMPORT_FORMATS, isTableImportDocument, localModelId, type AttachmentKind, type LanguageCode } from '@aion/shared';
+import { LANGUAGES, ROUNDS_IN_CONTEXT, TABLE_IMPORT_FORMATS, isTableImportDocument, localModelId, type AttachmentKind, type LanguageCode, type SystemCard } from '@aion/shared';
 import { shapeConnectorResult } from '../connectors/result-shaping';
 import { COLD_MASK_MIN_CHARS } from './cold-maintenance';
 import type { Queryable } from '../db/pool';
 import { MESSAGE_ATTACHMENTS_SQL, type ActivityData } from '../conversation/views';
 import type { ChatTool, ChatToolCall, ChatTurn } from '../models/chat-protocols';
+import { QUIET_MARKER } from '../routines/quiet';
 import { formatTableQueryForModel } from '../tables/model-format';
 import { attachmentBlock, clipText, connectorResultBlock, neutralize, tableResultBlock } from './untrusted-content';
 import { COMPOSIO_EXECUTE_TOOL } from './composio-tools';
@@ -585,12 +586,24 @@ export function buildTurns(
     group = null;
   };
 
+  /** O fim da rodada de uma rotina concluída sem aviso, à espera da rodada seguinte (abaixo). */
+  let quietEnding: string | null = null;
+
   for (const [index, row] of rows.entries()) {
+    // Rotina concluída sem aviso (QUIET-01): o texto dela foi descartado para o dono, mas a rodada precisa terminar num turno do agente. Sem ele, os resultados da consulta antiga
+    // ficavam colados no cartão da execução seguinte e o modelo os lia como se fossem de agora, sem consultar de novo (medido no Haiku).
+    if (row.opens_round && quietEnding !== null) {
+      flush();
+      turns.push({ role: 'assistant', text: quietEnding, toolCalls: [] });
+      quietEnding = null;
+    }
     // Cartões de aprovação e o aviso de "modelo sem ferramentas" são só para o dono: o bot sabe do desfecho de uma aprovação pelo
     // resultado da própria chamada (ex.: "ação negada"), e o modelo sem ferramentas nem as recebe.
     if (row.kind === 'card' && OWNER_ONLY_CARDS.has((row.data as { type?: string } | null)?.type ?? '')) continue;
     if (row.kind === 'card') {
       flush();
+      const card = row.data as Partial<Extract<SystemCard, { type: 'routine_run' }>> | null;
+      if (card?.type === 'routine_run' && card.quietReason !== undefined) quietEnding = `${QUIET_MARKER} ${card.quietReason}`;
       turns.push({ role: 'user', text: opening(row, `[Sistema] ${row.content}`) });
     } else if (row.role === 'user') {
       flush();

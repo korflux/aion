@@ -1,7 +1,7 @@
 // Exposição das ferramentas ao modelo (phase 15; montada pela execução em `ensureTools`, `executor.ts`).
 //
 // Decisões 3, 23 e 24 da spec (TOOL-01 substituída): a lista `tools` é FIXA dentro da conversa. Ela leva só as portas `abrir_grupo`, `use_tool`, `read_activity` e as duas do conector
-// (`composio_search_actions` e `composio_execute_action`, com o contrato da CONN-02 intacto), mais as ferramentas "mais usadas" do bot (`botCatalogNames`), que saem do USO REAL do próprio bot nos
+// (`composio_search_actions` e `composio_execute_action`, com o contrato da CONN-02 intacto), o `follow_up` com a proatividade ligada e as ferramentas "mais usadas" do bot (`botCatalogNames`), que saem do USO REAL do próprio bot nos
 // últimos 30 dias (`selectMostUsed`, `resolveMostUsed`) e só são recalculadas quando o prefixo já se perdeu, nunca com a conversa quente: quando a conversa fica fria (como o bot tem conversa única, "conversa nova"
 // é isso: nenhuma chamada ao modelo há mais de 40 minutos e nenhuma execução ativa ou na fila, `readMostUsedAnchor` em `cold-maintenance.ts`) e a cada compactação aplicada. Bot que ainda não teve nenhum dos dois
 // publica a lista padrão `DEFAULT_MOST_USED`. TODO o resto do catálogo mora numa ÁRVORE de grupos (`TOOL_TREE`, fonte única do caminho de cada ferramenta): o bot lê o índice dela no turno de sistema
@@ -15,6 +15,7 @@
 // Mapa do arquivo: constantes e nomes reservados; árvore (`TOOL_TREE`, caminhos, índice); mais usadas; `abrir_grupo` e o formato do que ela grava; `use_tool`; `selectCatalog`.
 import { z } from 'zod';
 import type { Queryable } from '../db/pool';
+import { FOLLOW_UP_TOOL } from './follow-up-tools';
 import { modelJsonSchema, parseToolArguments } from './tool-arguments';
 import { defineTool, toolFailure, type ToolHandler } from './tools';
 
@@ -84,10 +85,8 @@ export const TOOL_TREE: readonly ToolGroup[] = [
  * por execução de US$ 0,0061 para US$ 0,0051, e os dois casos de rotina custaram mais (+16% e +39%: o modelo abre `ferramentas/rotinas` antes de criar). O bot que usa rotinas ganha o par pelo próprio uso, no recálculo seguinte (conversa fria ou compactação).
  * `edit_soul` entrou com a Alma (plano "agentes com perfil", passo 3): só no grupo, o modelo gravava na memória, que está sempre à mão, o jeito de trabalhar que o dono pedia (no Haiku 5.5, a correção do dono
  * foi para a Alma em 0 de 2 sem ela na lista e em 1 de 2 com ela; preferência estável em 2 de 2 depois do ajuste da descrição do `edit_memory`). Pesa 1.164 bytes.
- * `follow_up` só existe com a proatividade ligada (`FollowUpToolSource`) e fecha as 5: o agente anota na mesma resposta em que o dono conta algo, sem abrir grupo. No Haiku 5.5 acertou 15 de 15 (casos `proativo-*`: anotar
- * consulta e promessa, calar no banal, lembrete pedido virar rotina, desmarcar cancelar).
  */
-export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory', 'edit_soul', 'follow_up'];
+export const DEFAULT_MOST_USED: readonly string[] = ['table_query', 'table_write', 'edit_memory', 'edit_soul'];
 
 /** Quantas ferramentas, no máximo, a lista das mais usadas publica (decisão 24, "até 5"). Cada ferramenta conta uma, inclusive as de `MOST_USED_TOGETHER`. */
 export const MOST_USED_MAX_TOOLS = 5;
@@ -112,8 +111,13 @@ export const MOST_USED_TOGETHER: readonly (readonly string[])[] = [['propose_rou
  */
 const HOLDER_FACTOR = 1.5;
 const HOLDER_BONUS = 2;
-/** As portas que a lista fixa do bot já leva, em qualquer caso: nunca são candidatas a "mais usada". */
-const ALWAYS_PUBLISHED: ReadonlySet<string> = new Set([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS]);
+/**
+ * O começo da lista fixa do bot, na ordem em que segue no campo `tools`: nunca são candidatas a "mais usada".
+ * `follow_up` está aqui, e não nas vagas: sempre na lista quando existe no registry (só com a proatividade ligada, `FollowUpToolSource`), fora das vagas e do teto das mais usadas: o agente anota sem o dono pedir, na mesma resposta em que ele
+ * conta algo, então não vai procurá-la num grupo. Disputando vaga pelo uso, que começa em zero, ela saía da lista de todo agente já em uso e nunca mais voltava (no Haiku 5.5, 0 de 10 nos casos
+ * `proativo-usado-*`). Pesa menos de 1.500 bytes, conferido em teste.
+ */
+const ALWAYS_PUBLISHED: readonly string[] = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS, FOLLOW_UP_TOOL];
 
 /** O caminho normalizado: sem espaço nas pontas de cada trecho, sem barras sobrando e em minúsculas. */
 const normalizePath = (raw: string): string => raw.split('/').map((part) => part.trim().toLowerCase()).filter(Boolean).join('/');
@@ -163,12 +167,12 @@ export function assertToolTree(tools: readonly ToolHandler[]): void {
 }
 
 /**
- * Os nomes da lista FIXA do bot, na ordem em que seguem no campo `tools` (decisão 24): `abrir_grupo`, `use_tool`, `read_activity` e as duas portas do conector, depois as "mais usadas"
+ * Os nomes da lista FIXA do bot, na ordem em que seguem no campo `tools` (decisão 24): `abrir_grupo`, `use_tool`, `read_activity`, as duas portas do conector e `follow_up`, depois as "mais usadas"
  * (`mostUsed`, a parte que `resolveMostUsed` recalcula só quando a conversa esfria e numa compactação; vai por último para o começo da lista nunca mudar). Só o que o registry da execução tem: o conector
- * só existe para o bot com conta liberada, e uma "mais usada" fora do registry não aparece. Função pura: o mesmo registry e a mesma lista dão a mesma lista, em toda etapa.
+ * só existe para o bot com conta liberada, `follow_up` só com a proatividade ligada, e uma "mais usada" fora do registry não aparece. Função pura: o mesmo registry e a mesma lista dão a mesma lista, em toda etapa.
  */
 export function botCatalogNames(registry: ReadonlyMap<string, ToolHandler>, mostUsed: readonly string[]): string[] {
-  return [...new Set([ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, ...CONNECTOR_PORTS, ...mostUsed])].filter((name) => registry.has(name));
+  return [...new Set([...ALWAYS_PUBLISHED, ...mostUsed])].filter((name) => registry.has(name));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -181,7 +185,7 @@ const definitionBytes = (tool: ToolHandler): number => Buffer.byteLength(JSON.st
 /**
  * Escolhe as "mais usadas" do bot a partir do uso (`usage`: ferramenta -> chamadas nos últimos 30 dias), entre as ferramentas da árvore que o registry da execução tem. Função PURA do registry e do
  * uso, sem relógio nem banco, então o mesmo uso dá a mesma lista (o que sustenta A42 e A43). Regras:
- * - Candidata é a ferramenta da árvore que o registry tem e que a lista fixa não leva de qualquer jeito (as portas ficam fora). O uso do conector (slugs de ação) e de ferramentas fora da árvore nunca conta.
+ * - Candidata é a ferramenta da árvore que o registry tem e que a lista fixa não leva de qualquer jeito (as portas e `follow_up` ficam fora). O uso do conector (slugs de ação) e de ferramentas fora da árvore nunca conta.
  * - Unidade é a ferramenta sozinha ou o grupo de `MOST_USED_TOGETHER` (entram ou saem juntas; o uso é a soma e ela ocupa uma vaga por ferramenta e os bytes de todas).
  * - Só entra quem tem uso ou é "titular" (está na lista padrão): bot sem uso fica com a lista padrão; bot com pouco uso completa as vagas com o titular, na ordem da lista padrão.
  * - Ranking: pontuação (uso; o titular vale `1,5 × usos + 2`, a histerese contra troca por diferença pequena), depois mais usos, titular antes de não titular, ordem da lista padrão e ordem da árvore
@@ -192,7 +196,7 @@ const definitionBytes = (tool: ToolHandler): number => Buffer.byteLength(JSON.st
  * oscilar entre recálculos por usos parecidos de duas ferramentas fora do padrão.
  */
 export function selectMostUsed(registry: ReadonlyMap<string, ToolHandler>, usage: ReadonlyMap<string, number>, { maxTools = MOST_USED_MAX_TOOLS, maxBytes = MOST_USED_MAX_BYTES }: { maxTools?: number; maxBytes?: number } = {}): string[] {
-  const candidates = TOOL_TREE.flatMap((group) => group.tools).filter((name) => registry.has(name) && !ALWAYS_PUBLISHED.has(name));
+  const candidates = TOOL_TREE.flatMap((group) => group.tools).filter((name) => registry.has(name) && !ALWAYS_PUBLISHED.includes(name));
   const together = MOST_USED_TOGETHER.map((names) => names.filter((name) => candidates.includes(name))).filter((names) => names.length > 0);
   const grouped = new Set(together.flat());
   const units = [...together, ...candidates.filter((name) => !grouped.has(name)).map((name) => [name])].map((names, order) => {
@@ -231,7 +235,7 @@ export function selectMostUsed(registry: ReadonlyMap<string, ToolHandler>, usage
  */
 export async function resolveMostUsed(db: Queryable, conversationId: string, registry: ReadonlyMap<string, ToolHandler>, anchorAt: Date | null): Promise<string[]> {
   if (anchorAt === null) return selectMostUsed(registry, new Map());
-  const names = TOOL_TREE.flatMap((group) => group.tools).filter((name) => registry.has(name) && !ALWAYS_PUBLISHED.has(name));
+  const names = TOOL_TREE.flatMap((group) => group.tools).filter((name) => registry.has(name) && !ALWAYS_PUBLISHED.includes(name));
   const found = await db.query<{ tool: string; total: number }>(
     `SELECT m.data->>'tool' AS tool, count(*)::int AS total FROM messages m JOIN runs r ON r.id = m.run_id
      WHERE m.conversation_id = $1 AND m.kind = 'activity' AND m.status IN ('completed', 'failed') AND m.data->>'tool' = ANY($2::text[])

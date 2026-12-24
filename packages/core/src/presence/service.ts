@@ -58,9 +58,10 @@ export async function readThroughOf(db: Queryable, conversationId: string): Prom
  * `soul_updated` (Alma atualizada ou proposta, migration 0056) também não é novidade: o aprendizado aparece na conversa como uma linha discreta, sem bolinha nem
  * aviso (plano "agentes com perfil", A16). `agent_naming` e `agent_named` (a pergunta do nome e a resposta, AGENT-01) registram o que o próprio dono
  * acabou de fazer ao criar o agente. `vault_item`, `vault_draft` e `vault_access_request` (cofre, passos 4 e 9) acompanham a resposta do agente, que já é a
- * novidade; `follow_up_noted` (acompanhamento anotado) também.
+ * novidade; `follow_up_noted` (acompanhamento anotado) também. O cartão da rotina (`routine_run`) só é novidade depois de terminar e se ela não terminou
+ * sem aviso (`quietReason`, QUIET-01): contar a que ainda roda acenderia a bolinha de uma rotina que pode acabar quieta.
  */
-export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'follow_up_noted', 'soul_updated', 'agent_naming', 'agent_named', 'routine_confirmed', 'routine_refused', 'routine_edited', 'vault_item', 'vault_draft', 'vault_access_request')))";
+export const VISIBLE_NEWS_SQL = "((m.kind = 'text' AND m.role = 'assistant' AND m.status = 'done') OR (m.kind = 'card' AND coalesce(m.data->>'type', '') NOT IN ('objective_updated', 'follow_up_noted', 'soul_updated', 'agent_naming', 'agent_named', 'routine_confirmed', 'routine_refused', 'routine_edited', 'vault_item', 'vault_draft', 'vault_access_request') AND NOT (coalesce(m.data->>'type', '') = 'routine_run' AND (m.data->>'state' = 'running' OR m.data->>'quietReason' IS NOT NULL))))";
 
 /**
  * Expressão SQL (booleana) "esta conversa tem novidade não lida" (T5; F4/A7; Suposição 5 da spec): FONTE ÚNICA da regra, usada pela lista de agentes,

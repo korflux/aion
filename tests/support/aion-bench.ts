@@ -125,6 +125,8 @@ export interface CaseContext {
   ownerSays(text: string, files?: readonly OwnerFile[]): Promise<RunOutcome>;
   /** "Executar agora" da rotina (a mesma entrada do dono); a execução abre com a instrução da rotina. */
   runRoutine(routineId: string): Promise<RunOutcome>;
+  /** O disparo da rotina pela AGENDA (vencida agora, pelo agendador real): só ele pode terminar sem aviso (QUIET-01). */
+  fireRoutine(routineId: string): Promise<RunOutcome>;
   /** Semeia histórico com um modelo ROTEIRIZADO e gratuito, nos dois modos: a execução não entra nas contas de custo nem no livro de gasto. */
   scripted(text: string, moves: readonly Move[]): Promise<RunOutcome>;
   /** Envelhece a conversa do bot em `hours` horas (mensagens, ledger de uso e execuções) para ela esfriar sem esperar o relógio. */
@@ -566,6 +568,16 @@ export async function runCase(def: BenchCase, repeat: number, env: BenchEnv, opt
         host.state.moves = offline ? plan[phaseIndex] ?? [] : [];
         phaseIndex += 1;
         const outcome = await awaitRun((await world.routines.runNow(routineId, ORIGIN)).id);
+        outcomes.push(outcome);
+        return outcome;
+      },
+      async fireRoutine(routineId) {
+        host.state.moves = offline ? plan[phaseIndex] ?? [] : [];
+        phaseIndex += 1;
+        await world.pool.query("UPDATE routines SET next_run_at = date_trunc('milliseconds', now()) - interval '1 second' WHERE id = $1", [routineId]);
+        await world.scheduler.tickOnce();
+        const fired = await world.pool.query<{ id: string }>('SELECT id::text AS id FROM runs WHERE routine_id = $1 ORDER BY runs.id DESC LIMIT 1', [routineId]);
+        const outcome = await awaitRun(fired.rows[0]!.id);
         outcomes.push(outcome);
         return outcome;
       },
