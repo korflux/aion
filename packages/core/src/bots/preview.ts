@@ -93,6 +93,8 @@ export function cardTitleOf(card: SystemCard): string {
       return 'Pedido de acesso ao cofre';
     case 'follow_up_noted':
       return `Vai acompanhar: ${card.subject}`;
+    case 'topic_noted':
+      return `Vai cuidar: ${card.title}`;
     default:
       return 'Atualização do sistema';
   }

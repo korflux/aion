@@ -77,7 +77,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
  *   derrubar o sandbox, que o worker da pilha usa nos outros specs. O spec sempre o devolve a 200.
  * - `POST /ask-proactivity` volta a escolha da proatividade a "sem resposta". A pilha nasce com ela respondida (desligada), porque a pergunta abre sobre o Início e
  *   bloquearia todos os outros specs; a API nunca desfaz uma escolha, então só daqui o E2E vê a pergunta.
- * - `POST /proactive-scene?bot=<id>` liga a proatividade e grava na conversa do agente o que ele faria: a anotação de um acompanhamento (daqui a 3 dias) e uma mensagem
+ * - `POST /proactive-scene?bot=<id>` liga a proatividade e grava na conversa do agente o que ele faria: um acompanhamento solto (daqui a 3 dias), um assunto com quatro etapas e uma mensagem
  *   que ele começou. A decisão do modelo é provada em `proactivity/decisions.test.ts`; aqui interessam a tela e o cancelamento pela API.
  */
 async function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<{ stop: () => Promise<void> }> {
@@ -96,12 +96,22 @@ async function startControl(databaseUrl: string, sandbox: FakeSandbox): Promise<
       await pool.query('DELETE FROM proactive_decisions'); // a lista de Ajustes soma os agentes: só as desta cena
       const botId = query.get('bot');
       const noted = await pool.query<{ id: string; due_at: Date }>("INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'Depois da consulta', now() + interval '3 days') RETURNING id, due_at", [botId]);
+      const topic = (await pool.query<{ id: string }>(
+        "INSERT INTO proactive_topics (bot_id, title, source, starts_at, ends_at, event_state, event_account_id, event_id) VALUES ($1, 'Viagem para Londrina', 'conversation', now() + interval '6 days', now() + interval '6 days 1 hour', 'created', 'ca_e2e', 'evt_e2e') RETURNING id", [botId])).rows[0]!.id;
+      const steps = await pool.query<{ id: string; subject: string; due_at: Date }>(
+        `INSERT INTO proactive_followups (bot_id, topic_id, subject, due_at) SELECT $1, $2, what, now() + days * interval '1 day'
+           FROM (VALUES ('Preparar a mala, com a previsão do tempo', 4), ('Conferir documento, reserva e carona', 5), ('Lembrar da hora de sair', 6), ('Perguntar se chegou bem', 7)) AS s (what, days) RETURNING id, subject, due_at`, [botId, topic]);
       const { id, due_at: dueAt } = noted.rows[0]!;
       const insert = (role: string, kind: string, content: string, data: unknown) => pool.query<{ id: string }>(
         `INSERT INTO messages (conversation_id, role, kind, status, step, content, data, created_at) SELECT id, $2, $3, 'done', CASE WHEN $2 = 'assistant' THEN 0 END, $4, $5, now() FROM conversations WHERE bot_id = $1 RETURNING id::text`,
         [botId, role, kind, content, JSON.stringify(data)]);
       const card = await insert('system', 'card', '', { type: 'follow_up_noted', followUpId: id, subject: 'Depois da consulta', dueAt: dueAt.toISOString(), status: 'pending' });
       await pool.query('UPDATE proactive_followups SET message_id = $2 WHERE id = $1', [id, card.rows[0]!.id]);
+      const care = await insert('system', 'card', '', {
+        type: 'topic_noted', topicId: topic, title: 'Viagem para Londrina', status: 'active', startsAt: new Date(Date.now() + 6 * 86_400_000).toISOString(), calendar: 'created', source: 'conversation',
+        steps: steps.rows.map((step) => ({ id: step.id, what: step.subject, dueAt: step.due_at.toISOString(), status: 'pending' })),
+      });
+      await pool.query('UPDATE proactive_topics SET message_id = $2 WHERE id = $1', [topic, care.rows[0]!.id]);
       await insert('assistant', 'text', 'O Carlos pediu o contrato até amanhã. Quer que eu separe os pontos principais?', { proactive: { origin: 'E-mail de Carlos', email: true, model: 'anthropic/claude-haiku-5-5' } });
       const spoke = await insert('assistant', 'text', 'A Ana ainda espera a proposta. Conseguiu terminar?', { proactive: { origin: 'Proposta para a Ana', model: 'anthropic/claude-haiku-5-5' } });
       await pool.query(

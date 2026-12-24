@@ -67,6 +67,19 @@ describe('preferências da proatividade', () => {
     ]);
     expect(JSON.stringify(audit.rows)).not.toContain('assunto-sigiloso');
   });
+
+  it('desligar um agente cancela só o que ele acompanha; repetir não audita; arquivado ou inexistente é recusado', async () => {
+    await service.update({ enabled: true }, ORIGIN);
+    const [one, two] = [await world.createBot({ name: 'Chave um' }), await world.createBot({ name: 'Chave dois' })];
+    await world.pool.query("INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'a', now()), ($2, 'b', now())", [one.id, two.id]);
+    const changes = await Promise.all([service.setBot({ botId: one.id, proactive: false }, ORIGIN), service.setBot({ botId: one.id, proactive: false }, ORIGIN)]);
+    for (const { bots } of changes) expect(bots.filter((item) => [one.id, two.id].includes(item.id)).map((item) => [item.name, item.proactive])).toEqual([['Chave dois', true], ['Chave um', false]]);
+    const rows = await world.pool.query('SELECT bot_id, status FROM proactive_followups WHERE bot_id = ANY($1)', [[one.id, two.id]]);
+    expect(new Map(rows.rows.map((row) => [row.bot_id, row.status]))).toEqual(new Map([[one.id, 'cancelled'], [two.id, 'pending']]));
+    const audit = await world.pool.query("SELECT details FROM audit_log WHERE action = 'proactivity.bot' AND target = $1", [one.id]);
+    expect(audit.rows).toEqual([{ details: { proactive: false, cancelledFollowups: 1 } }]);
+    await expect(service.setBot({ botId: '00000000-0000-4000-8000-000000000000', proactive: true }, ORIGIN)).rejects.toMatchObject({ code: 'BOT_NOT_FOUND' });
+  });
 });
 
 describe('níveis', () => {

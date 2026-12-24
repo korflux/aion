@@ -1,6 +1,6 @@
 'use client';
 
-// Linha "Vai acompanhar" (P3 do plano da proatividade): o agente anotou que volta a um assunto que o dono contou. "Desfazer" cancela o acompanhamento; o estado final
+// Linha "Vai acompanhar" (P3 do plano da proatividade), a forma de antes dos assuntos com etapas (`topic-card.tsx`), que continua nas conversas antigas: o agente anotou que volta a um assunto que o dono contou. "Desfazer" cancela o acompanhamento; o estado final
 // chega pelo SSE, e a linha já o mostra com a resposta da própria chamada. Depois de o agente voltar ao assunto (ou de o prazo passar) só fica o texto.
 import type { FollowUpCard } from '@aion/shared';
 import { Clock } from 'lucide-react';

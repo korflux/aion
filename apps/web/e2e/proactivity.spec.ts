@@ -57,7 +57,7 @@ test('quem já usa vê a novidade; "Só quando eu chamar" leva a Ajustes desliga
   await question(page).getByRole('radio', { name: 'Só quando eu chamar' }).check();
   await question(page).getByRole('button', { name: 'Continuar' }).click();
   await expect(page).toHaveURL('/?config=proatividade');
-  await expect(page.getByRole('switch', { name: 'Proatividade' })).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('switch', { name: 'Proatividade', exact: true })).toHaveAttribute('aria-checked', 'false');
   await expect(level(page)).toHaveAttribute('aria-valuetext', '0, Desligado');
   await attachShot(page, testInfo, 'ajustes-desligado-1280');
   await page.goto('/');
@@ -74,7 +74,7 @@ test('"Proativo" liga no nível 5; passar pelo 0 arrastando não desliga, soltar
   await page.goto('/');
   await question(page).getByRole('radio', { name: 'Proativo' }).check();
   await question(page).getByRole('button', { name: 'Continuar' }).click();
-  const power = page.getByRole('switch', { name: 'Proatividade' });
+  const power = page.getByRole('switch', { name: 'Proatividade', exact: true });
   await expect(power).toHaveAttribute('aria-checked', 'true');
   await expect(level(page)).toHaveAttribute('aria-valuetext', '5, Equilibrado');
 
@@ -157,7 +157,7 @@ test('o agente anota e puxa conversa: a linha com Desfazer, a origem acima da me
   }
   // Cancelar no perfil muda a lista e a linha da conversa ao lado (SSE), e a linha não oferece mais Desfazer.
   await drop.click();
-  await expect(page.getByText('Nada por enquanto.')).toBeVisible();
+  await expect(drop).toHaveCount(0);
   await expect(page.getByText('Acompanhamento cancelado').first()).toBeVisible();
   await expect(undo).toHaveCount(0);
 
@@ -169,6 +169,71 @@ test('o agente anota e puxa conversa: a linha com Desfazer, a origem acima da me
   // Recarregada, a conversa mostra os dois cancelamentos gravados.
   await page.reload();
   await expect(page.getByText('Acompanhamento cancelado')).toHaveCount(2);
+  expect(problems).toEqual([]);
+});
+
+test('o assunto com etapas: bloco na conversa, janela e folha das etapas, uma linha no perfil, tirar etapa, Parar de cuidar e Desfazer', async ({ page }, testInfo) => {
+  const problems = watchPage(page);
+  const headers = await apiHeaders(page);
+  const created = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { color: '#F472B6' } });
+  const bot = (await created.json()) as { id: string; name: string };
+  await control(`proactive-scene?bot=${bot.id}`);
+  const card = page.getByRole('region', { name: 'Vai cuidar: Viagem para Londrina' });
+  const steps = page.getByRole('dialog', { name: /Viagem para Londrina/ });
+
+  for (const [name, viewport] of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/bots/${bot.id}`);
+    await expect(card.getByText(/^Na agenda · 4 etapas, começa /)).toBeVisible();
+    await expectNoHorizontalScroll(page);
+    await expectNoA11yViolations(page);
+    await card.scrollIntoViewIfNeeded();
+    await attachShot(page, testInfo, `assunto-conversa-${name}`);
+    await card.getByRole('button', { name: 'Ver etapas' }).click();
+    await expect(steps.getByRole('listitem')).toHaveCount(4);
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, `assunto-etapas-${name}`);
+    await page.keyboard.press('Escape');
+    await expect(steps).toHaveCount(0);
+  }
+
+  // Desktop, com o perfil ao lado: tirar uma etapa no perfil muda o bloco da conversa (SSE).
+  const open = page.getByRole('button', { name: 'Perfil', exact: true });
+  if ((await open.getAttribute('aria-expanded')) !== 'true') await open.click();
+  await page.getByRole('tab', { name: 'Tarefas' }).click();
+  const row = page.getByRole('button', { name: /Viagem para Londrina.*Próxima: .* · Preparar a mala/ });
+  await expect(row).toBeVisible();
+  await attachShot(page, testInfo, 'assunto-perfil-1280');
+  await row.click();
+  await steps.getByRole('button', { name: 'Tirar etapa: Conferir documento, reserva e carona' }).click();
+  await expect(steps.getByRole('listitem')).toHaveCount(3);
+  await steps.getByRole('button', { name: 'Parar de cuidar' }).click();
+  await expect(steps).toHaveCount(0);
+  await expect(row).toHaveCount(0);
+  await expect(page.getByText('Não vai cuidar. Continua na agenda')).toBeVisible();
+
+  await control(`proactive-scene?bot=${bot.id}`);
+  await page.goto(`/bots/${bot.id}`);
+  await page.getByRole('button', { name: 'Desfazer: Viagem para Londrina' }).click();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Não vai cuidar. Continua na agenda')).toHaveCount(2);
+
+  // A chave do agente em Ajustes.
+  await control(`proactive-scene?bot=${bot.id}`);
+  for (const [name, viewport] of VIEWPORTS) {
+    await page.setViewportSize(viewport);
+    await openSettings(page, 'proatividade');
+    const power = page.getByRole('switch', { name: `Proatividade de ${bot.name}`, exact: true });
+    await expect(power).toBeVisible();
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, `ajustes-agentes-${name}`);
+    if (name === '375') continue;
+    await power.click();
+    await expect(power).toHaveAttribute('aria-checked', 'false');
+    await page.goto(`/bots/${bot.id}`);
+    await expect(page.getByText('Não vai cuidar. Continua na agenda')).toHaveCount(3);
+  }
   expect(problems).toEqual([]);
 });
 

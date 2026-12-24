@@ -1,8 +1,8 @@
 // Montagem da instância Fastify da API: única composição de plugins, hooks e rotas.
 // Separada do bootstrap (banco, migrations, listen) para que os testes usem `app.inject` sem abrir porta.
 import fastifyCookie from '@fastify/cookie';
-import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService, VaultAgentService, VaultItemService, VaultService } from '@aion/core';
-import { ProactivityFeedbackService, AttachmentService, ConnectorAccountService, DocService, FollowUpService, BotService, PresenceService, ProactivityService, TableService, UsageService, LibraryService } from '@aion/core';
+import type { ActivityService, ApprovalService, AuthService, ConversationService, CredentialService, Logger, MemoryService, ModelService, Pool, PushService, PythonSandboxClient, RoutineService, SettingsService, TopicCalendar, VaultAgentService, VaultItemService, VaultService } from '@aion/core';
+import { ProactivityFeedbackService, AttachmentService, ConnectorAccountService, DocService, FollowUpService, BotService, PresenceService, ProactivityService, TableService, UsageService, LibraryService, TopicService } from '@aion/core';
 import Fastify, { type FastifyBaseLogger, type FastifyInstance } from 'fastify';
 import { serializerCompiler, validatorCompiler } from 'fastify-type-provider-zod';
 import { registerErrorHandling } from './plugins/error-handler';
@@ -64,6 +64,8 @@ export interface AppOptions {
   /** Itens do cofre: usa a chave aberta por `vault` e a chave mestra (usuário completo). */
   vaultItems: VaultItemService;
   vaultAgent: VaultAgentService;
+  /** Tira da agenda o compromisso que o Aion criou, quando o dono desfaz um assunto vindo de e-mail. */
+  topicCalendar?: TopicCalendar;
   logger: Logger;
   isProduction: boolean;
   publicOrigin: string;
@@ -119,8 +121,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       await api.register(memoryRoutes, { memory: options.memory });
       await api.register(routineRoutes, { routines: options.routines });
       await api.register(settingsRoutes, { settings: options.settings, proactivity: new ProactivityService({ pool: options.pool }), credentials: options.credentials, python: options.python ?? null });
-      await api.register(followUpRoutes, { followUps: new FollowUpService({ pool: options.pool }) });
-      await api.register(proactivityRoutes, { feedback: new ProactivityFeedbackService({ pool: options.pool }) });
+      await api.register(followUpRoutes, { followUps: new FollowUpService({ pool: options.pool }), topics: new TopicService({ pool: options.pool, ...(options.topicCalendar ? { calendar: options.topicCalendar } : {}) }) });
+      await api.register(proactivityRoutes, { feedback: new ProactivityFeedbackService({ pool: options.pool }), proactivity: new ProactivityService({ pool: options.pool }) });
       await api.register(pushRoutes, { push: options.push });
       await api.register(presenceRoutes, { presence: new PresenceService({ pool: options.pool }) });
       await api.register(usageRoutes, { usage: new UsageService({ pool: options.pool }) });

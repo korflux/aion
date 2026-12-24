@@ -378,6 +378,7 @@ const BOT_TABLES = [
   'proactive_cursors',
   'proactive_decisions',
   'proactive_followups',
+  'proactive_topics',
   'push_deliveries',
   'push_events',
   'push_mutes',
@@ -860,10 +861,11 @@ describe('exclusão definitiva com dados reais: dois bots, regras globais e uma 
       "INSERT INTO vault_drafts (id, bot_id, kind, name, expires_at) VALUES ($1, $2, 'login', 'Rascunho do alfa', now() + interval '1 day'), ($3, $4, 'password', 'Rascunho do beta', now() + interval '1 day')",
       [randomUUID(), alpha.id, randomUUID(), beta.id],
     );
-    // Proatividade (migration 0060): acompanhamento, decisão e cursor de cada agente saem com ele.
+    // Proatividade (migrations 0060 e 0061): assunto, acompanhamento, decisão e cursor de cada agente saem com ele.
     for (const bot of [alpha, beta]) {
       await world.pool.query(
-        `WITH followup AS (INSERT INTO proactive_followups (bot_id, subject, due_at) VALUES ($1, 'consulta', now()) RETURNING id)
+        `WITH topic AS (INSERT INTO proactive_topics (bot_id, title, source) VALUES ($1, 'consulta', 'conversation') RETURNING id),
+              followup AS (INSERT INTO proactive_followups (bot_id, topic_id, subject, due_at) SELECT $1, id, 'consulta', now() FROM topic RETURNING id)
          INSERT INTO proactive_decisions (bot_id, followup_id, source, local_day, model) SELECT $1, id, 'followup', current_date, 'anthropic/claude-haiku-5-5' FROM followup`,
         [bot.id],
       );

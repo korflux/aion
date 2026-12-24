@@ -23,6 +23,7 @@ import { libraryKeptFilesMigration } from './0057_library_kept_files';
 import { generalChatSessionsToDocsMigration } from './0058_general_chat_sessions_to_docs';
 import { vaultMigration } from './0059_vault';
 import { proactivityMigration } from './0060_proactivity';
+import { proactiveTopicsMigration } from './0061_proactive_topics';
 import { tableOperationsMigration } from './0032_table_operations';
 // Registro ordenado das migrations do Aion. Cada task nova acrescenta o próprio arquivo aqui, no fim.
 // Regra: migration aplicada em produção nunca é editada; correções entram como migration nova.
@@ -126,4 +127,5 @@ export const MIGRATIONS: readonly Migration[] = [
   generalChatSessionsToDocsMigration,
   vaultMigration,
   proactivityMigration,
+  proactiveTopicsMigration,
 ];

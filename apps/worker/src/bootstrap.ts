@@ -15,6 +15,8 @@ import {
   NewsReader,
   createProviderRouter,
   ProactivityLoop,
+  TopicCalendar,
+  TopicService,
   PushDispatcher,
   PythonSandboxClient,
   RoutineScheduler,
@@ -165,6 +167,7 @@ export async function startWorker(
     config: proactivityConfig,
     news: new NewsReader({ pool, credentials, connector, logger, now: () => new Date() }),
     web: new WebToolSource({ pool, credentials, parallel: webSearch, logger }),
+    topics: new TopicService({ pool, calendar: new TopicCalendar({ pool, credentials, connector, logger }) }),
   });
   proactivity.start();
   // Push (T10): lê a caixa de saída que o executor e as aprovações alimentam e envia os avisos pelo FCM. Sem a conta de serviço

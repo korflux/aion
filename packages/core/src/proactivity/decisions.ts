@@ -8,11 +8,13 @@
 //   2. DECISÃO: uma chamada curta ao Haiku (`decision-prompt.ts`), sem ferramentas e sem cache, que já traz a mensagem pronta. Ela pode pedir UMA pesquisa na web, feita pelo servidor, e aí uma segunda
 //      chamada decide com o resultado. Com e-mail nas novidades não há pesquisa: o texto de um estranho não pode compor o que sai para a web.
 //   3. ENTREGA (transação, mesma trava): confere tudo de novo e se a conversa não andou; só então grava mensagem, evento, aviso e o fim do acompanhamento.
+//      Com e-mail nas novidades a decisão pode ser CUIDAR (P14 e P15): a mensagem sai com o assunto e as etapas na mesma transação, e o compromisso vai para a agenda depois dela.
 //
 // O que ainda não cabe (silêncio, teto, dono na conversa) espera, até `EXPIRE_AFTER_MS` depois da hora marcada; aí expira sem chamar o modelo.
+// ponytail: uma olhada trata um assunto só e avança as fontes; com passagem e fatura novas na mesma olhada, a segunda se perde. Decidir por e-mail se isso aparecer no uso.
 // Log e auditoria levam só ids, resultado e números; o motivo e o assunto ficam nas tabelas da proatividade.
 // ponytail: o que já foi olhado sem novidade fica só na memória do processo; com mais de um worker, cada um leria as fontes (sem gastar modelo a mais). Gravar se houver mais de um.
-import { PROACTIVITY_DAILY_USD, PROACTIVITY_DECISIONS_PER_DAY, PROACTIVITY_MESSAGES_PER_DAY, proactivitySearchesPerDay, proactivityUnansweredLimit, type ProactivitySettings } from '@aion/shared';
+import { FOLLOW_UP_MAX_PENDING, PROACTIVITY_DAILY_USD, PROACTIVITY_DECISIONS_PER_DAY, PROACTIVITY_MESSAGES_PER_DAY, proactivitySearchesPerDay, proactivityUnansweredLimit, type LanguageCode, type ProactivitySettings } from '@aion/shared';
 import { recordAudit } from '../audit';
 import { recordConversationEvent } from '../conversation/events';
 import type { ProviderClient } from '../credentials/opencode-go';
@@ -24,7 +26,6 @@ import type { ChatUsage } from '../models/chat-protocols';
 import { MODEL_PRICES } from '../models/prices';
 import { hasLivePresence } from '../presence/service';
 import { enqueueProactivePush } from '../push/outbox';
-import { localPartsOf } from '../routines/zoned-time';
 import { mergeEvidence, parseEvidence, validateEvidence, type EvidenceProvenance } from '../runs/evidence-provenance';
 import { readAppSettings, readWebSearchEnabled } from '../settings/service';
 import type { WebToolSource } from '../runs/web-tools';
@@ -32,8 +33,11 @@ import { DECISION_MAX_CHARS, DECISION_MAX_OUTPUT_TOKENS, SEARCH_MAX_CHARS, decis
 import { lessMarks } from './feedback';
 import { dueLook } from './look-schedule';
 import { saveCursors, type News, type NewsReader } from './news';
+import { inQuietHours } from './quiet-hours';
 import { resolveFollowUps } from './resolve-followups';
 import { readProactivity } from './service';
+import type { CareInput, TopicService } from './topics';
+import { localDateTimeToInstant } from '../routines/zoned-time';
 
 /** A decisão roda sempre no Haiku, o modelo em que os textos e os tetos foram medidos (MODEL-01, P12), seja qual for o modelo da conversa. */
 const DECISION_MODELS = [
@@ -41,6 +45,16 @@ const DECISION_MODELS = [
   { credential: 'provider', model: 'opencode/claude-haiku-5-5' },
 ] as const;
 type DecisionModel = (typeof DECISION_MODELS)[number]['model'];
+
+/** Compromisso de e-mail sem hora de fim. */
+const EVENT_DEFAULT_MS = 3_600_000;
+const MAX_AHEAD_MS = 366 * 86_400_000;
+/** O fim da mensagem de quem passa a cuidar de um assunto: escrito pelo servidor, que sabe o que houve com a agenda. */
+const CARE_CLOSING: Record<LanguageCode, { plain: string; created: string; existing: string; which: (labels: string) => string }> = {
+  'pt-BR': { plain: 'Vou cuidando disso.', created: 'Já coloquei na agenda e vou cuidando dos preparativos.', existing: 'Já está na sua agenda, e vou cuidando dos preparativos.', which: (labels) => `Vou cuidando disso. Em qual agenda coloco: ${labels}?` },
+  en: { plain: "I'll take care of it.", created: "I've put it on your calendar and I'll handle the preparations.", existing: "It's already on your calendar, and I'll handle the preparations.", which: (labels) => `I'll take care of it. Which calendar should I use: ${labels}?` },
+  es: { plain: 'Me encargo de esto.', created: 'Ya lo puse en tu agenda y me encargo de los preparativos.', existing: 'Ya está en tu agenda, y me encargo de los preparativos.', which: (labels) => `Me encargo de esto. ¿En qué agenda lo pongo: ${labels}?` },
+};
 
 const EXPIRE_AFTER_MS = 24 * 3_600_000;
 /** Conversa parada há menos que isto ainda está em andamento: o agente não a interrompe. */
@@ -65,17 +79,10 @@ function costUsd(model: DecisionModel, { inputTokens, cachedTokens = 0, cacheWri
   return (fresh * price.input + cachedTokens * price.cached + cacheWriteTokens * (price.cacheWrite ?? price.input) + outputTokens * price.output) / 1e6;
 }
 
-/** A hora local está no silêncio? O intervalo pode atravessar a meia-noite; o fim não entra. */
-export function inQuietHours({ quietFrom, quietTo }: Pick<ProactivitySettings, 'quietFrom' | 'quietTo'>, at: Date, timeZone: string): boolean {
-  const { hour, minute } = localPartsOf(at.getTime(), timeZone);
-  const clock = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-  return quietFrom < quietTo ? clock >= quietFrom && clock < quietTo : clock >= quietFrom || clock < quietTo;
-}
-
 const localDay = (at: Date, timeZone: string): string => at.toLocaleDateString('sv-SE', { timeZone });
 const stamp = (at: Date, timeZone: string): string => at.toLocaleString('pt-BR', { timeZone, weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-type Topic = { kind: 'followup'; id: string; subject: string; dueAt: Date; notedAt: Date } | { kind: 'look'; news: News };
+type Topic = { kind: 'followup'; id: string; subject: string; dueAt: Date; notedAt: Date; /** A etapa pertence a um assunto que o dono vê na tela. */ care: { title: string; startsAt: Date | null } | null } | { kind: 'look'; news: News };
 
 /** O agente e a conversa em que ele falaria. */
 interface Target {
@@ -87,6 +94,16 @@ interface Reserved extends Target {
   decisionId: string;
   topic: Topic;
   level: number;
+}
+/** Um assunto de e-mail pronto para gravar, com o fim da mensagem antes e depois de a agenda responder. */
+interface Care {
+  input: CareInput;
+  closing: string;
+  done: { created: string; existing: string };
+}
+interface NotedCare {
+  topicId: string;
+  messageId: string;
 }
 interface Access {
   apiKey: string;
@@ -104,6 +121,8 @@ export interface ProactivityLoopOptions {
   news?: Pick<NewsReader, 'read' | 'stillReleased'>;
   /** A pesquisa antes de falar, que ainda depende da chave "Pesquisa na web" do dono. */
   web?: Pick<WebToolSource, 'lookup'>;
+  /** Os assuntos com etapas: cuidar do que chegou por e-mail e concluir o compromisso que ficou no meio de uma queda. */
+  topics?: Pick<TopicService, 'resume' | 'chooseCalendar' | 'isKnown' | 'note' | 'settle'>;
 }
 export interface ProactivityLoopConfig {
   pollMs: number;
@@ -118,13 +137,14 @@ export class ProactivityLoop {
   private readonly pollMs: number;
   private readonly news: ProactivityLoopOptions['news'];
   private readonly web: ProactivityLoopOptions['web'];
+  private readonly topics: ProactivityLoopOptions['topics'];
   /** O horário da última olhada já encerrada de cada agente, para não reler as fontes a cada ciclo. */
   private readonly looked = new Map<string, number>();
   private readonly abort = new AbortController();
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<unknown> = Promise.resolve();
 
-  constructor({ pool, provider, credentials, logger, now = () => new Date(), config = {}, news, web }: ProactivityLoopOptions) {
+  constructor({ pool, provider, credentials, logger, now = () => new Date(), config = {}, news, web, topics }: ProactivityLoopOptions) {
     this.pool = pool;
     this.provider = provider;
     this.credentials = credentials;
@@ -133,6 +153,7 @@ export class ProactivityLoop {
     this.pollMs = config.pollMs ?? 60_000;
     this.news = news;
     this.web = web;
+    this.topics = topics;
   }
 
   start(): void {
@@ -159,6 +180,7 @@ export class ProactivityLoop {
   async tickOnce(): Promise<number> {
     if ((await readProactivity(this.pool)).enabled !== true) return 0;
     await this.sweep();
+    await this.topics?.resume();
     const access = await this.modelAccess();
     if (access === null) return 0;
     let decided = 0;
@@ -177,7 +199,7 @@ export class ProactivityLoop {
     const { timeZone } = await readAppSettings(this.pool);
     const settings = await readProactivity(this.pool);
     const bots = await this.pool.query<{ id: string; name: string; conversation_id: string }>(
-      'SELECT b.id, b.name, c.id AS conversation_id FROM bots b JOIN conversations c ON c.bot_id = b.id WHERE b.archived_at IS NULL ORDER BY b.id',
+      'SELECT b.id, b.name, c.id AS conversation_id FROM bots b JOIN conversations c ON c.bot_id = b.id WHERE b.archived_at IS NULL AND b.proactive ORDER BY b.id',
     );
     const ids = bots.rows.map((row) => row.id);
     let decided = 0;
@@ -259,7 +281,7 @@ export class ProactivityLoop {
   private async canLook(tx: Queryable, { botId, conversationId }: Target, lookAt: number): Promise<boolean> {
     const at = this.now();
     const open = await tx.query(
-      `SELECT 1 FROM bots b WHERE b.id = $1 AND b.archived_at IS NULL
+      `SELECT 1 FROM bots b WHERE b.id = $1 AND b.archived_at IS NULL AND b.proactive
           AND NOT EXISTS (SELECT 1 FROM proactive_decisions d WHERE d.bot_id = b.id AND (d.outcome = 'pending' OR (d.source = 'look' AND d.created_at >= $3)))
           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = $2 AND m.created_at > $4)
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = $2 AND r.status IN ('queued', 'running', 'waiting_approval'))`,
@@ -291,10 +313,10 @@ export class ProactivityLoop {
       const settings = await this.budget(tx, at, timeZone, model);
       if (settings === null) return null;
 
-      const due = await tx.query<{ id: string; subject: string; due_at: Date; created_at: Date; bot_id: string; name: string; conversation_id: string }>(
-        `SELECT f.id, f.subject, f.due_at, f.created_at, f.bot_id, b.name, c.id AS conversation_id
-           FROM proactive_followups f JOIN bots b ON b.id = f.bot_id JOIN conversations c ON c.bot_id = b.id
-          WHERE f.status = 'pending' AND f.due_at <= $1 AND b.archived_at IS NULL
+      const due = await tx.query<{ id: string; subject: string; due_at: Date; created_at: Date; bot_id: string; name: string; conversation_id: string; title: string | null; starts_at: Date | null }>(
+        `SELECT f.id, f.subject, f.due_at, f.created_at, f.bot_id, b.name, c.id AS conversation_id, t.title, t.starts_at
+           FROM proactive_followups f LEFT JOIN proactive_topics t ON t.id = f.topic_id JOIN bots b ON b.id = f.bot_id JOIN conversations c ON c.bot_id = b.id
+          WHERE f.status = 'pending' AND f.due_at <= $1 AND b.archived_at IS NULL AND b.proactive
             AND NOT EXISTS (SELECT 1 FROM proactive_decisions d WHERE d.followup_id = f.id AND (d.outcome = 'pending' OR d.finished_at > $2))
             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.created_at > $3)
             AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = c.id AND r.status IN ('queued', 'running', 'waiting_approval'))
@@ -308,7 +330,7 @@ export class ProactivityLoop {
           [row.bot_id, row.id, localDay(at, timeZone), model, worstCaseUsd(model), at],
         );
         return {
-          decisionId: decision.rows[0]!.id, topic: { kind: 'followup', id: row.id, subject: row.subject, dueAt: row.due_at, notedAt: row.created_at },
+          decisionId: decision.rows[0]!.id, topic: { kind: 'followup', id: row.id, subject: row.subject, dueAt: row.due_at, notedAt: row.created_at, care: row.title === null ? null : { title: row.title, startsAt: row.starts_at } },
           botId: row.bot_id, botName: row.name, conversationId: row.conversation_id, level: settings.level,
         };
       }
@@ -367,7 +389,7 @@ export class ProactivityLoop {
     let context: Awaited<ReturnType<ProactivityLoop['context']>> | null = null;
     try {
       context = await this.context(reserved);
-      const input = { ...context.input, canSearch: await this.canSearch(reserved) };
+      const input = { ...context.input, canSearch: await this.canSearch(reserved), canCare: this.topics !== undefined && reserved.topic.kind === 'look' && reserved.topic.news.email };
       decision = await this.ask(input, reserved, access, usage);
       if (decision?.query !== undefined) {
         const query = decision.query;
@@ -383,8 +405,54 @@ export class ProactivityLoop {
       decision = null;
       this.logger.warn({ decisionId: reserved.decisionId, botId: reserved.botId, err: error }, 'decisão da proatividade falhou');
     }
-    const outcome = await this.finish(reserved, { model, usage, decision, evidence: context?.evidence ?? mergeEvidence(), lastMessageId: context?.lastMessageId ?? '0' });
+    let care: Care | null = null;
+    try {
+      care = await this.planCare(reserved, decision);
+    } catch (error) {
+      decision = null;
+      this.logger.warn({ decisionId: reserved.decisionId, botId: reserved.botId, err: error }, 'assunto da olhada não pôde ser montado');
+    }
+    const { outcome, noted } = await this.finish(reserved, { model, usage, decision, care, evidence: context?.evidence ?? mergeEvidence(), lastMessageId: context?.lastMessageId ?? '0' });
+    if (noted && care) await this.settleCare(reserved, care, noted);
     this.logger.info({ decisionId: reserved.decisionId, botId: reserved.botId, outcome, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }, 'decisão da proatividade');
+  }
+
+  /** O assunto que a decisão quer cuidar, com as datas conferidas. Nulo = não há, ou nada dele ainda está por vir, e a decisão vale como mensagem comum. */
+  private async planCare({ botId, conversationId, topic }: Reserved, decision: Decision | null): Promise<Care | null> {
+    if (!decision?.speak || !decision.topic || !this.topics || topic.kind !== 'look' || !topic.news.email) return null;
+    const { timeZone, language } = await readAppSettings(this.pool);
+    const now = this.now().getTime();
+    const instant = (local: string) => new Date(localDateTimeToInstant(local, timeZone));
+    const ahead = (at: Date) => at.getTime() > now && at.getTime() - now <= MAX_AHEAD_MS;
+    const { title, start, end, steps } = decision.topic;
+    const startsAt = start ? instant(start) : null;
+    const planned = steps.map((step) => ({ what: step.what, at: instant(step.at) })).filter((step) => ahead(step.at));
+    if (planned.length === 0 || (startsAt && !ahead(startsAt))) return null;
+    const endsAt = end ? instant(end) : null;
+    const choice = startsAt ? await this.topics.chooseCalendar(botId) : null;
+    const closing = CARE_CLOSING[language];
+    return {
+      input: {
+        botId, conversationId, runId: null, source: 'email', title, steps: planned,
+        ...(startsAt ? { event: { startsAt, endsAt: endsAt && endsAt > startsAt ? endsAt : new Date(startsAt.getTime() + EVENT_DEFAULT_MS), ...(choice?.state === 'ready' ? { accountId: choice.accountId } : {}) } } : {}),
+      },
+      closing: choice?.state === 'choose' ? closing.which(choice.labels.join(', ')) : closing.plain,
+      done: { created: closing.created, existing: closing.existing },
+    };
+  }
+
+  /** Depois do commit: põe o compromisso na agenda e troca o fim da mensagem pelo que aconteceu. Uma falha deixa a mensagem neutra, e `resume` conclui a agenda. */
+  private async settleCare({ botId, conversationId, decisionId }: Reserved, { closing, done }: Care, { topicId, messageId }: NotedCare): Promise<void> {
+    try {
+      const { calendar } = await this.topics!.settle(topicId, AbortSignal.any([this.abort.signal, AbortSignal.timeout(CALL_TIMEOUT_MS)]));
+      if (calendar !== 'created' && calendar !== 'existing') return;
+      await withTransaction(this.pool, async (tx) => {
+        await tx.query('UPDATE messages SET content = left(content, -length($2::text)) || $3 WHERE id = $1 AND right(content, length($2::text)) = $2', [messageId, closing, done[calendar]]);
+        await recordConversationEvent(tx, conversationId, 'message', messageId, this.now());
+      });
+    } catch (error) {
+      this.logger.warn({ decisionId, botId, topicId, err: error }, 'compromisso do assunto ficou para a retomada');
+    }
   }
 
   /** O pedido curto: preferências, Alma, memória, o que o dono marcou com "Menos mensagens assim" e as últimas mensagens cuja origem o agente ainda pode ver. A mensagem que sair herda a origem delas. */
@@ -419,10 +487,13 @@ export class ProactivityLoop {
     }
     const { topic } = reserved;
     let subject: DecisionInput['topic'];
-    if (topic.kind === 'followup') subject = { kind: 'followup', subject: topic.subject, dueAt: stamp(topic.dueAt, timeZone), notedAt: stamp(topic.notedAt, timeZone) };
+    if (topic.kind === 'followup') subject = {
+      kind: 'followup', subject: topic.subject, dueAt: stamp(topic.dueAt, timeZone), notedAt: stamp(topic.notedAt, timeZone),
+      ...(topic.care ? { care: { title: topic.care.title, startsAt: topic.care.startsAt && stamp(topic.care.startsAt, timeZone) } } : {}),
+    };
     else {
       sources.push(topic.news.evidence);
-      const planned = await this.pool.query<{ subject: string; due_at: Date }>("SELECT subject, due_at FROM proactive_followups WHERE bot_id = $1 AND status = 'pending' ORDER BY due_at LIMIT 5", [reserved.botId]);
+      const planned = await this.pool.query<{ subject: string; due_at: Date }>("SELECT concat_ws(': ', t.title, f.subject) AS subject, f.due_at FROM proactive_followups f LEFT JOIN proactive_topics t ON t.id = f.topic_id WHERE f.bot_id = $1 AND f.status = 'pending' ORDER BY f.due_at LIMIT 8", [reserved.botId]);
       subject = { kind: 'look', news: topic.news.lines, planned: planned.rows.map((row) => `${row.subject} (${stamp(row.due_at, timeZone)})`) };
     }
     const input: Omit<DecisionInput, 'canSearch'> = {
@@ -435,31 +506,40 @@ export class ProactivityLoop {
   /** Passo 3: grava o desfecho. A mensagem só sai se tudo ainda vale; senão o acompanhamento ou a novidade espera a próxima vez. */
   private async finish(
     reserved: Reserved,
-    { model, usage, decision, evidence, lastMessageId }: { model: DecisionModel; usage: ChatUsage; decision: Decision | null; evidence: EvidenceProvenance; lastMessageId: string },
-  ): Promise<'spoke' | 'silent' | 'failed'> {
+    { model, usage, decision, care, evidence, lastMessageId }: { model: DecisionModel; usage: ChatUsage; decision: Decision | null; care: Care | null; evidence: EvidenceProvenance; lastMessageId: string },
+  ): Promise<{ outcome: 'spoke' | 'silent' | 'failed'; noted: NotedCare | null }> {
     const at = this.now();
     return withTransaction(this.pool, async (tx) => {
       const { timeZone } = await readAppSettings(tx);
-      const allowed = (await this.canSpeak(tx, at, timeZone)) !== null;
       let outcome: 'spoke' | 'silent' | 'failed' = decision === null ? 'failed' : 'silent';
       let reason = decision?.reason ?? '';
       let messageId: string | null = null;
       const { topic } = reserved;
-      const origin = decision?.origin || (topic.kind === 'followup' ? topic.subject : 'Olhada do dia');
+      const step = topic.kind === 'followup' ? topic.care : null;
+      let noted: NotedCare | null = null;
+      const allowed = (await this.canSpeak(tx, at, timeZone)) !== null;
+      const origin = step?.title ?? (decision?.origin || (topic.kind === 'followup' ? topic.subject : 'Olhada do dia'));
       /** O assunto está decidido: o acompanhamento termina, ou as fontes avançam. */
       const settle = () => (topic.kind === 'followup' ? resolveFollowUps(tx, { status: 'done', at, id: topic.id }) : saveCursors(tx, reserved.botId, topic.news.cursors, at));
       if (decision?.speak === false) await settle();
-      if (decision?.speak === true) {
+      if (decision?.speak === true && care && (await this.topics!.isKnown(tx, reserved.botId, care.input.title, care.input.event?.startsAt ?? null))) {
+        // O dono já contou isto, ou outro agente leu o mesmo e-mail antes: nada a dizer.
+        reason = 'Já estou cuidando disso';
+        await settle();
+      } else if (decision?.speak === true) {
         if (allowed && (await this.stillOpen(tx, reserved, lastMessageId, at))) {
           outcome = 'spoke';
+          // Sem vaga para mais um assunto, a mensagem sai sozinha.
+          const roomy = care !== null && (await tx.query("SELECT 1 FROM proactive_topics WHERE bot_id = $1 AND status = 'active'", [reserved.botId])).rowCount! < FOLLOW_UP_MAX_PENDING;
           const inserted = await tx.query<{ id: string }>(
             `INSERT INTO messages (conversation_id, role, kind, status, step, content, data, evidence_provenance, created_at)
              VALUES ($1, 'assistant', 'text', 'done', 0, $2, $3, $4, $5) RETURNING id::text AS id`,
-            [reserved.conversationId, decision.message, JSON.stringify({ proactive: { origin, model, ...(topic.kind === 'look' && topic.news.email && /^e-?mail/i.test(origin) ? { email: true } : {}) } }), JSON.stringify(evidence), at],
+            [reserved.conversationId, care && roomy ? `${decision.message} ${care.closing}` : decision.message, JSON.stringify({ proactive: { origin, model, ...(topic.kind === 'look' && topic.news.email && (care || /^e-?mail/i.test(origin)) ? { email: true } : {}) } }), JSON.stringify(evidence), at],
           );
           messageId = inserted.rows[0]!.id;
           await recordConversationEvent(tx, reserved.conversationId, 'message', messageId, at);
           await enqueueProactivePush(tx, { botId: reserved.botId, messageId, at });
+          if (care && roomy) noted = { topicId: (await this.topics!.note(tx, care.input)).id, messageId };
           await settle();
         } else {
           reason = 'O momento passou antes de falar';
@@ -472,15 +552,15 @@ export class ProactivityLoop {
           WHERE id = $1`,
         [reserved.decisionId, outcome, reason || null, origin, messageId, usage.inputTokens ?? null, usage.cachedTokens ?? null, usage.outputTokens ?? null, costUsd(model, usage), at],
       );
-      await recordAudit(tx, { action: 'proactivity.decision', outcome: outcome === 'failed' ? 'failure' : 'success', actor: 'system', target: reserved.decisionId, details: { botId: reserved.botId, source: topic.kind, result: outcome } }, at);
-      return outcome;
+      await recordAudit(tx, { action: 'proactivity.decision', outcome: outcome === 'failed' ? 'failure' : 'success', actor: 'system', target: reserved.decisionId, details: { botId: reserved.botId, source: topic.kind, result: outcome, ...(noted ? { topicId: noted.topicId } : {}) } }, at);
+      return { outcome, noted };
     });
   }
 
   /** Entre a reserva e a entrega: o acompanhamento segue pendente (ou as contas e fontes da olhada seguem liberadas), o agente ativo e livre, o dono fora da conversa e nenhuma mensagem nova nela. */
   private async stillOpen(tx: Queryable, { topic, conversationId, botId }: Reserved, lastMessageId: string, at: Date): Promise<boolean> {
     const open = await tx.query(
-      `SELECT 1 FROM bots b WHERE b.id = $1 AND b.archived_at IS NULL
+      `SELECT 1 FROM bots b WHERE b.id = $1 AND b.archived_at IS NULL AND b.proactive
           AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = $2 AND m.id > $3::bigint AND m.kind = 'text')
           AND NOT EXISTS (SELECT 1 FROM runs r WHERE r.conversation_id = $2 AND r.status IN ('queued', 'running', 'waiting_approval'))`,
       [botId, conversationId, lastMessageId],

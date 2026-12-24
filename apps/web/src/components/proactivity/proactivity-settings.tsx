@@ -1,7 +1,7 @@
 'use client';
 
-// Configurações → Proatividade (tela aprovada em `docs/identidade/telas/15-proatividade-ui.html`): a chave, o nível de 0 a 10, o silêncio, o que os agentes podem
-// olhar e as últimas decisões (`recent-decisions.tsx`). Os nomes, textos e números dos níveis vêm de `@aion/shared` (proactivity.ts), os mesmos que o servidor faz valer.
+// Configurações → Proatividade (telas aprovadas em `docs/identidade/telas/15-proatividade-ui.html` e `18-cuidar-do-assunto-ui.html`): a chave, o nível de 0 a 10, a chave de
+// cada agente (`proactive-agents.tsx`), o silêncio, o que os agentes podem olhar e as últimas decisões (`recent-decisions.tsx`). Os nomes, textos e números dos níveis vêm de `@aion/shared` (proactivity.ts), os mesmos que o servidor faz valer.
 //
 // Tudo grava ao mudar, só o campo que mudou. A tela mostra a mudança na hora; se a gravação falha, avisa e relê o servidor. O 0 do nível é a própria chave: só
 // desliga ao SOLTAR o controle (evento nativo `change`), porque desligar cancela os acompanhamentos e passar pelo 0 arrastando não pode fazer isso. O nível guardado
@@ -17,6 +17,7 @@ import { Switch } from '@/components/ui/switch-track';
 import { apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { useSession } from '@/lib/session-context';
+import { ProactiveAgents } from './proactive-agents';
 import { RecentDecisions } from './recent-decisions';
 
 /** Pausa depois da última tecla antes de gravar a hora: digitar "23:30" passa por horas intermediárias que não são a escolha. */
@@ -135,8 +136,8 @@ function QuietTime({ label, value, onCommit }: { label: string; value: string; o
   );
 }
 
-/** A tela com os dados lidos; separada da leitura para o teste desenhar cada estado. `decisions` é a lista das últimas decisões, que lê o servidor por conta própria. */
-export function ProactivityForm({ settings, save, decisions }: { settings: Settings; save: (patch: ProactivityUpdate) => void; decisions?: ReactNode }) {
+/** A tela com os dados lidos; separada da leitura para o teste desenhar cada estado. `agents` e `decisions` são as listas que leem o servidor por conta própria. */
+export function ProactivityForm({ settings, save, agents, decisions }: { settings: Settings; save: (patch: ProactivityUpdate) => void; agents?: ReactNode; decisions?: ReactNode }) {
   const on = settings.enabled === true;
   const commitLevel = useCallback((level: number) => save(level === 0 ? { enabled: false } : { enabled: true, level }), [save]);
   const commitFrom = useCallback((quietFrom: string) => save({ quietFrom }), [save]);
@@ -149,6 +150,9 @@ export function ProactivityForm({ settings, save, decisions }: { settings: Setti
       </ListGroup>
       {on ? (
         <>
+          <SectionLabel as="h3">Agentes proativos</SectionLabel>
+          {agents}
+          <Help>Desligar um agente cancela o que ele acompanha. As tarefas dele continuam.</Help>
           <SectionLabel as="h3">Quando</SectionLabel>
           <ListGroup>
             <li className="flex min-h-12 items-center justify-between gap-3 px-3 py-1.5 text-sm font-medium text-fg">
@@ -159,7 +163,7 @@ export function ProactivityForm({ settings, save, decisions }: { settings: Setti
               </span>
             </li>
           </ListGroup>
-          <SectionLabel as="h3">O que ele pode olhar</SectionLabel>
+          <SectionLabel as="h3">O que eles podem olhar</SectionLabel>
           <ListGroup>
             <ToggleRow title="E-mail" detail="Nas contas liberadas ao agente" label="Olhar o e-mail" icon={Mail} checked={settings.email} onToggle={() => save({ email: !settings.email })} />
             <ToggleRow title="Agenda" detail="Nas contas liberadas ao agente" label="Olhar a agenda" icon={CalendarDays} checked={settings.calendar} onToggle={() => save({ calendar: !settings.calendar })} />
@@ -226,5 +230,5 @@ export function ProactivitySettings() {
       </div>
     );
   }
-  return <ProactivityForm settings={load.settings} save={save} decisions={<RecentDecisions />} />;
+  return <ProactivityForm settings={load.settings} save={save} agents={<ProactiveAgents />} decisions={<RecentDecisions />} />;
 }

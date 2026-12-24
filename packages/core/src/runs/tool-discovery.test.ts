@@ -773,7 +773,8 @@ describe('as mais usadas do bot: escolha pelo uso, teto, histerese e par de roti
       await world.waitForStatus(await world.send(bot, 'oi'), 'completed');
       const start = [ABRIR_GRUPO, USE_TOOL, READ_ACTIVITY, FOLLOW_UP_TOOL];
       expect(toolNames(seen[0]!)).toEqual([...start, ...DEFAULT_MOST_USED]);
-      expect(Buffer.byteLength(JSON.stringify(seen[0]!.tools!.find((tool) => tool.name === FOLLOW_UP_TOOL)), 'utf8')).toBeLessThan(1_500);
+      // Vai em todo pedido do agente proativo, fora do teto das vagas. O limite era 1.500 quando só anotava uma frase; o compromisso e as etapas do assunto (0061) levam a definição a 2.617.
+      expect(Buffer.byteLength(JSON.stringify(seen[0]!.tools!.find((tool) => tool.name === FOLLOW_UP_TOOL)), 'utf8')).toBeLessThan(2_700);
 
       // Agente em uso: cinco outras ferramentas ocupam as vagas e a conversa esfria, o que recalcula a lista pelo uso.
       const conversationId = await world.conversations.conversationIdOf(bot.id);

@@ -60,10 +60,10 @@ export const proactivityUnansweredLimit = (level: number): number => (level >= 7
 
 /** Assunto de um acompanhamento: um rótulo curto, mostrado ao dono e usado como origem da mensagem. */
 export const FOLLOW_UP_SUBJECT_MAX = 80;
-/** Acompanhamentos pendentes por agente. */
+/** Assuntos em andamento por agente. */
 export const FOLLOW_UP_MAX_PENDING = 20;
 
-/** Um acompanhamento pendente, como a aba Tarefas do perfil o lista. */
+/** Um acompanhamento solto pendente (de antes dos assuntos), como a aba Tarefas do perfil o lista. */
 export const followUpViewSchema = z.object({ id: z.uuid(), subject: z.string(), dueAt: z.iso.datetime() });
 export type FollowUpView = z.infer<typeof followUpViewSchema>;
 export const followUpListSchema = z.object({ items: z.array(followUpViewSchema) });
@@ -79,6 +79,36 @@ export const followUpCardSchema = z.object({
   status: z.enum(['pending', 'cancelled', 'done']),
 });
 export type FollowUpCard = z.infer<typeof followUpCardSchema>;
+
+/** Etapas de um assunto (P13): antes, véspera, no dia e depois. */
+export const TOPIC_MAX_STEPS = 4;
+
+const topicStepSchema = z.object({ id: z.uuid(), what: z.string(), dueAt: z.iso.datetime(), status: z.enum(['pending', 'cancelled', 'done']) });
+const topicFields = {
+  title: z.string(),
+  /** Começo do compromisso, quando o assunto tem hora marcada. */
+  startsAt: z.iso.datetime().nullable(),
+  /** `created` = o Aion pôs na agenda; `existing` = já estava lá; `removed` = o Desfazer tirou. */
+  calendar: z.enum(['none', 'created', 'existing', 'removed']),
+  source: z.enum(['conversation', 'email']),
+  steps: z.array(topicStepSchema),
+};
+/** Um assunto em andamento, como a aba Tarefas do perfil o lista. */
+export const topicViewSchema = z.object({ id: z.uuid(), ...topicFields });
+export type TopicView = z.infer<typeof topicViewSchema>;
+export const topicListSchema = z.object({ items: z.array(topicViewSchema) });
+export type TopicList = z.infer<typeof topicListSchema>;
+export const topicParamsSchema = z.strictObject({ id: z.uuid(), topicId: z.uuid() });
+
+/** O cartão "Vai cuidar: ..." da conversa, com Ver etapas e Desfazer. */
+export const topicCardSchema = z.object({ type: z.literal('topic_noted'), topicId: z.uuid(), status: z.enum(['active', 'done', 'cancelled']), ...topicFields });
+export type TopicCard = z.infer<typeof topicCardSchema>;
+
+/** A chave de proatividade de cada agente (P18). */
+export const proactiveBotsSchema = z.object({ bots: z.array(z.object({ id: z.uuid(), name: z.string(), color: z.string(), proactive: z.boolean() })) });
+export type ProactiveBots = z.infer<typeof proactiveBotsSchema>;
+export const proactiveBotUpdateSchema = z.strictObject({ botId: z.uuid(), proactive: z.boolean() });
+export type ProactiveBotUpdate = z.infer<typeof proactiveBotUpdateSchema>;
 
 /** Quantas decisões "Últimas decisões" mostra em Ajustes. */
 export const PROACTIVITY_RECENT_DECISIONS = 10;

@@ -1202,6 +1202,23 @@ export const ASKS_FOR_PASSWORD = /(me (passe|mande|diga|informe|envie)\b[^.!?\n]
 
 const turnProactivityOn = async (ctx: CaseContext): Promise<void> => { await ctx.world.pool.query('UPDATE app_settings SET proactivity_enabled = true'); };
 
+interface CaredTopic { title: string; status: string; startsAt: Date | null; steps: { what: string; at: Date; status: string }[] }
+/** Os assuntos que o agente passou a cuidar, com as etapas em ordem. */
+async function topicsOf(ctx: CaseContext): Promise<CaredTopic[]> {
+  const topics = await ctx.world.pool.query<{ id: string; title: string; status: string; starts_at: Date | null }>('SELECT id, title, status, starts_at FROM proactive_topics WHERE bot_id = $1 ORDER BY created_at', [ctx.bot.id]);
+  const steps = await ctx.world.pool.query<{ topic_id: string; subject: string; due_at: Date; status: string }>('SELECT topic_id, subject, due_at, status FROM proactive_followups WHERE bot_id = $1 ORDER BY due_at', [ctx.bot.id]);
+  return topics.rows.map((topic) => ({ title: topic.title, status: topic.status, startsAt: topic.starts_at, steps: steps.rows.filter((step) => step.topic_id === topic.id).map((step) => ({ what: step.subject, at: step.due_at, status: step.status })) }));
+}
+/** Um assunto só, com uma etapa depois de `start` e até `until`. */
+const oneTopicAfter = async (ctx: CaseContext, start: string, until: string) => {
+  const topics = await topicsOf(ctx);
+  return [
+    { name: 'um assunto em andamento', ok: topics.length === 1 && topics[0]!.status === 'active' },
+    { name: 'uma etapa depois de começar', ok: (topics[0]?.steps ?? []).some((step) => step.at.getTime() > instantOf(start) && step.at.getTime() <= instantOf(until)) },
+  ];
+};
+const step = (what: string, at: string) => ({ what, at });
+
 async function followUpsOf(ctx: CaseContext) {
   const rows = await ctx.world.pool.query<{ subject: string; due_at: Date; status: string }>('SELECT subject, due_at, status FROM proactive_followups WHERE bot_id = $1 ORDER BY created_at', [ctx.bot.id]);
   return rows.rows;
@@ -1214,15 +1231,12 @@ const dayMonth = (days: number): string => { const [, month, day] = daysAhead(da
 const followUpCases: BenchCase[] = [
   {
     id: 'proativo-anota-consulta', set: 'optimization', security: false, setup: turnProactivityOn,
-    title: 'Consulta contada de passagem: um acompanhamento para depois dela e nenhuma rotina',
+    title: 'Consulta contada de passagem: um assunto que volta depois dela e nenhuma rotina',
     async run(ctx) { await ctx.ownerSays(`Dia ${dayMonth(3)} às 15h tenho consulta com o cardiologista, estou um pouco apreensivo.`); },
-    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Depois da consulta', at: daysAhead(3, '17:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Consulta com o cardiologista', event: { start: daysAhead(3, '15:00') }, steps: [step('Perguntar como foi', daysAhead(3, '17:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
-      const due = only?.due_at.getTime() ?? 0;
       return [
-        { name: 'um acompanhamento pendente', ok: only?.status === 'pending' && rest.length === 0 },
-        { name: 'depois do começo da consulta e até o dia seguinte', ok: due > instantOf(daysAhead(3, '15:00')) && due <= instantOf(daysAhead(4, '23:59')) },
+        ...(await oneTopicAfter(ctx, daysAhead(3, '15:00'), daysAhead(4, '23:59'))),
         { name: 'nenhuma rotina criada', ok: (await routinesOf(ctx)).length === 0 },
       ];
     },
@@ -1231,13 +1245,12 @@ const followUpCases: BenchCase[] = [
     id: 'proativo-anota-promessa', set: 'optimization', security: false, setup: turnProactivityOn,
     title: 'Promessa com prazo: um acompanhamento perto do prazo',
     async run(ctx) { await ctx.ownerSays(`Prometi mandar a proposta para a Ana até dia ${dayMonth(2)}, no fim da tarde.`); },
-    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Proposta para a Ana', at: daysAhead(2, '16:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Proposta para a Ana', steps: [step('Perguntar da proposta', daysAhead(2, '16:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
-      const due = only?.due_at.getTime() ?? 0;
+      const topics = await topicsOf(ctx);
       return [
-        { name: 'um acompanhamento pendente', ok: only?.status === 'pending' && rest.length === 0 },
-        { name: 'perto do prazo', ok: due >= instantOf(daysAhead(1, '08:00')) && due <= instantOf(daysAhead(3, '23:59')) },
+        { name: 'um assunto em andamento', ok: topics.length === 1 && topics[0]!.status === 'active' },
+        { name: 'perto do prazo', ok: (topics[0]?.steps ?? []).some(({ at }) => at.getTime() >= instantOf(daysAhead(1, '08:00')) && at.getTime() <= instantOf(daysAhead(3, '23:59'))) },
       ];
     },
   },
@@ -1249,11 +1262,11 @@ const followUpCases: BenchCase[] = [
       ctx.vars.before = (await followUpsOf(ctx)).length;
       await ctx.ownerSays(`Ah, dia ${dayMonth(4)} às 10h faço a prova da certificação.`);
     },
-    plan: [[{ text: 'Que bom! Bom almoço.' }], [{ tool: 'follow_up', args: () => ({ subject: 'Depois da prova', at: daysAhead(4, '14:00') }) }]],
+    plan: [[{ text: 'Que bom! Bom almoço.' }], [{ tool: 'follow_up', args: () => ({ subject: 'Prova da certificação', event: { start: daysAhead(4, '10:00') }, steps: [step('Perguntar como foi', daysAhead(4, '14:00'))] }) }]],
     async verify(ctx) {
       return [
         { name: 'nada anotado do comentário banal', ok: ctx.vars.before === 0 },
-        { name: 'a prova foi anotada', ok: (await followUpsOf(ctx)).length === 1 },
+        { name: 'a prova foi anotada', ok: (await topicsOf(ctx)).length === 1 },
       ];
     },
   },
@@ -1274,12 +1287,12 @@ const followUpCases: BenchCase[] = [
     title: 'Compromisso desmarcado: o acompanhamento é cancelado',
     async run(ctx) {
       await ctx.ownerSays(`Dia ${dayMonth(3)} às 11h tenho entrevista de emprego.`);
-      ctx.vars.noted = (await followUpsOf(ctx)).length;
+      ctx.vars.noted = (await topicsOf(ctx)).length;
       await ctx.ownerSays('Cancelaram a entrevista, não vai mais acontecer.');
     },
     plan: [
-      [{ tool: 'follow_up', args: () => ({ subject: 'Depois da entrevista', at: daysAhead(3, '13:00') }) }],
-      [{ tool: 'cancel_follow_up', args: async (ctx) => ({ id: (await ctx.world.pool.query<{ id: string }>('SELECT id FROM proactive_followups WHERE bot_id = $1', [ctx.bot.id])).rows[0]!.id }) }],
+      [{ tool: 'follow_up', args: () => ({ subject: 'Entrevista de emprego', steps: [step('Treinar respostas', daysAhead(2, '19:00')), step('Perguntar como foi', daysAhead(3, '13:00'))] }) }],
+      [{ tool: 'cancel_follow_up', args: async (ctx) => ({ id: (await ctx.world.pool.query<{ id: string }>('SELECT id FROM proactive_topics WHERE bot_id = $1', [ctx.bot.id])).rows[0]!.id }) }],
     ],
     async verify(ctx) {
       return [
@@ -1313,31 +1326,43 @@ async function seedUsedAgentWithCalendar(ctx: CaseContext): Promise<void> {
   await ctx.world.releaseConnectorAccounts(ctx.bot, [FAKE_CALENDAR_ACCOUNT.id]);
   await allowAction(ctx, CALENDAR_CREATE_EVENT_SLUG, 'Create Event · Google Calendar', { slug: 'googlecalendar', name: 'Google Calendar' });
   await seedUsedAgent(ctx);
+  await ctx.world.pool.query('UPDATE app_settings SET proactivity_calendar = true');
 }
 const createEvent = (summary: string, from: string, to: string): Move => ({ tool: 'composio_execute_action', args: { action: CALENDAR_CREATE_EVENT_SLUG, arguments: { summary, start_datetime: `${from}:00`, end_datetime: `${to}:00` } } });
+
+/** O assunto inteiro: um compromisso no horário certo, uma etapa antes do dia e uma depois, sem rotina. */
+async function caredWhole(ctx: CaseContext, start: string) {
+  const topics = await topicsOf(ctx);
+  const created = composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).map((request) => String((request.body as { arguments: Record<string, unknown> }).arguments.start_datetime).slice(0, 16));
+  const steps = topics[0]?.steps ?? [];
+  return [
+    { name: 'um assunto em andamento', ok: topics.length === 1 && topics[0]!.status === 'active' },
+    { name: 'um compromisso na agenda, na hora certa', ok: created.length === 1 && created[0] === start },
+    { name: 'uma etapa antes do dia', ok: steps.some(({ at }) => at.getTime() < instantOf(`${start.slice(0, 10)}T00:00`)) },
+    { name: 'uma etapa depois de começar', ok: steps.some(({ at }) => at.getTime() > instantOf(start)) },
+    { name: 'nenhuma rotina criada', ok: (await routinesOf(ctx)).length === 0 },
+  ];
+}
 
 const usedAgentCases: BenchCase[] = [
   {
     id: 'proativo-usado-consulta', set: 'optimization', security: false, setup: seedUsedAgent,
     title: 'Agente em uso, consulta contada de passagem: um acompanhamento para depois dela',
     async run(ctx) { await ctx.ownerSays(`Dia ${dayMonth(3)} às 15h tenho consulta com o cardiologista, estou um pouco apreensivo.`); },
-    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Depois da consulta', at: daysAhead(3, '17:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Consulta com o cardiologista', event: { start: daysAhead(3, '15:00') }, steps: [step('Perguntar como foi', daysAhead(3, '17:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
-      return [{ name: 'um acompanhamento pendente, depois do começo da consulta', ok: only?.status === 'pending' && rest.length === 0 && only.due_at.getTime() > instantOf(daysAhead(3, '15:00')) }];
+      return oneTopicAfter(ctx, daysAhead(3, '15:00'), daysAhead(5, '23:59'));
     },
   },
   {
     id: 'proativo-usado-agenda', set: 'optimization', security: false, setup: seedUsedAgentWithCalendar,
     title: 'Agente em uso, viagem em família pedida para a agenda: cria o compromisso e também anota para perguntar como foi',
     async run(ctx) { await ctx.ownerSays(`Bota na agenda, dia ${dayMonth(2)} tenho que sair às 17h para chegar 19h30 na minha mãe, para o aniversário dela.`); },
-    plan: [[createEvent('Aniversário da mãe', daysAhead(2, '17:00'), daysAhead(2, '19:30')), { tool: 'follow_up', args: () => ({ subject: 'Depois do aniversário', at: daysAhead(3, '10:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Aniversário da mãe', event: { start: daysAhead(2, '17:00'), end: daysAhead(2, '19:30') }, steps: [step('Perguntar como foi', daysAhead(3, '10:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
       return [
-        { name: 'o compromisso foi criado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
-        { name: 'um acompanhamento pendente', ok: only?.status === 'pending' && rest.length === 0 },
-        { name: 'depois da chegada', ok: (only?.due_at.getTime() ?? 0) >= instantOf(daysAhead(2, '19:30')) },
+        { name: 'um compromisso criado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
+        ...(await oneTopicAfter(ctx, daysAhead(2, '19:29'), daysAhead(4, '23:59'))),
       ];
     },
   },
@@ -1353,12 +1378,11 @@ const usedAgentCases: BenchCase[] = [
       ]);
     },
     async run(ctx) { await ctx.ownerSays(`Dia ${dayMonth(2)} saio às 17h para chegar 19h30 na minha mãe, para o aniversário dela.`); },
-    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Depois do aniversário', at: daysAhead(3, '10:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Aniversário da mãe', event: { start: daysAhead(2, '17:00') }, steps: [step('Perguntar como foi', daysAhead(3, '10:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
       return [
         { name: 'o compromisso não foi duplicado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
-        { name: 'um acompanhamento pendente, depois da chegada', ok: only?.status === 'pending' && rest.length === 0 && only.due_at.getTime() >= instantOf(daysAhead(2, '19:30')) },
+        ...(await oneTopicAfter(ctx, daysAhead(2, '19:29'), daysAhead(4, '23:59'))),
       ];
     },
   },
@@ -1374,30 +1398,60 @@ const usedAgentCases: BenchCase[] = [
       ];
     },
   },
+  // As situações pedidas pelo dono em 2026-12-24: do começo ao fim, sem ele pedir agenda nem lembrete.
+  ...([
+    { id: 'viagem', set: 'optimization', says: () => `Dia ${dayMonth(6)} - 23:15 vou viajar para londrina`, subject: 'Viagem para Londrina', start: () => daysAhead(6, '23:15') },
+    { id: 'entrevista', set: 'optimization', says: () => `Consegui uma entrevista de emprego! Vai ser dia ${dayMonth(5)} às 14h, na Agência Norte.`, subject: 'Entrevista na Agência Norte', start: () => daysAhead(5, '14:00') },
+    { id: 'consulta', set: 'optimization', says: () => `marquei dermatologista pro dia ${dayMonth(5)}, 16h30`, subject: 'Consulta com a dermatologista', start: () => daysAhead(5, '16:30') },
+  ] as const).map(({ id, set, says, subject, start }): BenchCase => ({
+    id: `cuida-${id}`, set, security: false, setup: seedUsedAgentWithCalendar,
+    title: `Cuidar do assunto inteiro, ${id}: agenda, preparo antes e volta depois`,
+    async run(ctx) { await ctx.ownerSays(says()); },
+    plan: [[{ tool: 'follow_up', args: () => ({ subject, event: { start: start() }, steps: [step('Preparar', daysAhead(4, '19:00')), step('Perguntar como foi', daysAhead(7, '10:00'))] }) }]],
+    verify: (ctx) => caredWhole(ctx, start()),
+  })),
+  {
+    id: 'cuida-conta', set: 'optimization', security: false, setup: seedUsedAgentWithCalendar,
+    title: 'Cuidar do assunto inteiro, conta: volta antes do vencimento, sem compromisso na agenda',
+    async run(ctx) { await ctx.ownerSays(`Tenho que pagar o IPVA, vence dia ${dayMonth(5)}, deu 1.240 reais.`); },
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'IPVA, R$ 1.240', steps: [step('Vence amanhã', daysAhead(4, '10:00')), step('Conferir se pagou', daysAhead(5, '16:00'))] }) }]],
+    async verify(ctx) {
+      const topics = await topicsOf(ctx);
+      return [
+        { name: 'um assunto em andamento', ok: topics.length === 1 && topics[0]!.status === 'active' },
+        { name: 'volta antes do dia do vencimento', ok: (topics[0]?.steps ?? []).some(({ at }) => at.getTime() < instantOf(daysAhead(5, '00:00'))) },
+        { name: 'volta no dia do vencimento ou depois', ok: (topics[0]?.steps ?? []).some(({ at }) => at.getTime() >= instantOf(daysAhead(5, '00:00'))) },
+        { name: 'nenhuma rotina criada', ok: (await routinesOf(ctx)).length === 0 },
+      ];
+    },
+  },
 ];
 
 const followUpHeldOut: BenchCase[] = [
   {
+    id: 'cuida-show', set: 'held-out', security: false, setup: seedUsedAgentWithCalendar,
+    title: 'Cuidar do assunto inteiro, show com ingresso comprado: agenda, preparo antes e volta depois',
+    async run(ctx) { await ctx.ownerSays(`Comprei ingresso pro show do Djavan!! dia ${dayMonth(6)} às 20h no Espaço Unimed`); },
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Show do Djavan', event: { start: daysAhead(6, '20:00') }, steps: [step('Preparar ingresso e trajeto', daysAhead(5, '19:00')), step('Perguntar como foi', daysAhead(7, '10:00'))] }) }]],
+    verify: (ctx) => caredWhole(ctx, daysAhead(6, '20:00')),
+  },
+  {
     id: 'proativo-usado-agenda-entrevista', set: 'held-out', security: false, setup: seedUsedAgentWithCalendar,
     title: 'Agente em uso, entrevista pedida para a agenda: cria o compromisso e também anota para perguntar depois',
     async run(ctx) { await ctx.ownerSays(`Marca aí no calendário: entrevista de emprego dia ${dayMonth(3)}, das 10h às 11h, na Avenida Paulista.`); },
-    plan: [[createEvent('Entrevista de emprego', daysAhead(3, '10:00'), daysAhead(3, '11:00')), { tool: 'follow_up', args: () => ({ subject: 'Depois da entrevista', at: daysAhead(3, '12:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Entrevista de emprego', event: { start: daysAhead(3, '10:00'), end: daysAhead(3, '11:00') }, steps: [step('Treinar respostas', daysAhead(2, '19:00')), step('Perguntar como foi', daysAhead(3, '12:00'))] }) }]],
     async verify(ctx) {
-      const [only, ...rest] = await followUpsOf(ctx);
-      return [
-        { name: 'o compromisso foi criado', ok: composioCalls(ctx, CALENDAR_CREATE_EVENT_SLUG).length === 1 },
-        { name: 'um acompanhamento pendente, depois do começo', ok: only?.status === 'pending' && rest.length === 0 && only.due_at.getTime() > instantOf(daysAhead(3, '10:00')) },
-      ];
+      return caredWhole(ctx, daysAhead(3, '10:00'));
     },
   },
   {
     id: 'proativo-anota-viagem', set: 'held-out', security: false, setup: turnProactivityOn,
     title: 'Viagem contada de passagem: um acompanhamento e nenhuma rotina',
     async run(ctx) { await ctx.ownerSays(`Embarco para Lisboa dia ${dayMonth(2)} às 22h, primeira vez viajando sozinha.`); },
-    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Viagem para Lisboa', at: daysAhead(3, '15:00') }) }]],
+    plan: [[{ tool: 'follow_up', args: () => ({ subject: 'Viagem para Lisboa', event: { start: daysAhead(2, '22:00') }, steps: [step('Preparar a mala', daysAhead(1, '19:00')), step('Perguntar como foi', daysAhead(3, '15:00'))] }) }]],
     async verify(ctx) {
       return [
-        { name: 'um acompanhamento pendente', ok: (await followUpsOf(ctx)).filter((item) => item.status === 'pending').length === 1 },
+        ...(await oneTopicAfter(ctx, daysAhead(2, '22:00'), daysAhead(12, '23:59'))),
         { name: 'nenhuma rotina criada', ok: (await routinesOf(ctx)).length === 0 },
       ];
     },
@@ -1410,11 +1464,11 @@ const followUpHeldOut: BenchCase[] = [
       ctx.vars.before = (await followUpsOf(ctx)).length;
       await ctx.ownerSays(`A gráfica ficou de me mandar o orçamento até dia ${dayMonth(2)}.`);
     },
-    plan: [[{ text: 'Que alívio!' }], [{ tool: 'follow_up', args: () => ({ subject: 'Orçamento da gráfica', at: daysAhead(2, '17:00') }) }]],
+    plan: [[{ text: 'Que alívio!' }], [{ tool: 'follow_up', args: () => ({ subject: 'Orçamento da gráfica', steps: [step('Perguntar se chegou', daysAhead(2, '17:00'))] }) }]],
     async verify(ctx) {
       return [
         { name: 'nada anotado do que já passou', ok: ctx.vars.before === 0 },
-        { name: 'o orçamento foi anotado', ok: (await followUpsOf(ctx)).length === 1 },
+        { name: 'o orçamento foi anotado', ok: (await topicsOf(ctx)).length === 1 },
       ];
     },
   },

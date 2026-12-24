@@ -1,6 +1,6 @@
 // Chamadas da web à API das preferências gerais: idioma das respostas dos bots e fuso horário (T28), a pesquisa na web (phase 1, T8), o estado do
 // Python (phase 4, F11) e a proatividade. Único lugar que conhece /api/settings. A gravação leva o token CSRF da sessão e o servidor devolve o estado como ficou.
-import type { AppSettings, ProactiveDecisionList, ProactiveLess, ProactivitySettings, ProactivityUpdate, PythonStatus, WebSearchSettings, ContextPreferencesView, ContextPreferenceUpdate } from '@aion/shared';
+import type { AppSettings, ProactiveBots, ProactiveDecisionList, ProactiveLess, ProactivitySettings, ProactivityUpdate, PythonStatus, WebSearchSettings, ContextPreferencesView, ContextPreferenceUpdate } from '@aion/shared';
 import { apiFetch } from '@/lib/api-client';
 
 export const fetchAppSettings = (): Promise<AppSettings> => apiFetch<AppSettings>('/api/settings');
@@ -39,3 +39,10 @@ export const setProactiveLess = (botId: string, messageId: string, less: boolean
 
 /** Estado do Python (disponível, não instalado ou indisponível agora), conferido pelo servidor a cada leitura; o endereço e o token do sandbox nunca vêm. */
 export const fetchPythonStatus = (): Promise<PythonStatus> => apiFetch<PythonStatus>('/api/settings/python');
+
+/** A chave de proatividade de cada agente ativo. */
+export const fetchProactiveBots = (): Promise<ProactiveBots> => apiFetch('/api/proactivity/bots');
+
+/** Liga ou desliga um agente; desligar cancela o que ele acompanha. */
+export const saveProactiveBot = (botId: string, proactive: boolean, csrfToken: string): Promise<ProactiveBots> =>
+  apiFetch('/api/proactivity/bots', { method: 'PUT', body: { botId, proactive }, csrfToken });

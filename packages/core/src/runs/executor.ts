@@ -669,14 +669,14 @@ export class RunExecutor {
   }
 
   /**
-   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada), as do cofre (só com o acesso do agente), as de acompanhamento (só com a proatividade ligada) e as do Composio
+   * Ferramentas da execução, na ordem em que o modelo as recebe: as internas, as da web (T9: só com a pesquisa ligada), as do cofre (só com o acesso do agente), as de acompanhamento (só com a proatividade geral e a do agente ligadas) e as do Composio
    * (ver `connectorTools`; a fonte nunca lança; sem Composio, só as internas). O interruptor da pesquisa e o acesso ao cofre são lidos AQUI, uma vez por execução; o cofre ainda
    * confere o acesso a cada chamada.
    */
   private async ensureTools(): Promise<ReadonlyMap<string, ToolHandler>> {
     if (this.toolMap) return this.toolMap;
     const tools = new Map(this.deps.tools);
-    for (const handler of [...((await this.deps.web?.load()) ?? []), ...((await this.deps.vault?.load(this.run.bot_id)) ?? []), ...((await this.deps.followUps?.load()) ?? []), ...(await this.connectorTools())]) {
+    for (const handler of [...((await this.deps.web?.load()) ?? []), ...((await this.deps.vault?.load(this.run.bot_id)) ?? []), ...((await this.deps.followUps?.load(this.run.bot_id)) ?? []), ...(await this.connectorTools())]) {
       assertRuntimeToolNames([handler]);
       if (!tools.has(handler.definition.name)) tools.set(handler.definition.name, handler);
     }

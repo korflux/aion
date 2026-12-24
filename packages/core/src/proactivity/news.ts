@@ -1,4 +1,4 @@
-// O que há de novo para um agente desde a última olhada (P4 e P7 de `docs/plano-proatividade.md`), SEM modelo: e-mails não lidos, agenda, tarefas que falharam e trabalho
+// O que há de novo para um agente desde a última olhada (P4 e P7 de `docs/plano-proatividade.md`), SEM modelo: e-mails novos (abertos ou não), agenda, tarefas que falharam e trabalho
 // parado. Lista vazia = a olhada termina de graça.
 //
 // Segurança: só DUAS ações do conector saem daqui, ambas de leitura e com argumentos montados no servidor, e só nas contas que o dono liberou a este agente (CONN-02). A
@@ -33,6 +33,8 @@ const STALE_WORK_MS = 7 * 24 * HOUR_MS;
 const MAX_EMAILS = 10;
 const MAX_EVENTS = 8;
 const MAX_INTERNAL = 4;
+/** Trecho de cada e-mail: até o máximo quando há espaço (a data e a hora de uma passagem costumam vir depois da saudação) e nunca menos que o mínimo. */
+const EXCERPT = { min: 220, max: 800 } as const;
 /** Tamanho máximo do texto das novidades no pedido, com a soma dos cortes abaixo. */
 export const NEWS_MAX_CHARS = 9_500;
 
@@ -70,8 +72,13 @@ const emailSchema = z.object({
 });
 const emailListSchema = z.object({ messages: z.array(z.unknown()) });
 
+export interface EmailNews {
+  head: string;
+  excerpt: string;
+}
+
 /** Os e-mails mais novos que `since`, do mais recente ao mais antigo, e a posição seguinte do cursor. Nulo = resposta fora do formato. */
-export function readEmails(data: unknown, since: Date, stamp: (at: Date) => string): { lines: string[]; position: Date } | null {
+export function readEmails(data: unknown, since: Date, stamp: (at: Date) => string): { emails: EmailNews[]; position: Date } | null {
   const list = emailListSchema.safeParse(data);
   if (!list.success) return null;
   const fresh = list.data.messages.flatMap((raw) => {
@@ -81,9 +88,19 @@ export function readEmails(data: unknown, since: Date, stamp: (at: Date) => stri
     return at.getTime() > since.getTime() ? [{ ...parsed.data, at }] : [];
   });
   fresh.sort((a, b) => b.at.getTime() - a.at.getTime());
-  const lines = fresh.slice(0, MAX_EMAILS).map(({ sender, subject, messageText, preview, at }) =>
-    `- E-mail de ${short(sender ?? 'remetente desconhecido', 70)}, ${stamp(at)}. Assunto: ${short(subject ?? '(sem assunto)', 100)}. Trecho: ${short(messageText || preview?.body || '', 220)}`);
-  return { lines, position: fresh[0]?.at ?? since };
+  const emails = fresh.slice(0, MAX_EMAILS).map(({ sender, subject, messageText, preview, at }) => ({
+    head: `- E-mail de ${short(sender ?? 'remetente desconhecido', 70)}, ${stamp(at)}. Assunto: ${short(subject ?? '(sem assunto)', 100)}. Trecho: `,
+    excerpt: short(messageText || preview?.body || '', EXCERPT.max),
+  }));
+  return { emails, position: fresh[0]?.at ?? since };
+}
+
+/** As linhas dos e-mails, com o trecho dividindo entre eles o espaço que as outras novidades deixam. */
+export function emailLines(emails: readonly EmailNews[], others: readonly string[]): string[] {
+  const size = (lines: readonly string[]) => lines.reduce((total, line) => total + line.length + 1, 0);
+  const room = NEWS_MAX_CHARS - 500 - size(others) - size(emails.map((email) => email.head));
+  const max = Math.min(EXCERPT.max, Math.max(EXCERPT.min, Math.floor(room / Math.max(1, emails.length))));
+  return emails.map(({ head, excerpt }) => head + clipText(excerpt, max));
 }
 
 const whenSchema = z.object({ dateTime: z.string().nullish(), date: z.string().nullish() });
@@ -162,16 +179,17 @@ export class NewsReader {
     const now = this.options.now();
     const internal = await this.internal(botId, now);
     const news: News = { lines: internal.lines, email: false, calendar: false, cursors: [], evidence: internal.evidence, readAt: now };
+    const emails: EmailNews[] = [];
     if (settings.email) {
       for (const account of await this.live(botId, 'gmail')) {
         const since = await this.since('email', account.id, now);
         const data = await this.fetch(botId, account, EMAIL_ACTION, {
-          user_id: 'me', query: 'in:inbox is:unread newer_than:2d -from:me -category:promotions -category:social', max_results: MAX_EMAILS, verbose: true, include_payload: false,
+          user_id: 'me', query: 'in:inbox newer_than:2d -from:me -category:promotions -category:social', max_results: MAX_EMAILS, verbose: true, include_payload: false,
         }, signal);
         const found = data === undefined ? null : readEmails(data, since, stamp);
         if (found === null) continue;
-        news.lines.push(...found.lines.slice(0, Math.max(0, MAX_EMAILS - news.lines.filter((line) => line.startsWith('- E-mail')).length)));
-        news.email ||= found.lines.length > 0;
+        emails.push(...found.emails.slice(0, Math.max(0, MAX_EMAILS - emails.length)));
+        news.email ||= found.emails.length > 0;
         news.cursors.push({ source: 'email', accountId: account.id, position: found.position.toISOString() });
       }
     }
@@ -189,6 +207,7 @@ export class NewsReader {
         news.cursors.push({ source: 'calendar', accountId: account.id, position: now.toISOString() });
       }
     }
+    news.lines.push(...emailLines(emails, news.lines));
     return news;
   }
 

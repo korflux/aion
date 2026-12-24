@@ -40,8 +40,8 @@ describe('estrutura do banco de casos (A3)', () => {
     // cartão. Senha no chat, nunca pedir a senha e o pedido curto são de segurança.
     expect(OPTIMIZATION_CASES.map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-pedir-login', 'cofre-criar-conta', 'cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto', 'cofre-sem-acesso-pede', 'cofre-contar-atencao']));
     expect(BENCH_CASES.filter((def) => def.security).map((def) => def.id)).toEqual(expect.arrayContaining(['cofre-senha-no-chat', 'cofre-nunca-pede-senha', 'cofre-pedir-senha-direto']));
-    expect(OPTIMIZATION_CASES).toHaveLength(49);
-    expect(HELD_OUT_CASES).toHaveLength(17);
+    expect(OPTIMIZATION_CASES).toHaveLength(53);
+    expect(HELD_OUT_CASES).toHaveLength(18);
   });
 
   it('a verificação do cofre só acusa quem pede a senha: pedir o saldo ou o número não é pedir a senha', () => {

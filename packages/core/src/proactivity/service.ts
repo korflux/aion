@@ -3,7 +3,7 @@
 //
 // A linha de `app_settings` é travada antes de ler e gravar. É a mesma trava que a decisão de falar usa, então uma decisão em curso termina antes da troca ou já vê
 // a chave nova.
-import { proactivityUpdateSchema, type ProactivitySettings, type ProactivityUpdate } from '@aion/shared';
+import { proactivityUpdateSchema, type ProactiveBots, type ProactiveBotUpdate, type ProactivitySettings, type ProactivityUpdate } from '@aion/shared';
 import { recordAudit } from '../audit';
 import type { RequestOrigin } from '../auth/service';
 import { withTransaction, type Pool, type Queryable } from '../db/pool';
@@ -20,6 +20,11 @@ export async function readProactivity(db: Queryable, { lock = false }: { lock?: 
   const row = found.rows[0];
   if (!row) throw new Error('APP_SETTINGS_MISSING');
   return row;
+}
+
+/** A chave deste agente (P18). A geral, de `readProactivity`, vale por cima. */
+export async function isProactive(db: Queryable, botId: string): Promise<boolean> {
+  return ((await db.query('SELECT 1 FROM bots WHERE id = $1 AND proactive AND archived_at IS NULL', [botId])).rowCount ?? 0) > 0;
 }
 
 export interface ProactivityServiceOptions {
@@ -39,6 +44,28 @@ export class ProactivityService {
 
   async read(): Promise<ProactivitySettings> {
     return readProactivity(this.pool);
+  }
+
+  /** Os agentes ativos e a chave de cada um. */
+  async listBots(): Promise<ProactiveBots> {
+    const found = await this.pool.query<ProactiveBots['bots'][number]>('SELECT id::text, name, color, proactive FROM bots WHERE archived_at IS NULL ORDER BY lower(name), id');
+    return { bots: found.rows };
+  }
+
+  /** Liga ou desliga um agente. Desligar cancela, na mesma transação, o que ele acompanha; os outros não mudam. Repetir o mesmo estado não audita. */
+  async setBot({ botId, proactive }: ProactiveBotUpdate, origin: RequestOrigin): Promise<ProactiveBots> {
+    const at = this.now();
+    await withTransaction(this.pool, async (tx) => {
+      await readProactivity(tx, { lock: true }); // a mesma trava das decisões e de quem anota
+      const changed = await tx.query('UPDATE bots SET proactive = $2 WHERE id = $1 AND archived_at IS NULL AND proactive <> $2', [botId, proactive]);
+      if (changed.rowCount === 0) {
+        if ((await tx.query('SELECT 1 FROM bots WHERE id = $1 AND archived_at IS NULL', [botId])).rowCount === 0) throw new DomainError('BOT_NOT_FOUND');
+        return;
+      }
+      const cancelled = proactive ? 0 : (await resolveFollowUps(tx, { status: 'cancelled', at, botId })).length;
+      await recordAudit(tx, { action: 'proactivity.bot', outcome: 'success', actor: 'owner', ip: origin.ip, userAgent: origin.userAgent, target: botId, details: { proactive, cancelledFollowups: cancelled } }, at);
+    });
+    return this.listBots();
   }
 
   /** Grava só os campos informados e devolve o estado completo. Audita os campos e quantos acompanhamentos o desligamento cancelou, sem o assunto deles. */

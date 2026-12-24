@@ -344,6 +344,8 @@ const connectedAccountsFor = (key: string | null): readonly FakeConnectedAccount
 
 /** Slug da ação de criar compromisso na agenda no Composio falso. */
 export const CALENDAR_CREATE_EVENT_SLUG = 'GOOGLECALENDAR_CREATE_EVENT';
+export const CALENDAR_LIST_EVENTS_SLUG = 'GOOGLECALENDAR_EVENTS_LIST';
+export const CALENDAR_DELETE_EVENT_SLUG = 'GOOGLECALENDAR_DELETE_EVENT';
 
 /** Slug da ação de criar páginas do Notion no Composio falso. */
 export const NOTION_CREATE_PAGES_SLUG = 'NOTION_MCP_NOTION_CREATE_PAGES';
@@ -484,6 +486,27 @@ function notionCreatePagesProblems(args: Record<string, unknown>): { schema: str
 /** Recusa estruturada do Composio falso: o corpo de erro que o adaptador sabe ler (`message`, `slug`, `request_id`). */
 function composioRefusal(status: number, slug: string, message: string, code = 1000): { status: number; json: unknown } {
   return { status, json: { error: { message, code, slug, status, request_id: 'req_fake' } } };
+}
+
+/**
+ * Listar e excluir compromissos do Google Agenda falso, a partir das chamadas anotadas: o que foi criado e não excluído, na janela pedida, com a marca (`extendedProperties`).
+ * Nulo para as outras ações.
+ */
+function calendarData(slug: string, body: Record<string, unknown>, before: readonly RecordedUpstreamRequest[]): unknown {
+  if (slug === CALENDAR_DELETE_EVENT_SLUG) return {};
+  if (slug !== CALENDAR_LIST_EVENTS_SLUG) return null;
+  const argsOf = (request: { body?: unknown }) => ((request.body as { arguments?: Record<string, unknown> } | undefined)?.arguments ?? {}) as Record<string, unknown>;
+  const window = argsOf({ body });
+  const removed = new Set(before.filter((request) => request.path.endsWith(CALENDAR_DELETE_EVENT_SLUG)).map((request) => argsOf(request).event_id));
+  const items = before.filter((request) => request.path.endsWith(CALENDAR_CREATE_EVENT_SLUG)).flatMap((request, index) => {
+    const args = argsOf(request);
+    const id = `evt_${index + 1}`;
+    const start = `${String(args.start_datetime).slice(0, 16)}:00-03:00`;
+    const at = Date.parse(start);
+    if (removed.has(id) || !(at >= Date.parse(String(window.timeMin)) && at <= Date.parse(String(window.timeMax)))) return [];
+    return [{ id, status: 'confirmed', summary: args.summary, start: { dateTime: start }, extendedProperties: args.extended_properties }];
+  });
+  return { items };
 }
 
 /**
@@ -1550,7 +1573,9 @@ export async function startFakeUpstreams({ port: fixedPort, realisticUsage = fal
         const body = await readJsonBody(request);
         recorded.body = body;
         if (typeof body.connected_account_id === 'string') recorded.connectedAccountId = body.connected_account_id;
-        const outcome = composioExecution(decodeURIComponent(url.pathname.slice(`${COMPOSIO_PREFIX}/tools/execute/`.length)), body, connectedAccountsFor(key));
+        const slug = decodeURIComponent(url.pathname.slice(`${COMPOSIO_PREFIX}/tools/execute/`.length));
+        const agenda = calendarData(slug, body, requests.filter((item) => item !== recorded));
+        const outcome = agenda ? { status: 200, json: { data: agenda, error: null, successful: true, log_id: 'log_ok' } } : composioExecution(slug, body, connectedAccountsFor(key));
         sendJson(response, outcome.status, outcome.json);
       })();
       return;

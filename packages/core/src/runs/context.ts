@@ -129,12 +129,11 @@ export const BOT_PYTHON_CALCULATION_RULE = '- Cálculos (somas, médias, porcent
 
 /**
  * Regra do acompanhamento: entra no "Funcionamento do Aion" SOMENTE quando `follow_up` está no registry (proatividade ligada). O que vale acompanhar segue na descrição da ferramenta; a linha diz só o que o
- * modelo errava com a regra apenas lá, e reescrever a descrição piorou. No Haiku 5.5: compromisso pedido para a agenda 10 de 10 (caso `proativo-usado-agenda`; 12 de 14 sem a linha).
- * ponytail: compromisso que JÁ estava na agenda sem anotação e é contado de novo só é anotado em 3 de 10 (0 de 8 sem a linha, caso `proativo-usado-ja-na-agenda`); se aparecer no uso com compromissos novos,
- * mostrar no bloco `# Dados` o que está anotado, que é decisão do dono.
+ * modelo errava com a regra apenas lá: compromisso pedido para a agenda, ou que já estava nela, ficava sem acompanhamento. No Haiku 5.5, com o assunto em etapas, os casos `proativo-usado-agenda` e
+ * `proativo-usado-ja-na-agenda` deram 4 de 4 cada.
  */
 export const BOT_FOLLOW_UP_RULE =
-  '- Acompanhamentos: quando o usuário citar um compromisso ou promessa que valha retomar, confira se você já o anotou com follow_up; se não, anote antes de responder. Agenda, lembrete e rotina não contam como anotado: eles avisam antes, e o acompanhamento é para você perguntar depois. Se for responder que algo já está na agenda, anote primeiro.';
+  '- Acompanhamentos: quando o usuário citar um compromisso ou promessa que valha retomar, confira se você já o anotou com follow_up; se não, anote antes de responder. Agenda, lembrete e rotina não contam como anotado: o acompanhamento é você ajudar no preparo e perguntar depois. Se for responder que algo já está na agenda, anote primeiro.';
 
 /**
  * "Formatação das respostas": o bloco aprovado na interview (Suposição 25), enxugado na correção do checkpoint 3 da phase 15 (873 para 757 bytes). As duas linhas do topo

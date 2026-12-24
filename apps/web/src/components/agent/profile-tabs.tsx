@@ -21,6 +21,7 @@ import {
   type LibraryItem,
   type MemoryView,
   type RecentActivity,
+  type TopicView,
 } from '@aion/shared';
 import { CalendarClock, Check, ChevronRight, Clock, FileText, Image as ImageIcon, Layers, Paperclip, Plus, Table2, X } from 'lucide-react';
 import Link from 'next/link';
@@ -33,8 +34,9 @@ import { useOwnerTimeZone } from '@/components/settings/settings-provider';
 import { Button, FLOATING_BUTTON_MOBILE } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
-import { formatNextRun, formatRelativeTime, formatTimeInZone, startOfDayInZone } from '@/lib/format';
-import { cancelFollowUp, fetchAgentActivities, fetchApprovalHistory, fetchFollowUps, fetchLibrary, fetchSoulAutolearn } from './agent-api';
+import { formatDayInZone, formatNextRun, formatRelativeTime, formatTimeInZone, startOfDayInZone } from '@/lib/format';
+import { cancelFollowUp, fetchAgentActivities, fetchApprovalHistory, fetchFollowUps, fetchLibrary, fetchSoulAutolearn, fetchTopics } from './agent-api';
+import { TopicSteps } from '@/components/proactivity/topic-steps';
 import { SoulLearnings } from './soul-learnings';
 import { toast } from 'sonner';
 import { useSession } from '@/lib/session-context';
@@ -76,8 +78,8 @@ function LoadState({ load, label }: { load: Load<unknown>; label: string }) {
   return null;
 }
 
-/** Linha de lista do perfil: ícone, título, uma linha de detalhe e, quando leva a outra tela, o link e a seta. */
-function Row({ icon, title, detail, href, end, children }: { icon: ReactNode; title: string; detail?: ReactNode; href?: string; end?: ReactNode; children?: ReactNode }) {
+/** Linha de lista do perfil: ícone, título, uma linha de detalhe e a seta quando leva a outra tela (`href`) ou abre algo aqui (`onOpen`). */
+function Row({ icon, title, detail, href, onOpen, end, children }: { icon: ReactNode; title: string; detail?: ReactNode; href?: string; onOpen?: () => void; end?: ReactNode; children?: ReactNode }) {
   const body = (
     <>
       <span aria-hidden className="mt-0.5 grid size-7 shrink-0 place-items-center rounded-md bg-surface text-muted">
@@ -91,7 +93,7 @@ function Row({ icon, title, detail, href, end, children }: { icon: ReactNode; ti
         {children}
       </span>
       {end}
-      {href ? <ChevronRight aria-hidden className="mt-1.5 size-4 shrink-0 text-muted" strokeWidth={1.5} /> : null}
+      {href || onOpen ? <ChevronRight aria-hidden className="mt-1.5 size-4 shrink-0 text-muted" strokeWidth={1.5} /> : null}
     </>
   );
   const className = 'flex items-start gap-3 rounded-md px-2 py-2';
@@ -101,6 +103,10 @@ function Row({ icon, title, detail, href, end, children }: { icon: ReactNode; ti
         <Link href={href} className={cn(className, 'transition-colors hover:bg-surface-hover')}>
           {body}
         </Link>
+      ) : onOpen ? (
+        <button type="button" onClick={onOpen} className={cn(className, 'w-full text-left transition-colors hover:bg-surface-hover')}>
+          {body}
+        </button>
       ) : (
         <div className={className}>{body}</div>
       )}
@@ -186,13 +192,18 @@ function TasksPane({ bot, runState }: { bot: Bot; runState: BotSummary['runState
   );
 }
 
-/** O que o agente anotou para retomar por conta própria. Relê quando o estado do agente muda (ele anota e volta ao assunto durante o trabalho). */
+/** O que o agente acompanha: um assunto por linha, que abre as etapas, e os acompanhamentos soltos de antes deles. Relê quando o estado do agente muda (ele anota e volta ao assunto durante o trabalho). */
 function FollowUps({ bot, runState, timeZone }: { bot: Bot; runState: BotSummary['runState']; timeZone: string }) {
   const { csrfToken } = useSession();
   const fetcher = useCallback(() => fetchFollowUps(bot.id), [bot.id]);
   const { load } = useLoad(fetcher, runState);
   const [changed, setChanged] = useState<{ from: FollowUpList; to: FollowUpList } | null>(null);
   const [busy, setBusy] = useState(false);
+  const fetchCare = useCallback(() => fetchTopics(bot.id), [bot.id]);
+  const { load: care, reload } = useLoad(fetchCare, runState);
+  const topics = care.status === 'ready' ? care.data.items : [];
+  const [openId, setOpenId] = useState<string | null>(null);
+  const open = topics.find((topic) => topic.id === openId);
   // A lista devolvida pelo cancelamento vale até a próxima leitura.
   const items = load.status !== 'ready' ? [] : changed?.from === load.data ? changed.to.items : load.data.items;
 
@@ -214,9 +225,12 @@ function FollowUps({ bot, runState, timeZone }: { bot: Bot; runState: BotSummary
       <SectionTitle>
         <span id="perfil-acompanhando">Acompanhando</span>
       </SectionTitle>
-      <LoadState load={load} label="os acompanhamentos" />
-      {items.length > 0 ? (
+      <LoadState load={care.status === 'ready' ? load : care} label="os acompanhamentos" />
+      {topics.length + items.length > 0 ? (
         <ul className="-mx-2 flex flex-col">
+          {topics.map((topic) => (
+            <Row key={topic.id} icon={<Clock className="size-4" strokeWidth={1.5} />} title={topic.title} detail={nextStepText(topic, timeZone)} onOpen={() => setOpenId(topic.id)} />
+          ))}
           {items.map((item) => (
             <Row
               key={item.id}
@@ -231,12 +245,19 @@ function FollowUps({ bot, runState, timeZone }: { bot: Bot; runState: BotSummary
             />
           ))}
         </ul>
-      ) : load.status === 'ready' ? (
+      ) : load.status === 'ready' && care.status === 'ready' ? (
         <p className="text-sm text-muted">Nada por enquanto.</p>
       ) : null}
       <p className="text-xs text-muted">{bot.name} anota por conta própria quando você conta algo que tem continuação, se a proatividade estiver ligada.</p>
+      {open ? <TopicSteps key={open.id} topic={open} bot={bot} open onOpenChange={(next) => (next ? undefined : setOpenId(null))} onChanged={reload} /> : null}
     </section>
   );
+}
+
+/** "Próxima: segunda, 28/12 · Preparar a mala". */
+function nextStepText(topic: TopicView, timeZone: string): string | undefined {
+  const next = topic.steps.find((step) => step.status === 'pending');
+  return next && `Próxima: ${formatDayInZone(next.dueAt, timeZone).toLowerCase()} · ${next.what}`;
 }
 
 function TodayRow({ bot, item, timeZone }: { bot: Bot; item: RecentActivity; timeZone: string }) {

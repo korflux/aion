@@ -371,6 +371,24 @@ describe('migrations', () => {
     expect(await columns()).toEqual({ n: 6 });
   });
 
+  it('0061 liga os agentes que já existem; o rollback deixa as etapas como acompanhamentos soltos, repete sem erro e reaplica', async () => {
+    const pool = await freshPool();
+    await migrateTestDatabase(pool);
+    const migration = MIGRATIONS.find((candidate) => candidate.id === '0061_proactive_topics')!;
+    const bot = (await pool.query<{ id: string; proactive: boolean }>("INSERT INTO bots (name, name_key, color, created_at, updated_at) VALUES ('Lia', 'lia', '#60A5FA', now(), now()) RETURNING id, proactive")).rows[0]!;
+    expect(bot.proactive).toBe(true);
+    const topic = (await pool.query<{ id: string }>("INSERT INTO proactive_topics (bot_id, title, source) VALUES ($1, 'Viagem', 'conversation') RETURNING id", [bot.id])).rows[0]!.id;
+    await pool.query("INSERT INTO proactive_followups (bot_id, topic_id, subject, due_at) VALUES ($1, $2, 'Mala', now())", [bot.id, topic]);
+    await expect(pool.query("UPDATE proactive_topics SET event_state = 'creating'")).rejects.toThrow(/check constraint/); // compromisso exige horário e conta
+    await pool.query(migration.rollback);
+    await pool.query(migration.rollback);
+    expect((await pool.query('SELECT subject, status FROM proactive_followups')).rows).toEqual([{ subject: 'Mala', status: 'pending' }]);
+    expect((await pool.query("SELECT to_regclass('proactive_topics') AS topics")).rows).toEqual([{ topics: null }]);
+    await pool.query(migration.up);
+    await pool.query(migration.up);
+    expect((await pool.query('SELECT proactive FROM bots')).rows).toEqual([{ proactive: true }]);
+  });
+
   it('todas têm plano de rollback executável que devolve o banco ao vazio, e o up pode rodar de novo depois', async () => {
     const pool = await freshPool();
     await migrateTestDatabase(pool);

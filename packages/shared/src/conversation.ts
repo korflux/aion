@@ -18,7 +18,7 @@ import { objectiveCardSchema } from './objectives';
 import { memoryCardSchema, soulCardSchema } from './memory';
 import { effortLevelSchema, modelIdSchema } from './models';
 import { routineChangeCardSchema, routineConfirmedCardSchema, routineEditedCardSchema, routineMissedCardSchema, routineProposalCardSchema, routineRefusedCardSchema, routineRunCardSchema } from './routines';
-import { followUpCardSchema } from './proactivity';
+import { followUpCardSchema, topicCardSchema } from './proactivity';
 import { vaultAccessRequestCardSchema, vaultDraftCardSchema, vaultItemCardSchema } from './vault';
 
 /** Tamanho máximo de uma mensagem do dono (spec F6). */
@@ -320,6 +320,7 @@ export const systemCardSchema = z.discriminatedUnion('type', [
   vaultDraftCardSchema,
   vaultAccessRequestCardSchema,
   followUpCardSchema,
+  topicCardSchema,
   /** O modelo da execução não chama ferramentas (selo "Sem ferramentas"): ela segue sem as ações do Composio (spec F8). */
   z.object({ type: z.literal('model_without_tools'), model: z.string() }),
 ]);

@@ -7,9 +7,10 @@ import { DomainError } from '../errors';
 import type { ChatRequest } from '../models/chat-protocols';
 import { ORIGIN, createRunsWorld, waitFor, type RunsWorld } from '../runs/test-support';
 import { DECISION_MAX_CHARS, decisionTurns, parseDecision } from './decision-prompt';
-import { ProactivityLoop, inQuietHours } from './decisions';
+import { ProactivityLoop } from './decisions';
 import { ProactivityFeedbackService } from './feedback';
 import { FollowUpService } from './followups';
+import { inQuietHours } from './quiet-hours';
 import { ProactivityService } from './service';
 
 let world: RunsWorld;
@@ -119,6 +120,9 @@ describe('não chama o modelo', () => {
     await quiet(() => settings('proactivity_enabled = false'));
     await quiet(() => settings('proactivity_enabled = NULL'));
   });
+  it('com a chave do agente desligada', async () => {
+    await quiet(() => world.pool.query('UPDATE bots SET proactive = false WHERE id = $1', [bot.id]));
+  });
   it('no silêncio, e volta a decidir de manhã', async () => {
     const id = await quiet(async () => { clock = new Date('2026-12-22T02:00:00Z'); });
     clock = new Date('2026-12-22T11:00:00Z');
@@ -174,6 +178,7 @@ describe('corrida e falha', () => {
     const changes: (() => Promise<unknown>)[] = [
       () => world.send(bot, 'cheguei'),
       () => new ProactivityService({ pool: world.pool, now: () => clock }).update({ enabled: false }, ORIGIN),
+      () => new ProactivityService({ pool: world.pool, now: () => clock }).setBot({ botId: bot.id, proactive: false }, ORIGIN),
       async () => world.pool.query("UPDATE proactive_followups SET status = 'cancelled', resolved_at = now() WHERE status = 'pending'"),
     ];
     for (const change of changes) {
@@ -268,36 +273,30 @@ describe('"Menos mensagens assim" e últimas decisões', () => {
   });
 });
 
-describe('anotar e cancelar', () => {
-  it('anota uma vez com a linha na conversa; cancelar muda a linha; outro agente não alcança', async () => {
+describe('acompanhamento solto e ferramentas', () => {
+  it('o acompanhamento solto de antes dos assuntos segue na lista e só o próprio agente o cancela', async () => {
     const service = new FollowUpService({ pool: world.pool, now: () => clock });
-    const runId = await world.send(bot, 'Tenho consulta quinta');
-    const conversationId = await world.conversations.conversationIdOf(bot.id);
-    const input = { botId: bot.id, conversationId, runId, subject: 'Depois da consulta', dueAt: minutes(600) };
-    const first = await service.note(input);
-    expect(await service.note(input)).toEqual({ followUp: first.followUp, created: false });
-    expect(await service.list(bot.id)).toEqual([first.followUp]);
-    const card = async () => (await world.timeline(bot)).filter((item) => item.data.type === 'follow_up_noted').map((item) => item.data.status);
-    expect(await card()).toEqual(['pending']);
+    const id = await followUp(600);
+    expect(await service.list(bot.id)).toMatchObject([{ id, subject: 'Depois da consulta' }]);
     const other = await world.createBot();
-    const refused = await service.cancel(other.id, first.followUp.id, ORIGIN).catch((error: unknown) => (error instanceof DomainError ? error.code : error));
-    expect([refused, await service.cancelAsBot(other.id, first.followUp.id)]).toEqual(['FOLLOW_UP_NOT_FOUND', false]);
-    await service.cancel(bot.id, first.followUp.id, ORIGIN);
-    await service.cancel(bot.id, first.followUp.id, ORIGIN);
-    expect([await card(), await service.list(bot.id)]).toEqual([['cancelled'], []]);
-    await settings('proactivity_enabled = false');
-    expect(await service.note(input).catch((error: unknown) => (error instanceof DomainError ? error.code : error))).toBe('PROACTIVITY_DISABLED');
+    const refused = await service.cancel(other.id, id, ORIGIN).catch((error: unknown) => (error instanceof DomainError ? error.code : error));
+    expect([refused, await service.cancelAsBot(other.id, id)]).toEqual(['FOLLOW_UP_NOT_FOUND', false]);
+    await service.cancel(bot.id, id, ORIGIN);
+    await service.cancel(bot.id, id, ORIGIN);
+    expect([await statusOf(id), await service.list(bot.id)]).toEqual(['cancelled', []]);
   });
 
   it('o agente só recebe as ferramentas com a proatividade ligada', async () => {
     world.engine.start();
-    for (const [enabled, present] of [[false, false], [true, true]] as const) {
+    for (const [enabled, own, present] of [[false, true, false], [true, true, true], [true, false, false]] as const) {
       await settings(`proactivity_enabled = ${enabled}`);
-      const run = await world.send(bot, `ligada=${enabled}`);
+      await world.pool.query('UPDATE bots SET proactive = $2 WHERE id = $1', [bot.id, own]);
+      const text = `ligada=${enabled}, agente=${own}`;
+      const run = await world.send(bot, text);
       await waitFor('fim', async () => (await world.runRow(run)).status === 'completed');
       // Pelo texto desta mensagem, e não pelo último pedido: a execução que o teste anterior deixou em curso, de outro agente, pode chegar depois.
-      const own = world.conversationRequests().map((request) => JSON.stringify(request.body)).filter((body) => body.includes(`ligada=${enabled}`)).at(-1)!;
-      expect(own.includes('ferramentas/acompanhamentos')).toBe(present);
+      const request = world.conversationRequests().map((item) => JSON.stringify(item.body)).filter((body) => body.includes(text)).at(-1)!;
+      expect(request.includes('ferramentas/acompanhamentos')).toBe(present);
     }
   });
 });

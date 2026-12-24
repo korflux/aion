@@ -317,6 +317,26 @@ describe('proatividade em /api/settings/proactivity', () => {
     expect(audit.rows).toEqual([{ target: id, details: { botId } }]);
   });
 
+  it('assuntos e chave por agente: sessão na leitura, Origin e CSRF na gravação, corpo estrito e assunto de outro agente é 404', async () => {
+    const botId = json<{ id: string }>(await call('POST', { color: '#60A5FA' }, {}, '/api/bots')).id;
+    const topic = (await api.pool.query<{ id: string }>("INSERT INTO proactive_topics (bot_id, title, source) VALUES ($1, 'Viagem para Londrina', 'conversation') RETURNING id", [botId])).rows[0]!.id;
+    await api.pool.query("INSERT INTO proactive_followups (bot_id, topic_id, subject, due_at) VALUES ($1, $2, 'Preparar a mala', now() + interval '1 day')", [botId, topic]);
+    const list = `/api/bots/${botId}/topics`;
+    expect((await api.app.inject({ method: 'GET', url: list })).statusCode).toBe(401);
+    expect(json(await call('GET', undefined, {}, list))).toMatchObject({ items: [{ id: topic, title: 'Viagem para Londrina', calendar: 'none', steps: [{ what: 'Preparar a mala', status: 'pending' }] }] });
+    expect(json(await call('GET', undefined, {}, `/api/bots/${botId}/follow-ups`))).toEqual({ items: [] });
+    expect((await call('POST', undefined, { 'x-csrf-token': '' }, `${list}/${topic}/cancel`)).statusCode).toBe(403);
+    expect((await call('POST', undefined, {}, `/api/bots/00000000-0000-4000-8000-000000000000/topics/${topic}/cancel`)).statusCode).toBe(404);
+
+    const bots = '/api/proactivity/bots';
+    expect((await api.app.inject({ method: 'GET', url: bots })).statusCode).toBe(401);
+    expect((await call('PUT', { botId, proactive: false }, { 'x-csrf-token': '' }, bots)).statusCode).toBe(403);
+    expect((await call('PUT', { botId, proactive: false, extra: 1 }, {}, bots)).statusCode).toBe(422);
+    const off = json<{ bots: { id: string; proactive: boolean }[] }>(await call('PUT', { botId, proactive: false }, {}, bots));
+    expect(off.bots.find((item) => item.id === botId)).toMatchObject({ proactive: false });
+    expect(json(await call('GET', undefined, {}, list))).toEqual({ items: [] });
+  });
+
   it('últimas decisões e "Menos mensagens assim": sessão na leitura, Origin e CSRF na gravação, corpo estrito e mensagem de outro agente é 404', async () => {
     const botId = json<{ id: string }>(await call('POST', { color: '#60A5FA' }, {}, '/api/bots')).id;
     const made = await api.pool.query<{ id: string }>(

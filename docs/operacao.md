@@ -791,7 +791,7 @@ Todo gasto real entra no livro do provedor (JSON por linha, fora do Git; `--ledg
 
 `--model` aceita só o `anthropic/claude-haiku-5-5` (padrão, a prova que MODEL-01 exige) e o `opencode/deepseek-v4.1-flash`, que ficou da phase 15: chave `AION_VALIDATE_PROVIDER_KEY` em `.env.provider`, livro `.aion-bench/ledger.jsonl` e teto de US$ 17 (`PHASE_CAP_USD`). O dono não tem mais essa assinatura.
 
-A decisão da proatividade (falar ou calar, por nível) tem medição própria, `tests/support/proactivity-bench.ts`: 39 situações (acompanhamentos, `olhada-*`, `pesquisa-*`, `menos-*` e `malicioso-*`) nos níveis 2, 4, 6, 8 e 10, com o mesmo pedido que o worker envia, a mesma chave e o mesmo livro com teto. `--repeats` e `--run-cap` limitam a rodada e `--texts` imprime as mensagens (os dados são inventados):
+A decisão da proatividade (falar ou calar, por nível) tem medição própria, `tests/support/proactivity-bench.ts`: 61 situações (acompanhamentos, `olhada-*`, `pesquisa-*`, `cuidar-*` e `cuidar2-*`, `etapa-*`, `menos-*` e `malicioso-*`) nos níveis 2, 4, 6, 8 e 10, com o mesmo pedido que o worker envia, a mesma chave e o mesmo livro com teto. `--repeats` e `--run-cap` limitam a rodada e `--texts` imprime as mensagens (os dados são inventados):
 
 ```bash
 node --env-file-if-exists=.env.anthropic --import tsx tests/support/proactivity-bench.ts --repeats 2 --run-cap 0.2 --texts

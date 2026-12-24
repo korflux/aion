@@ -44,6 +44,7 @@ import { docTools } from './doc-tools';
 import { createRunPythonTool } from './run-python';
 import type { ToolHandler } from './tools';
 import { tableTools } from './table-tools';
+import { TopicCalendar } from '../proactivity/calendar';
 import { FollowUpToolSource } from './follow-up-tools';
 import { VaultToolSource } from './vault-tools';
 import { WebToolSource } from './web-tools';
@@ -137,7 +138,7 @@ export class RunEngine {
           }
         : {}),
       ...(webSearch ? { web: new WebToolSource({ pool, credentials, parallel: webSearch, logger }) } : {}),
-      followUps: new FollowUpToolSource({ pool, now }),
+      followUps: new FollowUpToolSource({ pool, now, ...(connector ? { calendar: new TopicCalendar({ pool, credentials, connector, logger, now }) } : {}) }),
       // O agente só lê metadados e grava rascunhos: nenhuma dessas leituras pede a DEK nem confere vazamento, por isso o serviço de itens recebe um conferidor que nunca é chamado.
       ...(vault
         ? {

@@ -27,6 +27,7 @@ import {
   PythonSandboxClient,
   RoutineService,
   SettingsService,
+  TopicCalendar,
   VaultService,
   VaultAgentService,
   VaultItemService,
@@ -140,6 +141,7 @@ export async function createApi(env: Env, { logDestination, sse }: CreateApiOpti
       settings,
       vault,
       vaultItems,
+      topicCalendar: new TopicCalendar({ pool, credentials, connector, logger }),
       vaultAgent,
       // Python (phase 4, F11): a API só confere a saúde do sandbox para Configurações → Python; quem executa é o worker.
       python: config.sandbox ? new PythonSandboxClient({ url: config.sandbox.url, token: config.sandbox.token, logger }) : null,

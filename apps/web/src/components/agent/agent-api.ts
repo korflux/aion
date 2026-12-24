@@ -1,7 +1,7 @@
 // Chamadas da web à API do perfil do agente (plano "agentes com perfil", passos 4 e 5). Único lugar que conhece estes caminhos: a Biblioteca do agente, o histórico
 // das aprovações dele, o recorte das atividades por agente e a chave do aprendizado automático da Alma (A2). A Alma e a memória usam `memory-api.ts`, e responder
 // uma aprovação usa `approvals-api.ts`, que já são a fonte desses caminhos.
-import type { ActivitiesPage, ApprovalHistoryPage, FollowUpList, LibraryPage, SoulAutolearn } from '@aion/shared';
+import type { ActivitiesPage, ApprovalHistoryPage, FollowUpList, LibraryPage, SoulAutolearn, TopicList } from '@aion/shared';
 import { apiFetch } from '@/lib/api-client';
 
 /** Atividades de um agente: as pendências e as execuções (a primeira página). `since` recorta as duas a partir do instante (o feed "Hoje", A8). */
@@ -21,10 +21,17 @@ export const fetchApprovalHistory = (botId: string, cursor: string | null): Prom
 /** A primeira página da Biblioteca do agente: docs, tabelas e arquivos, do mais recente para o mais antigo. */
 export const fetchLibrary = (botId: string): Promise<LibraryPage> => apiFetch<LibraryPage>(`/api/bots/${botId}/library`);
 
-/** O que o agente está acompanhando: os pendentes, do mais próximo ao mais distante. */
+/** Os assuntos em andamento do agente, pela próxima etapa. */
+export const fetchTopics = (botId: string): Promise<TopicList> => apiFetch<TopicList>(`/api/bots/${botId}/topics`);
+
+/** Desfazer ou "Parar de cuidar" (repetir não falha); devolve os que restam. */
+export const cancelTopic = (botId: string, topicId: string, csrfToken: string): Promise<TopicList> =>
+  apiFetch<TopicList>(`/api/bots/${botId}/topics/${topicId}/cancel`, { method: 'POST', csrfToken });
+
+/** Os acompanhamentos soltos (de antes dos assuntos): os pendentes, do mais próximo ao mais distante. */
 export const fetchFollowUps = (botId: string): Promise<FollowUpList> => apiFetch<FollowUpList>(`/api/bots/${botId}/follow-ups`);
 
-/** Cancela um acompanhamento (repetir não falha) e devolve os que restam. */
+/** Cancela um acompanhamento solto ou tira uma etapa de um assunto (repetir não falha); devolve os soltos que restam. */
 export const cancelFollowUp = (botId: string, followUpId: string, csrfToken: string): Promise<FollowUpList> =>
   apiFetch<FollowUpList>(`/api/bots/${botId}/follow-ups/${followUpId}/cancel`, { method: 'POST', csrfToken });
 

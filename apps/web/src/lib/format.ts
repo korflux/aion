@@ -74,6 +74,14 @@ export function formatNextRun(iso: string, timeZone: string, now: Date = new Dat
   return `${day}/${month} ${time}`;
 }
 
+/** O dia por extenso curto ("Quarta, 30/12"), no fuso dado. */
+export function formatDayInZone(iso: string, timeZone: string): string {
+  const target = new Date(iso);
+  const weekday = new Intl.DateTimeFormat('pt-BR', { timeZone, weekday: 'long' }).format(target).replace('-feira', '');
+  const [, month, day] = dayKeyInZone(target, timeZone).split('-');
+  return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${day}/${month}`;
+}
+
 /** Instante passado em poucas palavras ("Hoje, 14:20", "Ontem, 09:40", "05/10, 07:00"), no fuso dado. */
 export function formatPastInZone(iso: string, timeZone: string, now: Date = new Date()): string {
   const target = new Date(iso);
