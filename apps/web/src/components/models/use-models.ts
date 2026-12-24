@@ -58,8 +58,8 @@ export function useModels(enabled: boolean, source: 'catalog' | 'profiles' = 'ca
 export function useModelEntry(model: string | null): ModelEntry | null {
   // A leitura guarda de QUAL modelo ela é: a entrada de um modelo antigo nunca vale para o novo enquanto a releitura não chega.
   const [loaded, setLoaded] = useState<{ model: string; entry: ModelEntry | null } | null>(null);
-  // Relê a cada troca de modelo: o perfil do modelo recém-escolhido (testado no momento da escolha) não estava na leitura anterior. Várias barras de resposta montadas juntas
-  // compartilham a mesma requisição em voo (`fetchModelProfiles`), então a conversa faz uma leitura só.
+  // Relê a cada troca de modelo: o perfil do modelo recém-escolhido (testado no momento da escolha) não estava na leitura anterior. Vários gatilhos montados juntos
+  // compartilham a mesma requisição em voo (`fetchModelProfiles`), então a tela faz uma leitura só.
   useEffect(() => {
     if (model === null) return;
     let cancelled = false;

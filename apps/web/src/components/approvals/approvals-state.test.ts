@@ -2,7 +2,6 @@
 // tempo restante exibido no cartão e o número do badge.
 import type { ActionRuleView } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
-import { describeWork } from '../conversation/timeline';
 import { badgeText, filterActions, formatExpiry, groupByApp } from './approvals-state';
 
 const action = (slug: string, label: string, appSlug: string, appName: string): ActionRuleView => ({
@@ -60,30 +59,5 @@ describe('tempo restante e badge', () => {
     expect([0, -1].map(badgeText)).toEqual([null, null]);
     expect([1, 3, 9].map(badgeText)).toEqual(['1', '3', '9']);
     expect([10, 99].map(badgeText)).toEqual(['9+', '9+']);
-  });
-});
-
-describe('resumo de atividades com aprovação pendente', () => {
-  const activity = (id: string, status: 'running' | 'completed', awaitingApproval: boolean) => ({
-    id,
-    runId: '1',
-    createdAt: '2026-10-01T12:00:00.000Z',
-    kind: 'activity' as const,
-    status,
-    step: 1,
-    tool: 'GMAIL_SEND_EMAIL',
-    label: 'Send Email · Gmail',
-    arguments: '{}',
-    result: null,
-    detail: null,
-    awaitingApproval,
-  });
-
-  const lineOf = (...activities: ReturnType<typeof activity>[]) => ({ activities, startedAt: '2026-10-01T12:00:00.000Z', endedAt: '2026-10-01T12:00:09.000Z' });
-
-  it('a linha de trabalho com uma ação esperando o dono diz "Aguardando aprovação" em vez de "Executando"', () => {
-    expect(describeWork(lineOf(activity('1', 'completed', false), activity('2', 'running', true)), true)).toBe('Aguardando aprovação');
-    expect(describeWork(lineOf(activity('1', 'running', false)), true)).toBe('Executando 1 ação');
-    expect(describeWork(lineOf(activity('1', 'completed', false)), false)).toBe('Trabalhou por 9 s · 1 ação');
   });
 });

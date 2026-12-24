@@ -1,8 +1,6 @@
-// Prova da Faísca na conversa (phase 5, A1 e A2; F1 e F7): o HTML que a `Thread` renderiza no servidor em cada situação do design, para o bot (Faísca na cor dele) e para o Chat
-// geral (Faísca em `--faisca`, a cor do Aion). Conversa vazia (Faísca de 112 px com a entrada e sem olhar no HTML do servidor), ausência do indicador "Trabalhando…" na lista (a linha da Faísca é a `WorkingLine`, fora dela),
-// respostas sem balão nem Faísca ao lado (phase 18), cada cartão com o estado certo (aprovação pendente aguardando, falha, limite e rotina
-// com desfecho em erro ou concluído, parados) e os demais cartões com o ícone da legenda. Renderização no servidor, sem DOM; o movimento, o olhar acompanhando o cursor e o
-// visual no navegador real são do E2E.
+// Prova do HTML que a `Thread` renderiza no servidor em cada situação do desenho: a conversa vazia, a caixa de cada resposta (cabeçalho, ações fechadas, textos à vista e "O que mudou"),
+// a bolha do dono, as molduras fortes (aprovação pendente, falha e limite, únicas com Faísca grande), os cartões neutros, as linhas soltas e o painel do artefato. O que entra em cada
+// caixa é provado em `timeline.test.ts`. Renderização no servidor, sem DOM; o movimento, o clique e o visual no navegador real são do E2E.
 import type { ApprovalCard, ArtifactRef, Bot, CardView, ComplementView, ConversationAttachment, MessageView, RunView, SystemCard } from '@aion/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -12,10 +10,12 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { SessionProvider } from '@/lib/session-context';
 import type { ConversationState } from './conversation-state';
 import { Thread } from './thread';
-import { artifactsOf, buildBlocks, generatedFilesOf } from './timeline';
 
 // O cartão de proposta de rotina usa o roteador do Next, que só existe montado no app.
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
+
+vi.mock('@/components/settings/settings-provider', () => ({ useOwnerTimeZone: () => 'America/Sao_Paulo' }));
+vi.mock('@/components/settings/use-settings-href', () => ({ useSettingsHref: () => (section: string) => `/?config=${section}` }));
 
 // Os perfis de modelo só chegam montados (efeito); aqui a entrada do modelo da Anthropic vem pronta, com o `display_name` que o seletor mostra, e o resto segue sem perfil.
 vi.mock('@/components/models/use-models', async (importOriginal) => ({
@@ -116,8 +116,10 @@ const LEGEND_ICON = /<p class="mb-1 flex items-center gap-1\.5 text-xs font-medi
 /** A legenda da linha discreta (`SystemLine`, phase 18): o ícone de 16 px e o título, sem a moldura do cartão. */
 const LINE_ICON = /<section aria-label="[^"]*" class="w-full text-sm text-muted"><div class="flex[^"]*"><p class="flex min-w-0 items-center gap-2 text-sm[^"]*"><svg[^>]*class="lucide /;
 
-/** Moldura do cartão neutro (phase 18): a borda fina e o fundo de superfície, que nenhuma linha leva. */
-const CARD_FRAME = /rounded-md border border-line bg-surface/;
+/** Moldura do cartão neutro: a borda fina e o fundo de superfície, que nenhuma linha leva. */
+const CARD_FRAME = /rounded-lg border border-line bg-surface/;
+/** Moldura forte do que espera o dono ou parou o trabalho (C8). */
+const NEED_FRAME = /border-\[1\.5px\][^"]*border-(warning|danger)/;
 
 /** O cartão (`<section aria-label>`) pelo nome acessível, do começo da seção ao fim dela. */
 function cardHtml(html: string, label: string): string {
@@ -179,14 +181,14 @@ describe('cartões da conversa', () => {
     // Pendente com conta: o nome que o dono deu à conta, na legenda da ação.
     const pendingCard = cardHtml(render(BOT, { items: [cardMessage(approval('pending', 'Pessoal'))] }), 'Aprovação pendente');
     expect(pendingCard).toContain('Send Email · Gmail');
-    expect(pendingCard).toContain('Conta: Pessoal');
+    expect(pendingCard).toMatch(/>Conta<\/dt><dd[^>]*>Pessoal</);
     // Sem nome dado pelo dono, o servidor manda o rótulo automático pronto e a tela só o mostra.
-    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending', 'Gmail · ca_…1a2b'))] }), 'Aprovação pendente')).toContain('Conta: Gmail · ca_…1a2b');
+    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending', 'Gmail · ca_…1a2b'))] }), 'Aprovação pendente')).toMatch(/>Conta<\/dt><dd[^>]*>Gmail · ca_…1a2b</);
     // Respondido: a linha colapsada também diz em qual conta a ação foi decidida.
     expect(cardHtml(render(BOT, { items: [cardMessage(approval('approved', 'Profissional'))] }), 'Aprovação')).toContain('Conta: Profissional');
-    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending', 'Pessoal'))] }), 'Aprovação pendente')).toContain('Conta: Pessoal');
+    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending', 'Pessoal'))] }), 'Aprovação pendente')).toMatch(/>Conta<\/dt><dd[^>]*>Pessoal</);
     // Cartão gravado antes da phase (e ação sem conta, como as categorias de tabelas): nenhuma linha de conta.
-    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending'))] }), 'Aprovação pendente')).not.toContain('Conta:');
+    expect(cardHtml(render(BOT, { items: [cardMessage(approval('pending'))] }), 'Aprovação pendente')).not.toContain('>Conta<');
     expect(cardHtml(render(BOT, { items: [cardMessage(approval('approved'))] }), 'Aprovação')).not.toContain('Conta:');
   });
 
@@ -218,11 +220,11 @@ describe('cartões da conversa', () => {
     expect(pendingTable).toContain('Tabela: Tarefas');
     expect(pendingTable).toContain('3 registro(s) afetado(s). Esta ação não pode ser desfeita.');
     expect(pendingTable).not.toContain('Doc:');
-    expect(cardHtml(render(BOT, { items: [cardMessage(impactCard('approved', tableAction, tableImpact))] }), 'Aprovação')).toContain('Tarefas · 3 registro(s) afetado(s)');
+    expect(cardHtml(render(BOT, { items: [cardMessage(impactCard('approved', tableAction, tableImpact))] }), 'Aprovação')).toContain('Tarefas, 3 registro(s)');
 
-    // Cartão de doc gravado sem impacto: cai no cartão genérico (a categoria e os parâmetros), sem inventar título.
+    // Cartão de doc gravado sem impacto: cai no cartão genérico (a ação e os parâmetros), sem inventar título.
     const legacy = cardHtml(render(BOT, { items: [cardMessage(impactCard('pending', docAction, undefined))] }), 'Aprovação pendente');
-    expect(legacy).toContain('aion_doc_delete');
+    expect(legacy).toContain('Excluir doc');
     expect(legacy).not.toContain('Doc:');
   });
 
@@ -232,25 +234,25 @@ describe('cartões da conversa', () => {
     const failed = cardHtml(render(BOT, { items: [cardMessage({ type: 'run_failed', code: 'RUN_FAILED' }, 'O provedor falhou.')] }), 'A execução falhou');
     expect(failed).not.toContain('lucide-triangle-alert');
     expect(failed).toContain('O provedor falhou.');
+    expect(failed).toContain('Não consegui terminar');
+    expect(failed).toMatch(NEED_FRAME);
   });
 
-  it('rotina: falhou, limite e expirou são cartão com a Faísca de erro, parada; concluída, iniciada e interrompida são linha com o ícone, sem Faísca nem moldura (A12 e A14)', () => {
+  it('tarefa: falhou, limite e expirou ficam na moldura forte, com a Faísca de erro parada; a que não deixou nada é linha, sem Faísca nem moldura', () => {
     for (const state of ['failed', 'limit_reached', 'expired'] as const) {
       expect(faiscasOf(routineRun(state)), state).toEqual([parada('error')]);
-      expect(render(BOT, { items: [cardMessage(routineRun(state))] }), state).toMatch(CARD_FRAME);
+      expect(render(BOT, { items: [cardMessage(routineRun(state))] }), state).toMatch(NEED_FRAME);
     }
     for (const state of ['completed', 'running', 'interrupted'] as const) {
       const html = render(BOT, { items: [cardMessage(routineRun(state))] });
       expect(faiscas(html), state).toEqual([]);
-      expect(html, state).toContain('lucide-calendar-clock');
       expect(html, state).toMatch(LINE_ICON);
-      expect(html, state).not.toMatch(CARD_FRAME);
+      expect(html, state).not.toMatch(NEED_FRAME);
     }
   });
 
-  it('cartões que pedem o dono (aprovação respondida, proposta e alteração de rotina) ficam emoldurados, neutros e sem Faísca; os informativos viram linha sem moldura (A12 e A14)', () => {
+  it('cartões que pedem o dono (proposta e alteração de rotina) ficam emoldurados, neutros e sem Faísca; os informativos viram linha sem moldura (A12 e A14)', () => {
     const framed: SystemCard[] = [
-      approval('approved'),
       { type: 'routine_proposal', proposal: { ...SCHEDULE, name: 'Resumo', instruction: 'Resuma o dia.' }, summary: 'Todo dia às 07:00', nextRuns: [], status: 'pending', routineId: null },
       { type: 'routine_change', routineId: null, routineName: 'Resumo', change: { action: 'pause' }, status: 'pending' },
     ];
@@ -264,7 +266,6 @@ describe('cartões da conversa', () => {
     const lines: SystemCard[] = [
       { type: 'run_interrupted', steps: [], maybeCompleted: [] },
       { type: 'model_without_tools', model: 'opencode/glm-5.1' },
-      { type: 'memory_updated', version: 2, previousVersion: 1, status: 'applied', added: 1, removed: 0, size: 100, limit: 8000, preview: [] },
       { type: 'routine_missed', routineId: null, routineName: 'Relatório do dia', scheduledFor: NOW },
       { type: 'routine_refused', routineId: null, routineName: 'Resumo', action: 'create' },
       { type: 'routine_edited', routineId: null, routineName: 'Resumo' },
@@ -283,10 +284,12 @@ describe('cartões da conversa', () => {
     expect(html).toContain('Na fila');
   });
 
-  it('rotina concluída sem aviso: a linha diz que não avisou e o motivo (QUIET-01)', () => {
-    const html = render(BOT, { items: [cardMessage({ ...routineRun('completed'), quietReason: 'nenhum e-mail urgente' } as SystemCard)] });
-    expect(html).toContain('concluída sem aviso');
-    expect(html).toContain('Motivo: nenhum e-mail urgente');
+  it('tarefa concluída sem aviso: uma linha com a contagem, e o motivo só ao abrir (QUIET-01)', () => {
+    const quiet = (): MessageView => ({ ...cardMessage({ ...routineRun('completed'), quietReason: 'nenhum e-mail urgente' } as SystemCard), runId: id() });
+    expect(render(BOT, { items: [quiet()] })).toMatch(/aria-expanded="false"[^>]*>1 verificação sem novidade</);
+    const html = render(BOT, { items: [quiet(), quiet()] });
+    expect(html).toContain('2 verificações sem novidade');
+    expect(html).not.toContain('nenhum e-mail urgente');
   });
 
   it('orçamento de movimento: numa conversa com todos os cartões, só a aprovação pendente se mexe (a Faísca que trabalha é a da linha fixa, fora da lista)', () => {
@@ -311,124 +314,76 @@ describe('cartões da conversa', () => {
 /** Resposta do bot (texto concluído). */
 const answerMessage = (content: string): MessageView => ({ id: id(), runId: null, createdAt: NOW, kind: 'text', role: 'assistant', status: 'done', content });
 
-describe('resposta do bot sem balão nem Faísca ao lado (phase 18, UI-07; A4 e A5)', () => {
-  /** A resposta renderizada: o elemento `message-<id>` que guarda o texto, do começo dele até o fim do markdown. */
-  const answerOf = (html: string): string => {
-    const start = html.search(/<div id="message-\d+" class="w-full/);
-    expect(start, 'resposta').toBeGreaterThan(-1);
-    return html.slice(start, html.indexOf('</div>', start));
-  };
+/** As caixas de resposta, cada uma do `<article>` ao fim dele. */
+const boxes = (html: string): string[] => html.match(/<article .*?<\/article>/gs) ?? [];
 
-  it.each([
-    ['o bot', BOT],
-  ] as const)('%s: a resposta é texto direto na coluna, sem borda, sem fundo e sem Faísca, nem coluna de marcador, nem marcador de chat', (_name, bot) => {
-    const html = render(bot, { items: [userMessage(), answerMessage('Um.'), answerMessage('Dois.'), userMessage('De novo'), answerMessage('Três.')] });
-    expect(faiscas(html)).toEqual([]);
-    expect(html).not.toContain('data-bot-marker');
-    expect(html).not.toContain('lucide-message-square');
-    const answer = answerOf(html);
-    expect(answer).toContain('Um.');
-    expect(answer).not.toMatch(/border|bg-panel|bg-surface|rounded-lg|px-4/);
+describe('a resposta numa caixa (UI-07)', () => {
+  const tool = (runId: string): MessageView => ({ id: id(), runId, createdAt: NOW, kind: 'activity', status: 'completed', step: 1, tool: 'table_write', label: 'Gravou', arguments: '{}', result: 'ok', detail: null, awaitingApproval: false });
+
+  it('uma por execução, com a Faísca parada de 28 px, o nome, a hora no fuso do dono e o texto', () => {
+    const html = render(BOT, { items: [userMessage(), { ...answerMessage('Um.'), runId: '50' }, userMessage('De novo'), { ...answerMessage('Dois.'), runId: '51' }] });
+    const found = boxes(html);
+    expect(found).toHaveLength(2);
+    expect(found[0]).toContain('aria-label="Financeiro, 09:00"');
+    expect(found[0]).toContain('rounded-lg border border-line bg-panel');
+    expect(found[0]).toContain('Um.');
+    expect(faiscas(html)).toEqual([0, 1].map(() => expect.objectContaining({ body: BOT_BODY, size: 28, still: true, decorative: true })));
   });
 
-  it('a mensagem do dono continua em balão alinhado à direita (A5)', () => {
-    const html = render(BOT, { items: [userMessage('Minha pergunta'), answerMessage('Resposta.')] });
+  it('as ações ficam atrás de "N ações", fechadas e fora do DOM; sem ferramenta não há botão', () => {
+    const html = render(BOT, { items: [userMessage(), tool('50'), tool('50'), { ...answerMessage('Pronto.'), runId: '50' }] });
+    expect(html).toMatch(/aria-expanded="false"[^>]*>2 ações</);
+    expect(html).not.toContain('Gravou');
+    expect(html).not.toContain('Trabalhou por');
+    expect(render(BOT, { items: [userMessage(), { ...answerMessage('Oi.'), runId: '51' }] })).not.toContain('aria-expanded');
+  });
+
+  it('diz a origem só quando o dono não pediu: a tarefa, a interrompida e o que o agente começou', () => {
+    const fromTask = render(BOT, { items: [{ ...cardMessage(routineRun('completed')), runId: '60' }, { ...answerMessage('Resumo.'), runId: '60' }] });
+    expect(boxes(fromTask)[0]).toContain('Tarefa Relatório do dia');
+    expect(render(BOT, { items: [{ ...cardMessage(routineRun('interrupted')), runId: '60' }, { ...answerMessage('Parcial.'), runId: '60' }] })).toContain('Tarefa Relatório do dia · interrompida');
+    const own = { ...answerMessage('A consulta é amanhã.'), proactive: { origin: 'E-mail de Carlos', email: true } } as MessageView;
+    expect(boxes(render(BOT, { items: [own] }))[0]).toContain('E-mail de Carlos');
+    expect(render(BOT, { items: [userMessage(), { ...answerMessage('Oi.'), runId: '61' }] })).not.toContain('Tarefa ');
+  });
+
+  it('memória e aprovação respondida ficam no pé da caixa, em "O que mudou"', () => {
+    const inRun = (card: SystemCard): MessageView => ({ ...cardMessage(card), runId: '50' });
+    const html = render(BOT, { items: [userMessage(), inRun(approval('approved')), { ...answerMessage('Enviado.'), runId: '50' }, inRun({ type: 'memory_updated', version: 2, previousVersion: 1, status: 'applied', added: 1, removed: 0, size: 100, limit: 8000, preview: [{ kind: 'add', text: '- Reuniões após as 14h' }] })] });
+    const box = boxes(html)[0] ?? '';
+    const foot = box.slice(box.indexOf('aria-label="O que mudou"'));
+    expect(foot).toContain('Lembrou: Reuniões após as 14h');
+    expect(foot).toContain('Você permitiu');
+    expect(html).not.toMatch(CARD_FRAME);
+  });
+
+  it('todo item da execução segue sendo destino de salto, inclusive o guardado', () => {
+    const items = [userMessage(), tool('50'), { ...answerMessage('Pronto.'), runId: '50' }];
+    const html = render(BOT, { items });
+    for (const item of items) expect(html.match(new RegExp(`id="message-${item.id}"`, 'g')), item.id).toHaveLength(1);
+  });
+
+  it('a mensagem do dono é a única bolha, à direita, com a hora; o dia aparece uma vez', () => {
+    const html = render(BOT, { items: [userMessage('Minha pergunta'), userMessage('Outra'), answerMessage('Resposta.')] });
     expect(html).toMatch(/message-group flex flex-col items-end/);
-    expect(html).toMatch(/<div id="message-\d+" class="max-w-\[85%\][^"]*rounded-lg bg-surface[^"]*">Minha pergunta</);
+    expect(html).toMatch(/<div id="message-\d+" class="[^"]*bg-selected[^"]*max-w-\[85%\][^"]*">Minha pergunta</);
+    expect(html).toMatch(/<time[^>]*>09:00<\/time>/);
+    expect(html.match(/data-day=""/g)).toHaveLength(1);
+  });
+
+  it('Copiar e o "⋯" estão em toda resposta; a mensagem do dono só tem Copiar', () => {
+    const html = render(BOT, { items: [userMessage('Primeira'), answerMessage('Um.'), userMessage('Segunda'), answerMessage('Dois.')] });
+    expect(html.match(/aria-label="Copiar"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="Copiar resposta"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="Mais ações da mensagem"/g)).toHaveLength(2);
   });
 });
 
-describe('linha de trabalho na conversa (phase 18, decisão 5 da spec; A10 e A11)', () => {
-  const at = (seconds: number): string => new Date(Date.parse(NOW) + seconds * 1000).toISOString();
-  const tool = (runId: string, seconds: number): MessageView => ({ id: id(), runId, createdAt: at(seconds), kind: 'activity', status: 'completed', step: 1, tool: 'table_write', label: 'Gravou', arguments: '{}', result: 'ok', detail: null, awaitingApproval: false });
-  const owner = (runId: string, seconds: number): MessageView => ({ ...userMessage('Faça'), runId, createdAt: at(seconds) });
-  const answer = (runId: string, seconds: number): MessageView => ({ ...answerMessage('Pronto.'), runId, createdAt: at(seconds) });
-
-  it.each([
-    ['o bot', BOT],
-  ] as const)('%s: a rodada concluída com ferramentas tem UMA linha "Trabalhou por N s · N ações", e a lista de ferramentas fica fechada', (_name, bot) => {
-    const html = render(bot, { items: [owner('50', 0), tool('50', 4), tool('50', 9), answer('50', 12)] });
-    expect(html.match(/Trabalhou por/g)).toHaveLength(1);
-    expect(html).toContain('Trabalhou por 12 s · 2 ações');
-    expect(html).not.toContain('ações executadas');
-    expect(html).not.toContain('Gravou'); // nenhuma ferramenta no DOM antes de abrir a linha
-    expect(faiscas(html).filter((faisca) => faisca.state === 'done')).toHaveLength(1);
-  });
-
-  it('com texto no meio da rodada a linha continua única, e uma ação só diz "1 ação"', () => {
-    const html = render(BOT, { items: [owner('50', 0), tool('50', 2), { ...answerMessage('Achei.'), runId: '50', createdAt: at(3) }, tool('50', 5), answer('50', 8)] });
-    expect(html.match(/Trabalhou por/g)).toHaveLength(1);
-    expect(html).toContain('Trabalhou por 8 s · 2 ações');
-    expect(render(BOT, { items: [owner('51', 0), tool('51', 3), answer('51', 4)] })).toContain('Trabalhou por 4 s · 1 ação');
-  });
-
-  it('a rodada sem ferramenta não tem linha de trabalho', () => {
-    const html = render(BOT, { items: [owner('52', 0), answer('52', 2)] });
-    expect(html).not.toContain('Trabalhou por');
-    expect(html).not.toContain('aria-expanded');
-  });
-
-  it('com a execução aberta a linha diz "Executando" e não tem duração', () => {
-    const html = render(BOT, { items: [owner('53', 0), tool('53', 2)], runs: [{ ...run('running'), id: '53' }] });
-    expect(html).toContain('Executando 1 ação');
-    expect(html).not.toContain('Trabalhou por');
-  });
-});
-
-describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
-  /** Resposta de uma execução, com o modelo que a view traz. */
-  const runAnswer = (content: string, runId: string, model: string | null): MessageView => ({ ...answerMessage(content), runId, model } as MessageView);
-  /** Cada barra renderizada: se está fixa (sempre visível) e o modelo mostrado. */
-  const bars = (html: string) =>
-    [...html.matchAll(/<div data-message-actions=""( data-pinned="")?[^>]*>(.*?)<span role="status"/g)].map((match) => ({
-      pinned: match[1] !== undefined,
-      model: /<span title="([^"]+)"/.exec(match[2] ?? '')?.[1] ?? null,
-    }));
-
-  it('cada mensagem do dono e só a última bolha de cada resposta levam a barra; a última resposta fica fixa e a resposta antiga não mostra modelo', () => {
-    const html = render(BOT, {
-      items: [
-        userMessage('Primeira'),
-        runAnswer('Vou pesquisar.', '900', null), // intermediária da execução antiga: sem barra
-        runAnswer('Resposta antiga.', '900', null),
-        userMessage('Segunda'),
-        runAnswer('Resposta nova.', '901', 'opencode/glm-5.1'),
-      ],
-    });
-    expect(bars(html)).toEqual([
-      { pinned: false, model: null },
-      { pinned: false, model: null },
-      { pinned: false, model: null },
-      { pinned: true, model: 'opencode/glm-5.1' },
-    ]);
-    expect(html.match(/aria-label="Copiar"/g)).toHaveLength(4);
-  });
-});
-describe('nome do modelo no cartão e na barra de resposta (phase 18, registro de 14/11/2026)', () => {
-  it('a barra de resposta mostra o nome completo do modelo (com o display_name da Anthropic), no texto e no title; sem perfil, o id local do OpenCode Go', () => {
-    const html = render(BOT, { items: [userMessage('Oi'), { ...answerMessage('Pronto.'), runId: '900', model: 'anthropic/claude-haiku-5-5' } as MessageView] });
-    expect(html).toContain('title="anthropic/Claude Haiku 5.5"');
-    expect(html).toContain('>anthropic/Claude Haiku 5.5<');
-    expect(html).not.toContain('claude-haiku-5-5');
-    const plain = render(BOT, { items: [userMessage('Oi'), { ...answerMessage('Pronto.'), runId: '900', model: 'opencode/glm-5.1' } as MessageView] });
-    expect(plain).toContain('>opencode/glm-5.1<');
-  });
-
+describe('nome do modelo no aviso (phase 18, registro de 14/11/2026)', () => {
   it('o aviso "Modelo sem ferramentas" diz o nome completo do modelo, não o id da Anthropic', () => {
     const html = cardHtml(render(BOT, { items: [cardMessage({ type: 'model_without_tools', model: 'anthropic/claude-haiku-5-5' })] }), 'Modelo sem ferramentas');
     expect(html).toContain('anthropic/Claude Haiku 5.5');
     expect(html).not.toContain('claude-haiku-5-5');
-  });
-});
-
-describe('barra de ações no celular (phase 18, A16)', () => {
-  /** A classe de cada barra renderizada, na ordem da conversa. */
-  const barClasses = (html: string) => [...html.matchAll(/<div data-message-actions=""[^>]*class="([^"]*)"/g)].map((match) => match[1] ?? '');
-
-  it('só a última resposta mostra a barra no celular; a das respostas antigas some sem reservar espaço e a da mensagem do dono fica', () => {
-    const html = render(BOT, { items: [userMessage('Primeira'), { ...answerMessage('Resposta antiga.'), runId: '900' } as MessageView, userMessage('Segunda'), { ...answerMessage('Resposta nova.'), runId: '901' } as MessageView] });
-    const hidden = barClasses(html).map((className) => className.includes('pointer-coarse:hidden'));
-    expect(hidden).toEqual([false, true, false, false]);
   });
 });
 
@@ -505,9 +460,9 @@ const replyOf = (runId: string, content: string): MessageView => ({ ...answerMes
 
 /** Os cartões de artefato renderizados: o endereço do link, o texto que ele diz (tipo e título; o "Abrir" é só para leitor de tela) e se é o aberto no painel. */
 function artifactCards(html: string) {
-  const lists = [...html.matchAll(/<ul aria-label="Artefatos desta resposta"[^>]*>(.*?)<\/ul>/gs)];
+  const lists = [...html.matchAll(/<ul aria-label="O que mudou"[^>]*>(.*?)<\/ul>/gs)];
   return lists.flatMap((list) =>
-    [...(list[1] ?? '').matchAll(/<li[^>]*><a ([^>]*)>(.*?)<\/a><\/li>/gs)].map((item) => ({
+    [...(list[1] ?? '').matchAll(/<a ([^>]*)>(.*?)<\/a>/gs)].map((item) => ({
       href: /href="([^"]*)"/.exec(item[1] ?? '')?.[1],
       text: (item[2] ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim(),
       current: (item[1] ?? '').includes('aria-current="true"'),
@@ -526,9 +481,9 @@ describe('cartões de artefato na resposta (phase 14, passo 7; A4)', () => {
       { href: artifactHref(TAREFAS), text: 'Abrir Tabela Tarefas', current: false },
     ]);
     // Os cartões ficam sob o texto da resposta, e a referência vem da atividade: nenhum cartão de sistema é desenhado por causa dela.
-    expect(html.indexOf('Pronto.')).toBeLessThan(html.indexOf('Artefatos desta resposta'));
+    expect(html.indexOf('Pronto.')).toBeLessThan(html.indexOf('O que mudou'));
     expect(html).not.toContain('<section aria-label=');
-    // A15: rodada com o dono, 3 ferramentas, resposta e doc criado não tem nenhum cartão emoldurado (só a lista de linhas de artefato).
+    // A15: rodada com o dono, 3 ferramentas, resposta e doc criado não tem nenhum cartão, só a caixa.
     expect(html).not.toMatch(CARD_FRAME);
   });
 
@@ -536,10 +491,10 @@ describe('cartões de artefato na resposta (phase 14, passo 7; A4)', () => {
     const runId = '701';
     const html = render(BOT, { items: [userMessage('Leia'), toolCall(runId, 'doc_read'), toolCall(runId, 'table_query', []), replyOf(runId, 'Li.')] });
     expect(artifactCards(html)).toEqual([]);
-    expect(html).not.toContain('Artefatos desta resposta');
+    expect(html).not.toContain('O que mudou');
   });
 
-  it('execução sem texto (falhou ou foi parada) mostra os cartões sob o último grupo de atividades, para nunca sumirem', () => {
+  it('execução sem texto (falhou ou foi parada) mostra os artefatos na caixa sem texto, para nunca sumirem', () => {
     const runId = '702';
     const html = render(BOT, { items: [userMessage('Crie'), toolCall(runId, 'doc_create', [PLANO])] });
     expect(artifactCards(html).map((card) => card.text)).toEqual(['Abrir Doc Plano']);
@@ -562,10 +517,10 @@ describe('cartões de artefato na resposta (phase 14, passo 7; A4)', () => {
       { href: artifactHref(TAREFAS), text: 'Abrir Tabela Tarefas 2026' },
     ]);
     // O cartão de cada resposta fica sob a bolha dela: o primeiro entre "Feito um." e a mensagem seguinte do dono, o segundo depois de "Feito dois.".
-    const firstList = html.indexOf('Artefatos desta resposta');
+    const firstList = html.indexOf('O que mudou');
     expect(html.indexOf('Feito um.')).toBeLessThan(firstList);
     expect(firstList).toBeLessThan(html.indexOf('Segundo'));
-    expect(html.lastIndexOf('Artefatos desta resposta')).toBeGreaterThan(html.indexOf('Feito dois.'));
+    expect(html.lastIndexOf('O que mudou')).toBeGreaterThan(html.indexOf('Feito dois.'));
   });
 
   it('o título é texto do doc: nunca interpretado como marcação', () => {
@@ -580,48 +535,6 @@ describe('cartões de artefato na resposta (phase 14, passo 7; A4)', () => {
     expect(artifactCards(render(BOT, { items }, `doc:${PLANO.id}`)).map((card) => card.current)).toEqual([true, false]);
     expect(artifactCards(render(BOT, { items }, `table:${TAREFAS.id}`)).map((card) => card.current)).toEqual([false, true]);
     expect(artifactCards(render(BOT, { items }, null)).map((card) => card.current)).toEqual([false, false]);
-  });
-});
-
-// Caracterização (phase 4, F10) do lugar dos arquivos gerados pelo Python, que o passo 7 compartilha com os cartões de artefato: roda verde antes e depois de a âncora virar uma só.
-describe('onde ficam os arquivos gerados pelo Python (caracterização)', () => {
-  const file = (name: string): ConversationAttachment => ({ id: id(), name, kind: 'generated', sizeBytes: 10, removed: false });
-
-  it('ficam sob a última bolha de texto da execução e, sem texto, sob o último grupo de atividades dela', () => {
-    const [a, b, c] = [file('a.csv'), file('b.csv'), file('c.csv')];
-    const firstCall = toolCall('800', 'run_python', undefined, [a]);
-    const secondCall = toolCall('800', 'run_python', undefined, [b]);
-    const answer = replyOf('800', 'Feito.');
-    const noText = toolCall('801', 'run_python', undefined, [c]);
-    const blocks = buildBlocks([userMessage('Gere'), firstCall, replyOf('800', 'Vou salvar.'), secondCall, answer, userMessage('Outra'), noText]);
-    expect(generatedFilesOf(blocks)).toEqual(
-      new Map([
-        [answer.id, [a, b]],
-        [noText.id, [c]],
-      ]),
-    );
-  });
-});
-
-// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-// Onde cada cartão fica e o endereço do painel (phase 14, passo 7; A4, A5, A6, A7)
-// ---------------------------------------------------------------------------------------------------------------------------------------------------------------
-
-describe('artifactsOf: de onde vêm os cartões de cada resposta', () => {
-  it('agrupa por execução, tipo e id (ordem da primeira vez, título do último fechamento) e ancora sob a última bolha de texto ou, sem texto, o último grupo de atividades', () => {
-    const createDoc = toolCall('900', 'doc_create', [PLANO]);
-    const writeTable = toolCall('900', 'table_write', [TAREFAS]);
-    const renameTable = toolCall('900', 'table_update', [{ ...TAREFAS, title: 'Tarefas 2026' }]);
-    const answer = replyOf('900', 'Pronto.');
-    const readOnly = toolCall('901', 'doc_read');
-    const failedRun = toolCall('902', 'doc_update', [PLANO]);
-    const blocks = buildBlocks([userMessage('Organize'), createDoc, writeTable, renameTable, answer, userMessage('Leia'), readOnly, userMessage('Edite'), failedRun]);
-    expect(artifactsOf(blocks)).toEqual(
-      new Map([
-        [answer.id, [PLANO, { ...TAREFAS, title: 'Tarefas 2026' }]],
-        [failedRun.id, [PLANO]],
-      ]),
-    );
   });
 });
 

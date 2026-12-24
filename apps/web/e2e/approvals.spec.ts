@@ -62,7 +62,7 @@ test('D7: categoria interna de tabelas permite, nega e sempre permite sem amplia
   await page.setViewportSize({ width: 1280, height: 800 }); await expectNoA11yViolations(page); await pendingCard(page).scrollIntoViewIfNeeded(); await attachShot(page, info, 'T7-D7-aprovacao-1280');
   await page.setViewportSize({ width: 320, height: 640 }); await expectNoHorizontalScroll(page); await expectNoA11yViolations(page); await pendingCard(page).scrollIntoViewIfNeeded(); await attachShot(page, info, 'T7-D7-aprovacao-320');
   await pendingCard(page).getByRole('button', { name: 'Negar', exact: true }).click();
-  await expect(answeredCard(page).getByText('Negada', { exact: true })).toBeVisible();
+  await expect(answeredCard(page).getByText(/^Você negou/)).toBeVisible();
   await expect.poll(async () => (await records()).some((row) => row.id === denied.id)).toBe(true);
   await expect(headerBadge(page)).toHaveCount(0);
   const allowed = await propose('Permitido uma vez'); await pending();
@@ -201,7 +201,7 @@ test('o cartão pendente mostra a ação e pausa a execução; permitir uma vez 
   await page.goto(`/bots/${botId}`);
   await send(page, '[gmail] envie o relatório');
 
-  // Pendente: a ação legível, o app, o slug, os parâmetros resumidos e o tempo restante.
+  // Pendente: a ação legível, o app, os parâmetros resumidos e o tempo restante.
   const card = pendingCard(page);
   await expect(card).toBeVisible();
   await expect(card).toContainText('Send Email');
@@ -209,18 +209,18 @@ test('o cartão pendente mostra a ação e pausa a execução; permitir uma vez 
   // O nome do app aparece UMA vez, dentro do rótulo "Send Email · Gmail" (E20: o cartão imprimia "Send Email · Gmail · Gmail").
   await expect(card.getByText('Send Email · Gmail', { exact: true })).toBeVisible();
   await expect(card).not.toContainText('Gmail · Gmail');
-  await expect(card).toContainText(SEND_EMAIL);
+  await expect(card).not.toContainText(SEND_EMAIL); // o slug é detalhe técnico: fica na atividade
   await expect(card).toContainText('dono@example.com');
   await expect(card).toContainText('Relatório');
-  await expect(card).toContainText(/Expira em (23|24) h/);
+  await expect(card).toContainText(/expira em (23|24) h/);
   await expectPendingFaisca(card, '#60A5FA');
   // Movimento reduzido: a Faísca do cartão deixa de se mexer e fica na pose estática; depois volta.
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect.poll(() => runningAnimations(card.locator('svg.faisca'))).toBe(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  // A execução está pausada: selo no cabeçalho, atividade aguardando (relógio) e o badge da barra com o nome acessível.
+  // A execução está pausada: selo no cabeçalho, a linha da Faísca aguardando e o badge da barra com o nome acessível.
   await expect(headerBadge(page)).toBeVisible();
-  await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Aguardando aprovação')).toBeVisible();
+  await expect(page.locator('[data-working-line]').getByText('Aguardando sua aprovação')).toBeVisible();
   await expect(page.getByTestId('approvals-badge')).toHaveText('1');
   await expect(page.getByRole('link', { name: /^Aprovações, 1 pendente$/ })).toBeVisible(); // o número de pendentes vai no ícone Aprovações do trilho (WEB-01)
   await expectNoA11yViolations(page);
@@ -232,7 +232,7 @@ test('o cartão pendente mostra a ação e pausa a execução; permitir uma vez 
   await page.keyboard.press('Enter');
 
   // Retomou do ponto exato: o cartão colapsa com o selo, a ação concluiu e o bot respondeu com o resultado.
-  await expect(answeredCard(page)).toContainText('Aprovada');
+  await expect(answeredCard(page)).toContainText('Você permitiu');
   await expect(pendingCard(page)).toHaveCount(0);
   // O cartão respondido não leva Faísca e volta ao ícone da legenda.
   await expect(answeredCard(page).locator('svg.faisca')).toHaveCount(0);
@@ -261,7 +261,7 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   const card = pendingCard(page);
   await expect(card).toBeVisible();
   await expect(card.getByText('Send Email · Gmail', { exact: true })).toBeVisible();
-  await expect(card.getByText(accountNote, { exact: true })).toBeVisible();
+  await expect(card.getByText(label, { exact: true })).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'aprovacao-conta-1440');
 
@@ -289,7 +289,7 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
   await attachShot(page, testInfo, 'aguardando-conta-375');
   await page.goto(`/bots/${botId}`);
   await expect(card).toBeVisible();
-  const note = (await card.getByText(accountNote, { exact: true }).boundingBox())!;
+  const note = (await card.getByText(label, { exact: true }).boundingBox())!;
   const allow = (await card.getByRole('button', { name: 'Permitir uma vez' }).boundingBox())!;
   expect(note.x, 'a conta do cartão começa dentro da tela').toBeGreaterThanOrEqual(0);
   expect(note.x + note.width, 'a conta do cartão termina dentro da tela').toBeLessThanOrEqual(375);
@@ -300,8 +300,8 @@ test('a conta liberada ao bot aparece no cartão, em "Aguardando você" e, só p
 
   // Respondido: a execução retoma na conta liberada e o cartão colapsado continua dizendo qual conta foi.
   await card.getByRole('button', { name: 'Permitir uma vez' }).click();
-  await expect(answeredCard(page)).toContainText('Aprovada');
-  await expect(answeredCard(page).getByText(accountNote, { exact: true })).toBeVisible();
+  await expect(answeredCard(page)).toContainText('Você permitiu');
+  await expect(answeredCard(page)).toContainText(accountNote);
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/Encontrei:/)).toBeVisible();
   await expectNoA11yViolations(page);
 
@@ -341,7 +341,7 @@ test('negar não executa e o bot decide; "sempre permitir" grava a regra no bot,
   await page.goto(`/bots/${denied}`);
   await send(page, '[gmail] não me deixe enviar');
   await pendingCard(page).getByRole('button', { name: 'Negar', exact: true }).click();
-  await expect(answeredCard(page)).toContainText('Negada');
+  await expect(answeredCard(page)).toContainText('Você negou');
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/negada pelo usuário/)).toBeVisible();
 
   // Sempre permitir (menu do cartão): colapsa como aprovada "sempre"; a próxima chamada executa sem cartão.
@@ -350,7 +350,7 @@ test('negar não executa e o bot decide; "sempre permitir" grava a regra no bot,
   await send(page, '[gmail] primeiro');
   await pendingCard(page).getByRole('button', { name: 'Mais opções de resposta' }).click();
   await page.getByRole('menuitem', { name: 'Sempre permitir' }).click();
-  await expect(answeredCard(page)).toContainText('Aprovada');
+  await expect(answeredCard(page)).toContainText('Você permitiu');
   await expect(answeredCard(page)).toContainText('sempre permitir');
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/Encontrei:/)).toBeVisible();
   await send(page, '[gmail] segundo');
@@ -548,7 +548,7 @@ test('parar a execução que espera cancela o pedido: o cartão fica cancelado e
   await send(page, '[gmail] vou parar');
   await expect(pendingCard(page)).toBeVisible();
   await page.getByRole('button', { name: 'Parar execução' }).click();
-  await expect(answeredCard(page)).toContainText('Cancelada');
+  await expect(answeredCard(page)).toContainText('Pedido cancelado');
   await expect(page.getByRole('region', { name: 'Execução interrompida' })).toBeVisible();
   await expect(headerBadge(page)).toHaveCount(0);
   await expect(page.getByTestId('approvals-badge')).toHaveCount(0);
@@ -601,9 +601,9 @@ test('o badge conta as pendências de todos os bots e o cartão cabe em 375 px',
   expect(body?.height ?? 999, 'altura do texto do cartão').toBeLessThan(60);
   const allow = await card.getByRole('button', { name: 'Permitir uma vez' }).boundingBox();
   expect(allow?.y ?? 0, 'os botões ficam abaixo do texto no mobile').toBeGreaterThan((body?.y ?? 0) + (body?.height ?? 0));
-  // A Faísca continua à esquerda do corpo, na primeira linha do cartão, acima dos botões.
+  // A Faísca fica na linha do título, acima do texto e dos botões.
   const faiscaBox = await card.locator('svg.faisca').boundingBox();
-  expect(faiscaBox!.x + faiscaBox!.width, 'a Faísca fica à esquerda do texto').toBeLessThanOrEqual(body!.x);
+  expect(faiscaBox!.y + faiscaBox!.height, 'a Faísca fica acima do texto').toBeLessThanOrEqual(body!.y);
   expect(faiscaBox!.y + faiscaBox!.height, 'a Faísca fica acima dos botões').toBeLessThanOrEqual(allow!.y);
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
@@ -675,7 +675,7 @@ test('com mais de 6 parâmetros o cartão avisa dos omitidos (contagem e nomes),
 
   // Limpeza: nega (nenhuma pendência fica para os outros testes).
   await pendingCard(page).getByRole('button', { name: 'Negar', exact: true }).click();
-  await expect(answeredCard(page)).toContainText('Negada');
+  await expect(answeredCard(page)).toContainText('Você negou');
   expect(problems).toEqual([]);
 });
 
@@ -717,7 +717,7 @@ test('responder depois do prazo (APPROVAL_EXPIRED) mostra o cartão como expirad
     route.fulfill({ status: 410, contentType: 'application/json', body: JSON.stringify({ code: 'APPROVAL_EXPIRED', message: 'Esta aprovação expirou.' }) }),
   );
   await pendingCard(page).getByRole('button', { name: 'Permitir uma vez' }).click();
-  await expect(answeredCard(page)).toContainText('Expirada');
+  await expect(answeredCard(page)).toContainText('Expirou sem resposta');
   await expect(pendingCard(page)).toHaveCount(0);
   await expect(page.getByText('Esta aprovação expirou.')).toBeVisible();
   await expectNoA11yViolations(page);

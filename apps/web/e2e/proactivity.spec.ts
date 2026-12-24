@@ -125,7 +125,7 @@ test('"Proativo" liga no nível 5; passar pelo 0 arrastando não desliga, soltar
   expect(problems).toEqual([]);
 });
 
-test('o agente anota e puxa conversa: a linha com Desfazer, a origem acima da mensagem e "Acompanhando" no perfil, com Cancelar', async ({ page }, testInfo) => {
+test('o agente anota e puxa conversa: a linha com Desfazer, a origem no cabeçalho da resposta e "Acompanhando" no perfil, com Cancelar', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const headers = await apiHeaders(page);
   const created = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { color: '#F472B6' } });
@@ -172,7 +172,7 @@ test('o agente anota e puxa conversa: a linha com Desfazer, a origem acima da me
   expect(problems).toEqual([]);
 });
 
-test('o assunto com etapas: bloco na conversa, janela e folha das etapas, uma linha no perfil, tirar etapa, Parar de cuidar e Desfazer', async ({ page }, testInfo) => {
+test('o assunto com etapas: bloco na conversa, janela e folha das etapas, uma linha no perfil, tirar etapa e Parar de cuidar', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   const headers = await apiHeaders(page);
   const created = await page.request.post(`${ORIGIN}/api/bots`, { headers, data: { color: '#F472B6' } });
@@ -184,7 +184,7 @@ test('o assunto com etapas: bloco na conversa, janela e folha das etapas, uma li
   for (const [name, viewport] of VIEWPORTS) {
     await page.setViewportSize(viewport);
     await page.goto(`/bots/${bot.id}`);
-    await expect(card.getByText(/^Na agenda · 4 etapas, começa /)).toBeVisible();
+    await expect(card).toContainText('Vai cuidar: Viagem para Londrina, 4 etapas');
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await card.scrollIntoViewIfNeeded();
@@ -214,7 +214,8 @@ test('o assunto com etapas: bloco na conversa, janela e folha das etapas, uma li
 
   await control(`proactive-scene?bot=${bot.id}`);
   await page.goto(`/bots/${bot.id}`);
-  await page.getByRole('button', { name: 'Desfazer: Viagem para Londrina' }).click();
+  await card.getByRole('button', { name: 'Ver etapas' }).click();
+  await steps.getByRole('button', { name: 'Parar de cuidar' }).click();
   await expect(card).toHaveCount(0);
   await page.reload();
   await expect(page.getByText('Não vai cuidar. Continua na agenda')).toHaveCount(2);

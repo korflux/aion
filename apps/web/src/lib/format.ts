@@ -48,7 +48,7 @@ export function formatTimeInZone(iso: string, timeZone: string): string {
 }
 
 /** `AAAA-MM-DD` do instante no fuso (a data de calendário dele, não a do UTC). */
-function dayKeyInZone(date: Date, timeZone: string): string {
+export function dayKeyInZone(date: Date, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 }
 
@@ -80,6 +80,13 @@ export function formatDayInZone(iso: string, timeZone: string): string {
   const weekday = new Intl.DateTimeFormat('pt-BR', { timeZone, weekday: 'long' }).format(target).replace('-feira', '');
   const [, month, day] = dayKeyInZone(target, timeZone).split('-');
   return `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${day}/${month}`;
+}
+
+/** O dia de um instante passado para o separador da conversa ("Hoje", "Ontem", "Quarta, 30/12"), no fuso dado. */
+export function formatPastDayInZone(iso: string, timeZone: string, now: Date = new Date()): string {
+  const day = dayKeyInZone(new Date(iso), timeZone);
+  if (day === dayKeyInZone(now, timeZone)) return 'Hoje';
+  return day === dayKeyInZone(new Date(now.getTime() - 86_400_000), timeZone) ? 'Ontem' : formatDayInZone(iso, timeZone);
 }
 
 /** Instante passado em poucas palavras ("Hoje, 14:20", "Ontem, 09:40", "05/10, 07:00"), no fuso dado. */

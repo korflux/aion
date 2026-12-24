@@ -1,4 +1,4 @@
-// O bloco do assunto por estado: em andamento conta as etapas e oferece Ver etapas e Desfazer; desfeito diz se saiu da agenda; encerrado fica só como texto.
+// O bloco do assunto por estado: em andamento conta as etapas e oferece Ver etapas (datas, agenda e parar ficam lá dentro); desfeito diz se saiu da agenda; encerrado fica só como texto.
 import type { TopicCard } from '@aion/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -15,11 +15,11 @@ const card: TopicCard = {
 const html = (extra: Partial<TopicCard>) => renderToStaticMarkup(<TopicCardView card={{ ...card, ...extra }} bot={{ id: 'b', name: 'Jessy' }} />);
 
 describe('bloco do assunto', () => {
-  it('em andamento mostra agenda, etapas, quando começa e as ações', () => {
+  it('em andamento mostra o assunto, quantas etapas faltam e só Ver etapas', () => {
     const text = html({});
-    for (const part of ['Vai cuidar: Viagem para Londrina', 'Na agenda · 2 etapas, começa segunda, 28/12', 'Ver etapas', 'Desfazer']) expect(text).toContain(part);
-    expect(html({ calendar: 'none' })).not.toContain('Na agenda');
-    expect(html({ steps: [step(1, '2026-12-28T22:00:00.000Z', 'done'), card.steps[1]!] })).toContain('1 etapa, próxima quinta, 31/12');
+    for (const part of ['Vai cuidar: ', 'Viagem para Londrina', ', 2 etapas', 'Ver etapas']) expect(text).toContain(part);
+    expect(text).not.toContain('>Desfazer<');
+    expect(html({ steps: [step(1, '2026-12-28T22:00:00.000Z', 'done'), card.steps[1]!] })).toContain(', 1 etapa<');
   });
   it('desfeito diz o que houve com a agenda, e o encerrado não tem ação', () => {
     expect(html({ status: 'cancelled' })).toContain('Não vai cuidar. Continua na agenda');

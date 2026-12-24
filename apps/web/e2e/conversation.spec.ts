@@ -283,27 +283,26 @@ const composer = (page: Page) => page.getByRole('textbox', { name: 'Mensagem' })
 const log = (page: Page) => page.getByRole('log', { name: 'Conversa' });
 /** Selo do cabeçalho (texto exato: a linha da Faísca acima do composer diz "Trabalhando…" com reticências), só no conteúdo: a linha do agente no painel (WEB-02) tem o mesmo selo. */
 const workingBadge = (page: Page) => contentOf(page).getByText('Trabalhando', { exact: true });
-/** As Faíscas de DESTAQUE da lista de mensagens (a conversa vazia e os cartões), sem a do cabeçalho e sem a da linha fixa de trabalho (`workingLine`, fora da lista). */
-const threadFaiscas = (page: Page) => log(page).locator('svg.faisca');
+/** As Faíscas de DESTAQUE da lista de mensagens (a conversa vazia e as molduras fortes), sem a pequena que assina cada resposta e sem a da linha fixa de trabalho (`workingLine`). */
+const threadFaiscas = (page: Page) => log(page).locator('svg.faisca:not([data-answer] svg)');
+/** A caixa de cada resposta do agente (UI-07). */
+const answers = (page: Page) => log(page).getByRole('article');
 /** A linha fixa da Faísca acima do composer (phase 18, ID-04): fora do log, só enquanto a conversa trabalha. */
 const workingLine = (page: Page) => page.locator('[data-working-line]');
 /**
- * Um cartão com Faísca: a Faísca de 32 px decorativa, parada e na cor do bot, no lugar do ícone de 14 px da legenda, com o título e o texto do cartão
- * de sempre. `body` é um texto do corpo do cartão, que serve de régua do layout: a Faísca fica à esquerda dele, na mesma altura do cartão.
+ * A moldura forte (C8): a Faísca de 32 px decorativa, parada e na cor do bot, na linha do título, e o texto `body` abaixo dela.
  */
 async function expectCardFaisca(card: Locator, state: string, body: string, color = '#60A5FA'): Promise<void> {
   expect(await faiscaLook(card.locator('svg.faisca')), `Faísca do cartão (${state})`).toMatchObject({ state, detail: 'small', still: true, decorative: true, size: [32, 32], body: color.toUpperCase() });
-  await expect(card.locator('svg[data-icon]'), 'o ícone de 14 px da legenda sai').toHaveCount(0);
+  await expect(card.locator('svg[data-icon]'), 'sem ícone de legenda').toHaveCount(0);
   const [faisca, text] = await Promise.all([card.locator('svg.faisca').boundingBox(), card.getByText(body).boundingBox()]);
-  expect(faisca!.x + faisca!.width, 'a Faísca fica à esquerda do texto').toBeLessThanOrEqual(text!.x);
+  expect(faisca!.y + faisca!.height, 'a Faísca fica na linha do título, acima do texto').toBeLessThanOrEqual(text!.y);
 }
 
-/** Em 375 px as ações do cartão vão para uma linha abaixo do corpo, e a Faísca continua à esquerda do corpo, na primeira linha. */
+/** As ações da moldura ficam abaixo do corpo. */
 async function expectActionsBelowBody(card: Locator, body: string, action: string): Promise<void> {
-  const [faisca, text, button] = await Promise.all([card.locator('svg.faisca').boundingBox(), card.getByText(body).boundingBox(), card.getByRole('button', { name: action }).boundingBox()]);
+  const [text, button] = await Promise.all([card.getByText(body).boundingBox(), card.getByRole('button', { name: action }).boundingBox()]);
   expect(button!.y, 'as ações ficam abaixo do corpo').toBeGreaterThanOrEqual(text!.y + text!.height);
-  expect(faisca!.y + faisca!.height, 'a Faísca fica na linha do corpo, acima das ações').toBeLessThanOrEqual(button!.y);
-  expect(faisca!.x, 'a Faísca continua à esquerda').toBeLessThan(text!.x);
 }
 
 /** Digita e envia com Enter (o caminho de teclado do composer). */
@@ -562,11 +561,11 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     await expect(reply).toContainText('parte8');
     await expect(workingLine(page)).toHaveCount(0); // a execução terminou: a linha some (A8)
     await expect(workingBadge(page)).toHaveCount(0);
-    // A resposta do bot não é balão (A4, UI-07): sem borda, sem fundo e sem a Faísca ao lado; a mensagem do dono continua em balão (A5).
-    const answer = log(page).locator('[id^="message-"]').filter({ hasText: 'parte8' });
-    await expect(answer).toHaveCSS('border-top-width', '0px');
-    await expect(answer).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-    await expect(log(page).locator('[data-bot-marker]')).toHaveCount(0);
+    // A resposta é uma caixa (UI-07): borda fina, nome, hora e a Faísca pequena parada; a mensagem do dono é a única bolha.
+    const answer = answers(page).filter({ hasText: 'parte8' });
+    await expect(answer).toHaveCSS('border-top-width', '1px');
+    await expect(answer).toHaveAccessibleName(/^.+, \d{2}:\d{2}$/);
+    expect(await faiscaLook(answer.locator('svg.faisca'))).toMatchObject({ still: true, decorative: true, size: [28, 28], body: '#60A5FA' });
     await expect(threadFaiscas(page)).toHaveCount(0);
     const ownerBubble = log(page).locator('[id^="message-"]').filter({ hasText: '[lento] conte até oito' });
     expect(await ownerBubble.evaluate((node) => getComputedStyle(node).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
@@ -577,13 +576,13 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     await send(page, 'A reunião com a Acme definiu um contrato de 12 meses');
     await expect(log(page).getByText('Resposta: A reunião com a Acme')).toBeVisible();
     await send(page, '[pesquisar:alpha|beta|gama] procure três coisas');
-    const group = page.getByRole('button', { name: /^Trabalhou por .* · 3 ações/ });
+    const group = page.getByRole('button', { name: '3 ações' });
     await expect(group).toBeVisible();
     await expect(group).toHaveAttribute('aria-expanded', 'false');
     await group.click();
     await expect(group).toHaveAttribute('aria-expanded', 'true');
     for (const term of ['alpha', 'beta', 'gama']) await expect(log(page).getByRole('button', { name: `Pesquisou no histórico: ${term}` })).toBeVisible();
-    // A10: a linha "Trabalhou por" também abre e fecha pelo teclado: Enter abre, Espaço fecha.
+    // A10: o "3 ações" também abre e fecha pelo teclado: Enter abre, Espaço fecha.
     await group.click();
     await expect(group).toHaveAttribute('aria-expanded', 'false');
     await group.focus();
@@ -635,11 +634,11 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     await send(page, '[demorar] trabalhando sem fim');
     await expect(workingBadge(page)).toBeVisible();
     await expect(workingLine(page).getByText('Trabalhando…')).toBeVisible();
-    // A linha fixa (ID-04) tem a Faísca de 24 px trabalhando (se mexe: é o foco), sem spinner, e a frase numa região educada, acima do composer e fora da lista. A Faísca do
+    // A linha fixa (ID-04) tem a Faísca de 28 px trabalhando (se mexe: é o foco), sem spinner, e a frase numa região educada, acima do composer e fora da lista. A Faísca do
     // cabeçalho também trabalha; na lista não sobra nenhuma.
     const lineFaisca = workingLine(page).locator('svg.faisca');
     await expect(lineFaisca).toHaveCount(1);
-    expect(await faiscaLook(lineFaisca)).toMatchObject({ state: 'working', detail: 'small', still: false, decorative: true, size: [24, 24], body: '#60A5FA' });
+    expect(await faiscaLook(lineFaisca)).toMatchObject({ state: 'working', detail: 'small', still: false, decorative: true, size: [28, 28], body: '#60A5FA' });
     await expect(threadFaiscas(page)).toHaveCount(0);
     await expect(workingLine(page).locator('[data-icon="LoaderCircle"]')).toHaveCount(0);
     await expect(workingLine(page).getByText('Trabalhando…')).toHaveAttribute('aria-live', 'polite');
@@ -698,7 +697,7 @@ test.describe('conversa no desktop (1440 × 900)', () => {
     await expect(limit).toContainText('O limite de chamadas de ferramenta desta execução foi atingido.');
     await expect(limit.getByText('Pesquisou no histórico: loop')).toHaveCount(2);
     await expect(workingBadge(page)).toHaveCount(0);
-    // Limite atingido e falha mostram a Faísca em erro, parada, na cor do bot, no lugar do ícone da legenda.
+    // Limite atingido e falha usam a moldura forte: a Faísca em erro, parada, na cor do bot.
     await expectCardFaisca(limit, 'error', 'O limite de chamadas de ferramenta desta execução foi atingido.');
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-1440-limite-atingido');
@@ -1439,8 +1438,11 @@ test.describe('conversa em 375 × 812', () => {
     await send(page, `Olá, o trecho:\n\`\`\`\nconst linhaDeCodigoMuitoLonga = ${longLine};\n\`\`\`\n${longLine}`);
     await expect(log(page).locator('.markdown').filter({ hasText: 'Resposta:' })).toBeVisible();
     await send(page, '[pesquisar:a|b|c] três ações');
-    await expect(page.getByRole('button', { name: /^Trabalhou por .* · 3 ações/ })).toBeVisible();
-    await page.getByRole('button', { name: /^Trabalhou por .* · 3 ações/ }).click();
+    await expect(page.getByRole('button', { name: '3 ações' })).toBeVisible();
+    // O nome comprido encolhe; a hora continua à vista, antes de "3 ações".
+    const timeBox = (await answers(page).last().locator('time').boundingBox())!;
+    expect(timeBox.x + timeBox.width, 'a hora não é cortada pelo nome longo').toBeLessThanOrEqual((await page.getByRole('button', { name: '3 ações' }).boundingBox())!.x);
+    await page.getByRole('button', { name: '3 ações' }).click();
     await expectNoHorizontalScroll(page);
 
     // O composer está dentro da tela (fixo embaixo) e o seletor de modelo mostra o nome truncado.
@@ -1462,7 +1464,7 @@ test.describe('conversa em 375 × 812', () => {
     const failure = page.getByRole('region', { name: 'A execução falhou' });
     await expect(failure).toBeVisible();
     await expectNoHorizontalScroll(page);
-    // A falha mostra a Faísca em erro; em 375 px ela continua à esquerda do texto e as ações descem para uma linha abaixo do corpo.
+    // A falha mostra a Faísca em erro; em 375 px as ações ficam abaixo do corpo.
     await expectCardFaisca(failure, 'error', 'O provedor falhou ao responder. Tente novamente.');
     await expectActionsBelowBody(failure, 'O provedor falhou ao responder. Tente novamente.', 'Tentar novamente');
     await expectNoA11yViolations(page);
@@ -1551,9 +1553,9 @@ test.describe('conversa em 375 × 812', () => {
     await expect(workingLine(page).locator('svg.faisca')).toHaveCount(1);
     // A6 em 375 px: histórico rolado até o topo, a linha segue na viewport acima do composer.
     await expectWorkingLineAtTop(page, log(page), workingLine(page));
-    expect(await faiscaLook(workingLine(page).locator('svg.faisca'))).toMatchObject({ state: 'working', detail: 'small', still: false, decorative: true, size: [24, 24] });
+    expect(await faiscaLook(workingLine(page).locator('svg.faisca'))).toMatchObject({ state: 'working', detail: 'small', still: false, decorative: true, size: [28, 28] });
     await expect(workingLine(page).locator('[data-icon="LoaderCircle"]')).toHaveCount(0);
-    expect((await workingLine(page).boundingBox())!.height, 'linha fixa de 36 px').toBe(36);
+    expect((await workingLine(page).boundingBox())!.height, 'linha fixa baixa').toBeLessThanOrEqual(64);
     await expectNoHorizontalScroll(page);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, 'conversa-375-indicador-faisca');
@@ -1905,12 +1907,13 @@ test.describe('estado ao vivo do bot: lista de bots e cabeçalho da conversa (T1
   });
 });
 
-test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
+test.describe('Copiar e o "⋯" das mensagens (phase 4, T1; F6 e F7)', () => {
   /** Mensagem do dono com quebras, recuo e Markdown: Copiar leva o texto como foi digitado, sem passar pela renderização. */
   const OWNER_TEXT = 'Primeira rodada:\n  item com recuo\n\n**sem negrito na cópia**';
-  /** Cada mensagem da conversa com a sua barra (bolha do dono ou última bolha de uma resposta), na ordem da tela. */
+  /** Cada mensagem da conversa (bolha do dono ou caixa da resposta), na ordem da tela. */
   const groups = (page: Page) => log(page).locator('.message-group');
   const barOf = (group: Locator) => group.locator('[data-message-actions]');
+  const more = (group: Locator) => group.getByRole('button', { name: 'Mais ações da mensagem' });
 
   /** Duas rodadas pelo produto de verdade: uma resposta comum e a dos blocos cercados (Markdown bruto conhecido, `FAKE_BLOCKS_REPLY`). */
   async function seedTwoRounds(page: Page, base: string, headers: Record<string, string>): Promise<void> {
@@ -1921,7 +1924,7 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await waitIdle(page, base, headers);
   }
 
-  test('Copiar leva o texto exato das duas bolhas, mostra "Copiado" e anuncia, a negada vira toast; a resposta mostra o modelo; hover e foco revelam a barra no desktop, o toque a mostra sempre; 1440, 375 e 320 px', async ({ page, browser }, testInfo) => {
+  test('Copiar leva o texto exato da mensagem e da resposta, mostra "Copiado" e anuncia, a negada vira toast; hover e foco o revelam no desktop; o "⋯" traz Copiar e o modelo, em menu no desktop e em folha no celular', async ({ page, browser }, testInfo) => {
     test.setTimeout(180_000);
     const problems = watchPage(page);
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -1935,27 +1938,28 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(url);
     await expect(log(page).locator('[data-code-block="code"]')).toBeVisible();
-    // Dono, resposta, dono, resposta: uma barra em cada; Copiar em todas, o modelo só nas respostas.
+    // Dono, resposta, dono, resposta: Copiar em cada uma, e o "⋯" só nas respostas.
     await expect(groups(page)).toHaveCount(4);
     const owner = groups(page).nth(0);
     const firstAnswer = groups(page).nth(1);
     const lastAnswer = groups(page).nth(3);
-    for (const answer of [firstAnswer, lastAnswer]) await expect(barOf(answer).getByText('opencode/glm-5.1', { exact: true })).toHaveAttribute('title', 'opencode/glm-5.1');
-    await expect(barOf(owner).getByText('opencode/glm-5.1')).toHaveCount(0);
+    await expect(more(owner)).toHaveCount(0);
+    for (const answer of [firstAnswer, lastAnswer]) await expect(more(answer)).toBeVisible();
+    await expect(log(page).getByText('opencode/glm-5.1')).toHaveCount(0);
 
-    // Desktop: sem hover nem foco, só a barra da última resposta aparece; o espaço das outras fica reservado.
+    // Desktop: sem hover nem foco o Copiar não aparece, e o espaço dele fica reservado.
     await page.mouse.move(1, 1);
     await expect(barOf(owner)).toHaveCSS('opacity', '0');
     await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
-    await expect(barOf(lastAnswer)).toHaveCSS('opacity', '1');
-    expect((await barOf(owner).boundingBox())!.height, 'o espaço da barra escondida é reservado').toBeGreaterThanOrEqual(32);
+    await expect(barOf(lastAnswer)).toHaveCSS('opacity', '0');
+    expect((await barOf(owner).boundingBox())!.width, 'o espaço do Copiar escondido é reservado').toBeGreaterThanOrEqual(32);
     await attachShot(page, testInfo, `barra-bot-1440-repouso`);
-    // Hover sobre a mensagem revela a barra dela, e só a dela.
+    // Hover sobre a mensagem revela o Copiar dela, e só o dela.
     await owner.locator('[id^="message-"]').hover();
     await expect(barOf(owner)).toHaveCSS('opacity', '1');
     await expect(barOf(firstAnswer)).toHaveCSS('opacity', '0');
     await attachShot(page, testInfo, `barra-bot-1440-hover`);
-    // Foco por teclado: Tab a partir da lista chega ao Copiar da primeira mensagem, e a barra dela aparece sem o mouse.
+    // Foco por teclado: Tab a partir da lista chega ao Copiar da primeira mensagem, e ele aparece sem o mouse.
     await page.mouse.move(1, 1);
     await expect(barOf(owner)).toHaveCSS('opacity', '0');
     await log(page).focus();
@@ -1973,21 +1977,30 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await expect(barOf(owner).getByRole('button', { name: 'Copiar' }), '"Copiado" volta a "Copiar" em 2 s').toBeVisible({ timeout: 3_000 });
     await expect(barOf(owner).getByRole('status')).toHaveText('');
     // Copiar na resposta: o Markdown bruto (cercas, crases), não o texto renderizado.
-    await barOf(lastAnswer).getByRole('button', { name: 'Copiar' }).click();
+    await lastAnswer.hover();
+    await barOf(lastAnswer).getByRole('button', { name: 'Copiar resposta' }).click();
     await expect(barOf(lastAnswer).getByRole('button', { name: 'Copiado' })).toBeVisible();
     await expect(barOf(lastAnswer).getByRole('status')).toHaveText('Mensagem copiada');
     expect(await clipboard()).toBe(FAKE_BLOCKS_REPLY);
     await expectNoA11yViolations(page);
     await attachShot(page, testInfo, `barra-bot-1440-copiado`);
 
-    // Telas estreitas: a barra cabe na coluna, sem rolagem horizontal da página.
+    // O "⋯" no desktop: um menu com Copiar resposta e o nome do modelo.
+    await more(firstAnswer).click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByText('opencode/glm-5.1', { exact: true })).toBeVisible();
+    await expectNoA11yViolations(page);
+    await attachShot(page, testInfo, 'resposta-menu-1440');
+    await menu.getByRole('menuitem', { name: 'Copiar resposta' }).click();
+    await expect(page.getByText('Resposta copiada', { exact: true })).toBeVisible();
+    expect(await clipboard()).toContain('Resposta: ');
+
+    // Telas estreitas: a resposta cabe na coluna, sem rolagem horizontal; o Copiar solto dá lugar ao "⋯".
     for (const width of [375, 320]) {
       await page.setViewportSize({ width, height: 812 });
-      for (const group of [owner, lastAnswer]) {
-        const box = (await barOf(group).boundingBox())!;
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.x + box.width, `barra dentro da tela em ${width} px`).toBeLessThanOrEqual(width);
-      }
+      for (const group of [owner, lastAnswer]) await expect(barOf(group)).toBeHidden();
+      const box = (await more(lastAnswer).boundingBox())!;
+      expect(box.x + box.width, `"⋯" dentro da tela em ${width} px`).toBeLessThanOrEqual(width);
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);
       await lastAnswer.scrollIntoViewIfNeeded();
@@ -2006,7 +2019,7 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
     await attachShot(page, testInfo, 'barra-bot-1440-falha');
     expect(problems).toEqual([]);
 
-    // Toque (celular, sem hover real): a barra da mensagem do dono e da última resposta sempre visível, a das respostas antigas só depois do toque.
+    // Toque (celular, sem hover real): o "⋯" de qualquer resposta abre a folha com Copiar e o modelo.
     const touch = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 375, height: 812 }, extraHTTPHeaders: { [CLIENT_IP_HEADER]: clientIpFor(`${testInfo.testId}:toque`) } });
     try {
       await apiLogin(touch);
@@ -2016,18 +2029,13 @@ test.describe('barra de ações das mensagens (phase 4, T1; F6 e F7)', () => {
       await expect(log(phone).locator('[data-code-block="code"]')).toBeVisible();
       expect(await phone.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches), 'o celular não tem ponteiro preciso').toBe(false);
       await expect(groups(phone)).toHaveCount(4);
-      // A16 (phase 18): só a última resposta e as mensagens do dono mostram a barra; a resposta antiga a mostra depois do toque nela (e a esconde no segundo toque).
-      for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toBeVisible();
-      for (const index of [0, 2, 3]) await expect(barOf(groups(phone).nth(index))).toHaveCSS('opacity', '1');
-      const oldAnswer = groups(phone).nth(1);
-      await expect(barOf(oldAnswer)).toBeHidden();
-      await oldAnswer.locator('.markdown').first().tap();
-      await expect(barOf(oldAnswer)).toBeVisible();
-      await expect(barOf(oldAnswer)).toHaveCSS('opacity', '1');
-      await oldAnswer.locator('.markdown').first().tap();
-      await expect(barOf(oldAnswer)).toBeHidden();
-      await oldAnswer.locator('.markdown').first().tap();
-      expect((await barOf(groups(phone).nth(0)).getByRole('button', { name: 'Copiar' }).boundingBox())!.height, 'alvo de 40 px no toque').toBeGreaterThanOrEqual(40);
+      const answerMore = more(groups(phone).nth(1));
+      expect((await answerMore.boundingBox())!.height, 'alvo de 40 px no toque').toBeGreaterThanOrEqual(40);
+      await answerMore.tap();
+      const sheet = phone.getByRole('dialog', { name: 'Mais ações da mensagem' });
+      await expect(sheet.getByRole('button', { name: 'Copiar resposta' })).toBeVisible();
+      await expect(sheet.getByText('opencode/glm-5.1', { exact: true })).toBeVisible();
+      await phone.waitForTimeout(300); // a folha termina de subir antes do axe e do print
       await expectNoHorizontalScroll(phone);
       await expectNoA11yViolations(phone);
       await attachShot(phone, testInfo, `barra-bot-375-toque`);
@@ -2074,7 +2082,7 @@ test.describe('complemento durante a execução (phase 4, T2; F5)', () => {
       await expect(pendingBubble(page)).toHaveCount(0);
       const read = log(page).locator('.message-group').filter({ hasText: `complemento ${tag}` }).filter({ hasNot: page.getByText(`Resposta: complemento ${tag}`) });
       await expect(read.getByText('complemento', { exact: true })).toBeVisible();
-      await expect(read.getByRole('button', { name: 'Copiar' })).toHaveCount(1); // Copiar continua, sem Editar (complemento não é rodada)
+      await expect(read.getByRole('button', { name: 'Copiar' })).toHaveCount(width === 375 ? 0 : 1); // Copiar solto só no desktop (UI-07)
       await expect(workingBadge(page)).toHaveCount(0);
       await expectNoHorizontalScroll(page);
       await expectNoA11yViolations(page);

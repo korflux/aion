@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Prova da interação do painel do artefato (phase 14, passo 7; A5, A6 e A7) com o DOM real (jsdom): o que o teste estático de `conversation/thread.test.tsx` não alcança. Monta o que a
-// conversa monta, `useArtifactPanel` (URL, endereço dos cartões, guarda de descarte e painel) e `ArtifactCards`, com o `DocView` REAL carregado por `next/dynamic` e a API trocada por um
+// conversa monta, `useArtifactPanel` (URL, endereço dos cartões, guarda de descarte e painel) e `ArtifactLines`, com o `DocView` REAL carregado por `next/dynamic` e a API trocada por um
 // servidor FALSO na fronteira `fetch`. Só a fronteira do Next é falsa: o roteador (uma URL reativa, para o painel seguir o `?artefato=` como na conversa) e o `Link` (que chama o `onClick`
 // e, se ele não impediu, navega com `push`, o contrato do Link do Next).
 //
@@ -17,7 +17,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { SessionProvider } from '@/lib/session-context';
 import { DocView } from '@/components/docs/doc-view';
-import { ArtifactCards } from './artifact-card';
+import { ArtifactLines } from './artifact-card';
 import { useArtifactPanel } from './artifact-panel';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -108,7 +108,9 @@ function Harness() {
   const panel = useArtifactPanel();
   return (
     <>
-      <ArtifactCards artifacts={[PLANO, ROTEIRO]} links={panel.links} />
+      <ul aria-label="O que mudou">
+        <ArtifactLines artifacts={[PLANO, ROTEIRO]} links={panel.links} />
+      </ul>
       {panel.element}
     </>
   );
@@ -172,7 +174,7 @@ function button(name: string): HTMLButtonElement {
 
 /** O cartão do artefato (o link "Abrir <tipo> <título>"). */
 function card(title: string): HTMLAnchorElement {
-  const found = [...document.body.querySelectorAll('ul[aria-label="Artefatos desta resposta"] a')].find((item) => item.textContent?.includes(title));
+  const found = [...document.body.querySelectorAll('ul[aria-label="O que mudou"] a')].find((item) => item.textContent?.includes(title));
   if (!found) throw new Error(`Cartão "${title}" não encontrado.`);
   return found as HTMLAnchorElement;
 }

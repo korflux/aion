@@ -277,7 +277,7 @@ test('capturas e GIF do README', async ({ page, browser }) => {
   await card.getByRole('button', { name: 'Permitir uma vez' }).hover();
   await demo.waitForTimeout(500);
   await card.getByRole('button', { name: 'Permitir uma vez' }).click();
-  await expect(demo.getByText(/^Trabalhou por/)).toBeVisible();
+  await expect(demo.getByRole('article').last()).toBeVisible();
   await demo.waitForTimeout(2500);
   await context.close();
 

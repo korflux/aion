@@ -1,6 +1,6 @@
 'use client';
 
-// Primeiro contato do agente (AGENT-01, plano "agentes com perfil"): o cartão `agent_naming` é desenhado como fala do agente, em texto corrido como a resposta
+// Primeiro contato do agente (AGENT-01, plano "agentes com perfil"): o cartão `agent_naming` é desenhado como fala do agente, na mesma caixa da resposta
 // (UI-07), e não como cartão neutro. Pendente, traz o campo do nome; a resposta vai a `POST /bots/:id/naming`, que grava o nome, fecha o cartão e abre a primeira
 // rodada (o agente se apresenta e pergunta o objetivo). Respondido, fica só a fala; o aviso `agent_named` vira a linha "Nome definido". O nome novo chega ao
 // cabeçalho pelo `onBotChange` do contexto da conversa e às listas pela releitura dos bots.
@@ -48,7 +48,7 @@ export function AgentNamingCardView({ card, cardId, botId }: { card: AgentNaming
   }
 
   return (
-    <div className="markdown">
+    <div className="markdown rounded-lg border border-line bg-panel p-3.5">
       <p>Oi, acabei de chegar. Antes de começar: como você quer me chamar?</p>
       {pending ? (
         <>

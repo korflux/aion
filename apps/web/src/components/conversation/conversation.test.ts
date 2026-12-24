@@ -1,9 +1,9 @@
 // Prova da lógica pura da conversa no cliente: aplicar eventos do SSE (upsert idempotente, ordem por id, descartados, execuções
-// abertas) e agrupar a linha do tempo em blocos (marcador só no começo da sequência do bot, ações seguidas num grupo).
+// abertas), o que a tela esconde e a frase da linha ao vivo. As entradas da conversa são de `timeline.test.ts`.
 import type { ActivityView, CardView, ConversationSnapshot, MessageView, RunView, TextMessageView } from '@aion/shared';
 import { describe, expect, it } from 'vitest';
 import { activeRunOf, applyComplement, applyDraft, applyMessage, applyRun, compareIds, dropComplement, fromSnapshot, prependPage, queuedRunsOf } from './conversation-state';
-import { buildBlocks, describeWork, elapsedLabel, generatedFilesOf, isWaitingApproval, isWorking, lastVisibleItem, visibleItems, workingDocId, workingPhrase, workLinesOf } from './timeline';
+import { isWaitingApproval, isWorking, lastVisibleItem, visibleItems, workingDocId, workingPhrase } from './timeline';
 
 const AT = '2026-03-01T12:00:00.000Z';
 const text = (id: string, role: 'user' | 'assistant', content: string, status: TextMessageView['status'] = 'done'): TextMessageView => ({
@@ -70,110 +70,17 @@ describe('estado da conversa', () => {
   });
 });
 
-describe('blocos da linha do tempo', () => {
-  it('o marcador do bot vai só no primeiro bloco de cada sequência e ações seguidas formam um grupo', () => {
-    const blocks = buildBlocks([
-      text('1', 'user', 'faça'),
-      activity('2'),
-      activity('3'),
-      activity('4', 'running'),
-      text('5', 'assistant', 'pronto'),
-      text('6', 'assistant', 'mais uma'),
-      card('7'),
-      text('8', 'assistant', 'depois do cartão'),
-    ]);
-    expect(blocks.map((block) => block.type)).toEqual(['user', 'activities', 'assistant', 'assistant', 'card', 'assistant']);
-    const activities = blocks[1];
-    expect(activities?.type === 'activities' && activities.activities.map((entry) => entry.id)).toEqual(['2', '3', '4']);
-    expect(blocks.map((block) => ('first' in block ? block.first : null))).toEqual([null, true, false, false, null, true]);
-  });
-
-  it('uma execução que começa por texto põe o marcador no texto e uma atividade no meio não reabre a sequência', () => {
-    const blocks = buildBlocks([text('1', 'user', 'oi'), text('2', 'assistant', 'vou ver'), activity('3'), text('4', 'assistant', 'achei')]);
-    expect(blocks.map((block) => ('first' in block ? block.first : null))).toEqual([null, true, false, false]);
-  });
-
-  it('o texto do bot ainda em escrita não vira bloco: a resposta aparece inteira só quando termina, e as ferramentas continuam ao vivo (T19)', () => {
+describe('texto do agente ainda em escrita', () => {
+  it('fica escondido até a etapa terminar; a mensagem do dono e os cartões aparecem em qualquer estado (T19)', () => {
     const writing = [text('1', 'user', 'faça'), activity('2', 'running'), text('3', 'assistant', 'Olá, tud', 'streaming')];
     expect(visibleItems(writing).map((item) => item.id)).toEqual(['1', '2']);
-    expect(buildBlocks(writing).map((block) => block.type)).toEqual(['user', 'activities']);
-
-    // O mesmo texto, agora concluído (o evento seguinte do SSE troca o estado da linha), entra inteiro, sem remontar a sequência.
-    const done = writing.map((item) => (item.id === '3' ? text('3', 'assistant', 'Olá, tudo bem?') : item));
-    const blocks = buildBlocks(done);
-    expect(blocks.map((block) => block.type)).toEqual(['user', 'activities', 'assistant']);
-    const reply = blocks[2];
-    expect(reply?.type === 'assistant' && [reply.message.content, reply.first]).toEqual(['Olá, tudo bem?', false]);
-
     expect(lastVisibleItem(writing)?.id).toBe('2');
     expect(lastVisibleItem([text('1', 'assistant', 'só escrevendo', 'streaming')])).toBeUndefined();
-    expect(lastVisibleItem(done)?.id).toBe('3');
-
-    // Só o texto do BOT escondido: a mensagem do dono nunca fica fora, e um cartão em qualquer estado aparece.
+    expect(lastVisibleItem(writing.map((item) => (item.id === '3' ? text('3', 'assistant', 'Olá, tudo bem?') : item)))?.id).toBe('3');
     expect(visibleItems([text('1', 'user', 'oi', 'streaming'), card('2')]).map((item) => item.id)).toEqual(['1', '2']);
   });
-
 });
 
-// A linha única de trabalho da execução (phase 18, decisão 5 da spec; A10 e A11): "Trabalhou por N s · N ações", uma por execução, com o tempo que sai só dos `createdAt` dos itens.
-describe('linha de trabalho "Trabalhou por N s · N ações" (A10 e A11)', () => {
-  const at = (seconds: number): string => new Date(Date.parse(AT) + seconds * 1000).toISOString();
-  const item = <T extends MessageView>(message: T, runId: string, seconds: number): T => ({ ...message, runId, createdAt: at(seconds) });
-  const tool = (id: string, runId: string, seconds: number, status: ActivityView['status'] = 'completed'): ActivityView => item(activity(id, status), runId, seconds);
-  const lineOf = (items: MessageView[], key: string) => workLinesOf(buildBlocks(items), items).get(key);
-
-  it('a duração vai da mensagem que abre a rodada ao último item da execução; a resposta final conta pelo `createdAt` dela', () => {
-    const items = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 3), tool('3', '7', 9), item(text('4', 'assistant', 'pronto'), '7', 12)];
-    const line = lineOf(items, '2');
-    expect(line).toMatchObject({ startedAt: at(0), endedAt: at(12) });
-    expect(line && describeWork(line, false)).toBe('Trabalhou por 12 s · 2 ações');
-  });
-
-  it('uma ação é "1 ação"; acima de 60 s a duração vira minutos; nunca "0 s"; falha entra no resumo', () => {
-    const one = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 4)];
-    expect(describeWork(lineOf(one, '2')!, false)).toBe('Trabalhou por 4 s · 1 ação');
-    expect(elapsedLabel(at(0), at(60))).toBe('60 s');
-    expect(elapsedLabel(at(0), at(65))).toBe('1 min 5 s');
-    expect(elapsedLabel(at(0), at(120))).toBe('2 min');
-    expect(elapsedLabel(at(0), at(0))).toBe('1 s');
-    const failed = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 2, 'failed'), tool('3', '7', 3)];
-    expect(describeWork(lineOf(failed, '2')!, false)).toBe('Trabalhou por 3 s · 2 ações, 1 com falha');
-  });
-
-  it('em andamento não tem duração: "Executando N ações", ou "Aguardando aprovação" quando uma ação espera o dono', () => {
-    const items = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 3), tool('3', '7', 4, 'running')];
-    expect(describeWork(lineOf(items, '2')!, false)).toBe('Executando 2 ações');
-    expect(describeWork(lineOf([item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 3)], '2')!, true)).toBe('Executando 1 ação');
-    const waiting = { ...tool('3', '7', 4, 'running'), awaitingApproval: true };
-    expect(describeWork(lineOf([item(text('1', 'user', 'oi'), '7', 0), waiting], '3')!, true)).toBe('Aguardando aprovação');
-  });
-
-  it('uma linha por execução: o texto intermediário não parte a linha, e os blocos seguintes da mesma execução ficam sem linha', () => {
-    const items = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 2), item(text('3', 'assistant', 'achei'), '7', 3), tool('4', '7', 5), item(text('5', 'assistant', 'fim'), '7', 8)];
-    const lines = workLinesOf(buildBlocks(items), items);
-    expect(lines.get('2')?.activities.map((activity) => activity.id)).toEqual(['2', '4']);
-    expect(lines.get('4')).toBeNull();
-    expect(lines.get('2')).toMatchObject({ startedAt: at(0), endedAt: at(8) });
-    // Duas execuções diferentes têm cada uma a sua.
-    const two = [...items, item(text('6', 'user', 'de novo'), '8', 20), tool('7', '8', 22)];
-    expect(workLinesOf(buildBlocks(two), two).get('7')).toMatchObject({ startedAt: at(20), endedAt: at(22) });
-  });
-
-  it('a rotina (sem mensagem do dono) conta do primeiro item da execução', () => {
-    const items = [tool('2', '9', 100), item(text('3', 'assistant', 'resumo'), '9', 130)];
-    expect(describeWork(lineOf(items, '2')!, false)).toBe('Trabalhou por 30 s · 1 ação');
-  });
-
-  it('rodada sem ferramenta não tem linha (A11)', () => {
-    const items = [item(text('1', 'user', 'oi'), '7', 0), item(text('2', 'assistant', 'olá'), '7', 2)];
-    expect(workLinesOf(buildBlocks(items), items).size).toBe(0);
-  });
-
-  it('o texto em escrita não estica a duração (só o que a tela mostra conta)', () => {
-    const items = [item(text('1', 'user', 'oi'), '7', 0), tool('2', '7', 3), item(text('3', 'assistant', 'escrevendo', 'streaming'), '7', 50)];
-    expect(lineOf(items, '2')).toMatchObject({ endedAt: at(3) });
-  });
-});
 describe('complemento e rascunho devolvido no cliente (phase 4, F5)', () => {
   const complement = (id: string) => ({ id, content: `complemento ${id}`, attachments: [], createdAt: AT });
   const draft = (id: string, content = 'rascunho') => ({ id, content, attachments: [], returnedAt: AT });
@@ -195,27 +102,6 @@ describe('complemento e rascunho devolvido no cliente (phase 4, F5)', () => {
     expect(applyDraft(state, { id: '9', draft: null }).draft).toBeNull();
     expect(applyDraft(state, { id: '9', draft: draft('9', 'juntado') }).draft?.content).toBe('juntado');
     expect(fromSnapshot(snapshot([])).draft).toBeNull();
-  });
-});
-
-describe('arquivos gerados pelo Python sob a resposta (phase 4, F10)', () => {
-  const file = (id: string, format: 'png' | 'csv') => ({ id, name: `arquivo-${id}.${format}`, kind: 'generated' as const, sizeBytes: 10, removed: false, format });
-  const python = (id: string, runId: string, files: ReturnType<typeof file>[]): ActivityView => ({ ...activity(id), runId, tool: 'run_python', attachments: files });
-
-  it('vão para a última bolha de texto da execução, na ordem de gravação; anexos que não são gerados ficam de fora', () => {
-    const blocks = buildBlocks([
-      text('1', 'user', 'a'),
-      { ...python('2', '10', [file('20', 'png')]), attachments: [file('20', 'png'), { id: '21', name: 'foto.jpg', kind: 'image', sizeBytes: 5, removed: false }] },
-      { ...text('3', 'assistant', 'parcial'), runId: '10' },
-      python('4', '10', [file('22', 'csv')]),
-      { ...text('5', 'assistant', 'final'), runId: '10' },
-    ]);
-    expect([...generatedFilesOf(blocks)]).toEqual([['5', [file('20', 'png'), file('22', 'csv')]]]);
-  });
-
-  it('a execução sem texto (falha, parada) os mostra sob o último grupo de atividades dela; execuções sem arquivo não aparecem', () => {
-    const blocks = buildBlocks([text('1', 'user', 'a'), python('2', '10', [file('20', 'png')]), { ...card('3'), runId: '10' }, text('4', 'user', 'b'), python('5', '11', [])]);
-    expect([...generatedFilesOf(blocks)]).toEqual([['2', [file('20', 'png')]]]);
   });
 });
 

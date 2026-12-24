@@ -149,7 +149,7 @@ async function waitForAnimationsToSettle(page: Page): Promise<void> {
 
 /** Varredura axe (WCAG 2.0/2.1 A e AA: contraste, ARIA, nomes, landmarks). Nenhuma violação é aceita. */
 export async function expectNoA11yViolations(page: Page): Promise<void> {
-  // A barra de ações da mensagem aparece e some por opacidade em 150 ms (hover, foco); o Chromium reenvia o hover depois de um relayout, então a transição pode começar DEPOIS da janela de calma
+  // O Copiar da mensagem aparece e some por opacidade em 150 ms (hover, foco); o Chromium reenvia o hover depois de um relayout, então a transição pode começar DEPOIS da janela de calma
   // e o axe medir o texto no meio do fade (registro 2026-11-15-flake-axe-contraste-barra-de-acoes-em-fade-no-attachments). Só a transição sai da medida: o estado final de cada barra segue o mesmo.
   await page.evaluate(() => {
     if (document.getElementById('e2e-no-actions-fade')) return;
@@ -469,13 +469,13 @@ export function watchPage(page: Page): string[] {
 }
 
 /**
- * Abre a linha de trabalho ("Trabalhou por N s · N ações") que guarda a ferramenta `tool` (phase 18, decisão 5 da spec): a ferramenta só existe no DOM com a linha da execução aberta.
- * É a ÚNICA forma dos specs chegarem a uma ferramenta, e é escopada pelo CONTEÚDO, não pela posição: logo depois do envio a última linha ainda é a da rodada anterior, então
- * "abrir a última" erraria; aqui se abre, uma a uma, cada linha ainda fechada até a ferramenta aparecer, e se espera a linha nova existir (o poll repete até o prazo).
- * Linha já aberta não é tocada, e a ferramenta já visível não clica em nada.
+ * Abre o "N ações" da resposta que guarda a ferramenta `tool`: a ferramenta só existe no DOM com a lista da execução aberta, e a caixa da resposta só aparece quando a execução termina.
+ * É a ÚNICA forma dos specs chegarem a uma ferramenta, e é escopada pelo CONTEÚDO, não pela posição: logo depois do envio a última caixa ainda é a da rodada anterior, então
+ * "abrir a última" erraria; aqui se abre, uma a uma, cada lista ainda fechada até a ferramenta aparecer, e se espera a caixa nova existir (o poll repete até o prazo).
+ * Lista já aberta não é tocada, e a ferramenta já visível não clica em nada.
  */
 export async function openWorkLine(log: Locator, tool: Locator): Promise<void> {
-  const closed = log.getByRole('button', { name: /^(Trabalhou por|Executando \d+ aç|Aguardando aprovação)/, expanded: false });
+  const closed = log.getByRole('button', { name: /^\d+ (ação|ações)$/, expanded: false });
   await expect
     .poll(async () => {
       while ((await tool.count()) === 0 && (await closed.count()) > 0) await closed.first().click();

@@ -1,14 +1,12 @@
 'use client';
 
 // Cartões de rotina na conversa do bot (F12 passo 3, F13; design: Cartão de sistema → Rotina iniciada / concluída / falhou / perdida e Proposta de rotina;
-// phase 10: "Tarefa criada pelo agente", Alteração de rotina aplicada e os avisos de recusa e edição). Duas formas (phase 18, A12 e A14, em `card-frame`): CARTÃO neutro
-// para o que pede o dono (proposta, rotina criada ou alterada com Recusar e Editar, execução que falhou, atingiu o limite ou expirou) e LINHA discreta (`SystemLine`)
-// para o que só informa (execução iniciada, concluída ou interrompida, perdida, confirmada, recusada, editada).
-// - "Tarefa <nome> ..." (`routine_run`): criado quando a execução COMEÇA e atualizado quando termina. Mostra o horário previsto e o real.
-//   Com `quietReason` (QUIET-01) o agente não respondeu: a linha diz "sem aviso" e o motivo, que é tudo o que a conversa mostra da execução.
-//   O resultado do bot NÃO está aqui (T20): é a mensagem do bot logo abaixo, e repeti-lo o mostrava duas vezes.
-//   Os desfechos de cartão (falhou, atingiu o limite e expirou, `RUN_AS_CARD`) mostram a Faísca do bot de erro (pela função única `mascotStateOfRunStatus`),
-//   sempre parada; a execução concluída, iniciada ou interrompida é linha, com o ícone e o link "Ver tarefa", sem Faísca.
+// phase 10: "Tarefa criada pelo agente", Alteração de rotina aplicada e os avisos de recusa e edição). Três formas (phase 18, A12 e A14, em `card-frame`): CARTÃO neutro
+// para o que pede o dono (proposta, rotina criada ou alterada com Recusar e Editar), a moldura forte para a execução que falhou, atingiu o limite ou expirou, e LINHA discreta
+// (`SystemLine`) para o que só informa (perdida, confirmada, recusada, editada).
+// - "Tarefa <nome> ..." (`routine_run`): criado quando a execução COMEÇA e atualizado quando termina. A que respondeu é a origem da caixa da resposta e a que terminou sem aviso
+//   (QUIET-01) entra na linha das verificações sem novidade, as duas em `timeline.ts`; aqui ficam a que falhou, atingiu o limite ou expirou (`RUN_AS_CARD`), na moldura forte, e a
+//   que terminou sem deixar nada, numa linha com o horário.
 // - "Tarefa <nome> confirmada" (`routine_confirmed`): registro de que o dono confirmou uma proposta ou alteração ANTIGA do bot. Existe sobretudo para o
 //   bot (é por ele que o modelo sabe da confirmação); na tela é uma linha curta, sem ações.
 // - "Tarefa <nome> recusada" e "Tarefa <nome> editada" (`routine_refused`, `routine_edited`, phase 10): os avisos equivalentes para o que o dono fez
@@ -25,7 +23,6 @@ import {
   ERROR_CODES,
   ROUTINE_CATCH_UP_MS,
   ROUTINE_CHANGE_FIELD_LABELS,
-  mascotStateOfRunStatus,
   type Bot,
   type ErrorCode,
   type RoutineCardStatus,
@@ -52,7 +49,7 @@ import { ApiError, apiErrorMessage } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { formatDateTimeInZone } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
-import { SystemCard, SystemLine, type CardTone } from './card-frame';
+import { NeedCard, SystemCard, SystemLine } from './card-frame';
 import { taskHref } from '@/components/routines/task-href';
 
 /** Fuso do navegador: os horários do cartão são mostrados no fuso do dono (a rotina pode ter outro, mas o cartão é um aviso). */
@@ -65,15 +62,6 @@ const RUN_TITLE: Record<RoutineRunCard['state'], string> = {
   interrupted: 'interrompida',
   limit_reached: 'atingiu o limite',
   expired: 'expirou',
-};
-
-const RUN_TONE: Record<RoutineRunCard['state'], CardTone> = {
-  running: 'bot',
-  completed: 'bot',
-  failed: 'danger',
-  interrupted: 'warning',
-  limit_reached: 'warning',
-  expired: 'warning',
 };
 
 /** Estados da execução de rotina que continuam cartão (pedem a atenção do dono); os demais viram linha (phase 18). */
@@ -103,11 +91,10 @@ function CollapsibleText({ text }: { text: string }) {
 }
 
 /**
- * Cartão "Tarefa <nome> ..." de uma execução. `bot` é o dono da conversa (a cor da Faísca; rotina só existe em conversa de bot). O estado do cartão
- * (`running`, `completed`, ...) é um `RunStatus`, então a Faísca vem da função única da phase, sem tabela própria; só `done` e `error` mostram a Faísca.
+ * Aviso "Tarefa <nome> ..." de uma execução que não virou resposta: a que falhou, estourou o limite ou expirou, na moldura forte, e a que terminou sem nada a mostrar, numa linha. A
+ * execução com resposta não passa por aqui: a tarefa é a origem da caixa (`timeline.ts`). `bot` é o dono da conversa (a cor da Faísca).
  */
 export function RoutineRunCardView({ card, bot }: { card: RoutineRunCard; bot: Bot }) {
-  const outcome = mascotStateOfRunStatus(card.state);
   const zone = localZone();
   const failure = card.failureCode !== null && card.failureCode in ERROR_CODES ? ERROR_CODES[card.failureCode as ErrorCode].message : null;
   const title = `Tarefa “${card.routineName}” ${RUN_TITLE[card.state]}${card.quietReason === undefined ? '' : ' sem aviso'}`;
@@ -123,21 +110,20 @@ export function RoutineRunCardView({ card, bot }: { card: RoutineRunCard; bot: B
       {card.finishedAt ? ` · terminou ${formatDateTimeInZone(card.finishedAt, zone)}` : ''}
     </p>
   );
-  // Phase 18 (A12 e A14): a execução que deu certo (ou ainda corre, ou foi interrompida) é só uma linha com o link da rotina; falha, limite e expiração seguem cartão, com a Faísca de erro.
   if (!RUN_AS_CARD.has(card.state)) {
     return (
-      <SystemLine icon={CalendarClock} title={title} tone={RUN_TONE[card.state]} actions={link}>
+      <SystemLine icon={CalendarClock} title={title} tone={card.state === 'interrupted' ? 'warning' : 'bot'} actions={link}>
         {card.quietReason === undefined ? null : <p>Motivo: {card.quietReason}</p>}
         {times}
       </SystemLine>
     );
   }
   return (
-    <SystemCard icon={CalendarClock} title={title} tone={RUN_TONE[card.state]} bot={bot} faiscaState={outcome === 'done' || outcome === 'error' ? outcome : undefined} actions={link}>
-      {times}
-      {card.state === 'failed' ? <p className="mt-1 text-danger">{failure ?? 'A execução falhou.'}</p> : null}
-      {card.state === 'expired' ? <p className="mt-1 text-warning">O pedido de aprovação expirou sem resposta e a execução foi encerrada.</p> : null}
-    </SystemCard>
+    <NeedCard label={title} title={title} detail={card.manual ? 'Executada agora a pedido seu' : `Previsto para ${formatDateTimeInZone(card.scheduledFor, zone)}`} tone="danger" bot={bot} actions={link}>
+      <p>
+        {card.state === 'failed' ? (failure ?? 'A execução falhou.') : card.state === 'expired' ? 'O pedido de aprovação expirou sem resposta e a execução foi encerrada.' : 'O limite desta execução foi atingido.'}
+      </p>
+    </NeedCard>
   );
 }
 

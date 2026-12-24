@@ -1,4 +1,4 @@
-// Prova da leitura única dos perfis de modelo: várias instâncias de `useModelEntry` (uma por barra de resposta) pedem os perfis ao mesmo tempo e só uma requisição sai; depois que ela
+// Prova da leitura única dos perfis de modelo: várias instâncias de `useModelEntry` (uma por gatilho ou menu de resposta aberto) pedem os perfis ao mesmo tempo e só uma requisição sai; depois que ela
 // termina, a próxima chamada lê de novo (o perfil de um modelo recém-testado não pode ficar preso à leitura anterior).
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 

@@ -14,7 +14,7 @@ let profilesInFlight: Promise<ModelEntry[]> | null = null;
 
 /**
  * Perfis persistidos para resolver favoritos/capacidade sem descobrir catálogo externo. Chamadas feitas enquanto uma leitura está em andamento recebem a MESMA promessa (uma requisição
- * só para todas as barras de resposta da conversa, via `useModelEntry`); ao terminar, certo ou errado, a próxima chamada lê de novo, então o perfil recém-testado de um modelo escolhido
+ * só para todos os gatilhos na tela, via `useModelEntry`); ao terminar, certo ou errado, a próxima chamada lê de novo, então o perfil recém-testado de um modelo escolhido
  * depois nunca fica preso a uma leitura velha (por isso é dedup de requisição em voo, não cache).
  */
 export const fetchModelProfiles = (): Promise<ModelEntry[]> => {

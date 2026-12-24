@@ -46,7 +46,7 @@ describe('cartão "Alma atualizada"', () => {
 
   it('desfeito mostra o selo e nenhuma ação', () => {
     const html = render(<SoulCardView card={soul({ status: 'undone' })} cardId="10" botId={BOT} />, { soulVersion: 5 });
-    expect(html).toContain('Desfeita');
+    expect(html).toContain('Desfeito');
     expect(html).not.toContain('Já mudou depois');
   });
 

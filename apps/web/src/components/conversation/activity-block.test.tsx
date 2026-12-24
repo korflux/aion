@@ -5,7 +5,7 @@
 import type { ActivityView, PythonDetail } from '@aion/shared';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { ActivityDetails, ActivityGroup, activityLabel, webLinkHref } from './activity-block';
+import { ActivityDetails, StepList, activityLabel, webLinkHref } from './activity-block';
 
 const activityWith = (detail: ActivityView['detail'], overrides: Partial<ActivityView> = {}): ActivityView => ({
   id: '1',
@@ -209,29 +209,22 @@ describe('atividade Python (phase 4, F8)', () => {
   });
 });
 
-// A linha única de trabalho (phase 18, decisão 5 da spec; A10): o HTML que `ActivityGroup` renderiza no servidor. A Faísca pequena e parada de concluído, o resumo e o botão que abre os
-// detalhes; fechada, a lista das ferramentas não está no DOM. O clique, o Enter e o Espaço abrindo a lista no navegador real são do E2E.
-describe('linha de trabalho da execução', () => {
-  const bot = { id: '7c1b0b9e-3b7a-4a4e-9a55-0d8f0f5a1e01', name: 'Financeiro', color: '#FBBF24', archivedAt: null, model: null, effort: null, stepLimit: 50, contextWindowTokens: null, createdAt: '2026-03-01T12:00:00.000Z', updatedAt: '2026-03-01T12:00:00.000Z' };
-  const line = { activities: [activityWith(null, { id: '1', label: 'Gravou um' }), activityWith(null, { id: '2', label: 'Gravou dois' })], startedAt: '2026-03-01T12:00:00.000Z', endedAt: '2026-03-01T12:00:12.000Z' };
-  const html = (live = false) => renderToStaticMarkup(<ActivityGroup line={line} bot={bot} live={live} onJump={() => undefined} />);
-
-  it('uma linha só com a Faísca de concluído (24 px, parada) e o resumo, num botão fechado que controla a lista', () => {
-    const out = html();
-    expect(out).toContain('Trabalhou por 12 s · 2 ações');
-    expect(out.match(/<button /g)).toHaveLength(1);
-    expect(out).toMatch(/<button type="button" aria-expanded="false" aria-controls="[^"]+"/);
-    expect(out).toMatch(/<svg[^>]*class="faisca"[^>]*data-state="done"[^>]*/);
-    expect(out).toContain('data-still');
-    expect(out).toContain('hidden=""'); // a lista fechada
-    expect(out).not.toContain('Gravou'); // nenhuma ferramenta no DOM enquanto fechada
-    expect(out).not.toContain('ações executadas');
-  });
-
-  it('com a execução aberta a Faísca é a de trabalhando, ainda parada na lista, e o resumo não tem duração', () => {
-    const out = html(true);
-    expect(out).toContain('Executando 2 ações');
-    expect(out).toMatch(/data-state="working"/);
-    expect(out).toContain('data-still');
+// O que "N ações" abre na resposta (C3): as frases de andamento entre aspas e as ações, na ordem.
+describe('lista do que foi feito', () => {
+  it('mostra a frase entre aspas, a ação e a falha que foi repetida', () => {
+    const html = renderToStaticMarkup(
+      <StepList
+        id="lista"
+        steps={[
+          { type: 'say', message: { id: '1', runId: '1', createdAt: '2026-03-01T12:00:00.000Z', kind: 'text', role: 'assistant', status: 'done', content: 'Vou <b>olhar</b>.' } },
+          { type: 'action', activity: activityWith(null, { id: '2', label: 'Buscou e-mails', status: 'failed' }), retried: true },
+        ]}
+        onJump={() => undefined}
+      />,
+    );
+    expect(html).toContain('id="lista"');
+    expect(html).toContain('“Vou &lt;b&gt;olhar&lt;/b&gt;.”');
+    expect(html.indexOf('olhar')).toBeLessThan(html.indexOf('Buscou e-mails'));
+    expect(html).toContain('tentou de novo');
   });
 });

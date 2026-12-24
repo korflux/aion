@@ -150,7 +150,7 @@ async function botWritesTable(page: Page, headers: Headers, bot: Bot, table: Dat
 // Seletores da conversa e do painel
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Mensagem' });
 const conversationLog = (page: Page) => page.getByRole('log', { name: 'Conversa' });
-const cardLists = (page: Page) => page.getByRole('list', { name: 'Artefatos desta resposta' });
+const cardLists = (page: Page) => page.getByRole('list', { name: 'O que mudou' });
 const docCard = (page: Page, title: string) => page.getByRole('link', { name: new RegExp(`Abrir Doc\\s*${title}`) });
 const tableCard = (page: Page, title: string) => page.getByRole('link', { name: new RegExp(`Abrir Tabela\\s*${title}`) });
 const docPanel = (page: Page) => page.getByRole('complementary', { name: 'Painel do doc' });
@@ -1052,16 +1052,7 @@ async function botAsks(page: Page, headers: Headers, bot: Bot, name: string, arg
   expect(sent.status(), `pedir ${name} ao bot`).toBe(201);
 }
 
-/** A35: o texto de `note` está na mesma linha de `label` e à direita dele, ou seja, "ao lado da ação" (só no desktop: no celular a linha pode quebrar, e o texto continua visível). */
-async function expectBeside(label: Locator, note: Locator): Promise<void> {
-  await expect(label).toBeVisible();
-  await expect(note).toBeVisible();
-  const [labelBox, noteBox] = [(await label.boundingBox())!, (await note.boundingBox())!];
-  expect(noteBox.x, 'o título vem depois da ação, na mesma linha').toBeGreaterThanOrEqual(labelBox.x + labelBox.width - 1);
-  expect(Math.abs(labelBox.y + labelBox.height / 2 - (noteBox.y + noteBox.height / 2)), 'o título e a ação ficam na mesma linha').toBeLessThan(labelBox.height);
-}
-
-test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respondido) mostra "Doc: Plano" ao lado da ação e "Aguardando você" na linha abaixo dela; o cartão de exclusão de registros segue com o nome da tabela; A30', async ({ page }, info) => {
+test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respondido) mostra "Doc: Plano" com a ação, também em "Aguardando você"; o cartão de exclusão de registros segue com o nome da tabela; A30', async ({ page }, info) => {
   test.setTimeout(240_000);
   const problems = watchPage(page);
   const headers = await start(page);
@@ -1101,13 +1092,14 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     expect(tableApproval.action).toBe('aion_table_records_delete');
     expect(tableApproval.impact?.tableName).toBe(table.name);
 
-    // Cartão pendente do doc na conversa: "Doc: Plano" ao lado da ação e a frase de que não há volta.
+    // Cartão pendente do doc na conversa: a ação no título, "Doc: Plano" abaixo dela e a frase de que não há volta.
     const pendingCard = page.getByRole('region', { name: 'Aprovação pendente' });
     const answeredCard = page.getByRole('region', { name: 'Aprovação', exact: true });
     await page.setViewportSize(DESKTOP);
     await page.goto(`/bots/${docBot.id}`);
     await expect(pendingCard).toBeVisible();
-    await expectBeside(pendingCard.getByText('Excluir doc', { exact: true }), pendingCard.getByText('Doc: Plano', { exact: true }));
+    await expect(pendingCard.getByText('Excluir doc', { exact: true })).toBeVisible();
+    await expect(pendingCard.getByText('Doc: Plano', { exact: true })).toBeVisible();
     await expect(pendingCard).toContainText('Esta ação não pode ser desfeita.');
     // A30: a conversa com o cartão pendente do doc.
     await proveBothWidths(page, info, 'aprovacao-doc-pendente');
@@ -1138,8 +1130,8 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     await expect(pendingCard).not.toContainText('Doc:');
     await pendingCard.getByRole('button', { name: 'Negar', exact: true }).click();
     await expect(answeredCard).toContainText('Excluir registros');
-    await expect(answeredCard).toContainText(`${table.name} · 1 registro(s) afetado(s)`);
-    await expect(answeredCard).toContainText('Negada');
+    await expect(answeredCard).toContainText(`${table.name}, 1 registro(s)`);
+    await expect(answeredCard).toContainText('Você negou');
     await expect(answeredCard).not.toContainText('Doc:');
     const kept = (await (await page.request.get(`${ORIGIN}/api/tables/${table.id}/records`, { headers })).json()) as { records: { id: string }[] };
     expect(kept.records.map((row) => row.id), 'negar preserva o registro').toContain(record.id);
@@ -1148,11 +1140,11 @@ test('A35: o bot pede para excluir o doc "Plano" e o cartão (pendente e respond
     await page.goto(`/bots/${docBot.id}`);
     await pendingCard.getByRole('button', { name: 'Permitir uma vez', exact: true }).click();
     await expect(pendingCard).toHaveCount(0);
-    await expect(answeredCard).toContainText('Aprovada');
-    await expectBeside(answeredCard.getByText('Excluir doc', { exact: true }), answeredCard.getByText('Doc: Plano', { exact: true }));
+    await expect(answeredCard).toContainText('Você permitiu');
+    await expect(answeredCard).toContainText('Excluir doc · Doc: Plano');
     await page.reload();
-    await expect(answeredCard).toContainText('Aprovada');
-    await expectBeside(answeredCard.getByText('Excluir doc', { exact: true }), answeredCard.getByText('Doc: Plano', { exact: true }));
+    await expect(answeredCard).toContainText('Você permitiu');
+    await expect(answeredCard).toContainText('Excluir doc · Doc: Plano');
     // A exclusão foi mesmo executada (o doc saiu) e a pendência saiu de "Aguardando você".
     await expect.poll(async () => (await page.request.get(`${ORIGIN}/api/docs/${doc.id}`, { headers })).status()).toBe(404);
     // A30: a conversa com o cartão respondido do doc.

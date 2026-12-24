@@ -8,11 +8,10 @@ import { useState } from 'react';
 import { toast } from 'sonner';
 import { cancelFollowUp } from '@/components/agent/agent-api';
 import { useOwnerTimeZone } from '@/components/settings/settings-provider';
-import { Button } from '@/components/ui/button';
 import { apiErrorMessage } from '@/lib/api-client';
 import { formatNextRun } from '@/lib/format';
 import { useSession } from '@/lib/session-context';
-import { SystemLine } from './card-frame';
+import { CHANGE_ACTION, ChangeLine } from './card-frame';
 
 export function FollowUpCardView({ card, botId }: { card: FollowUpCard; botId: string }) {
   const { csrfToken } = useSession();
@@ -34,17 +33,20 @@ export function FollowUpCardView({ card, botId }: { card: FollowUpCard; botId: s
     }
   }
 
+  const text = status === 'cancelled' ? 'Acompanhamento cancelado' : `Vai acompanhar: ${card.subject}, ${formatNextRun(card.dueAt, timeZone)}`;
   return (
-    <SystemLine
+    <ChangeLine
       icon={Clock}
-      title={status === 'cancelled' ? 'Acompanhamento cancelado' : `Vai acompanhar: ${card.subject}, ${formatNextRun(card.dueAt, timeZone)}`}
+      label={text}
       actions={
         status === 'pending' ? (
-          <Button variant="ghost" size="sm" disabled={busy} aria-label={`Desfazer acompanhamento: ${card.subject}`} onClick={() => void cancel()}>
+          <button type="button" className={CHANGE_ACTION} disabled={busy} aria-label={`Desfazer acompanhamento: ${card.subject}`} onClick={() => void cancel()}>
             Desfazer
-          </Button>
+          </button>
         ) : null
       }
-    />
+    >
+      {text}
+    </ChangeLine>
   );
 }

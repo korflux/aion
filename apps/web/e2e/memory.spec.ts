@@ -400,7 +400,7 @@ test('conflito por versão: o texto digitado é preservado, o dono copia e recar
   expect(problems.filter((problem) => !problem.includes('409 PUT'))).toEqual([]);
 });
 
-test('o bot edita a própria memória pela conversa: cartão com diff e desfazer, e o desfazer é recusado depois que a memória muda', async ({ page }, testInfo) => {
+test('o bot edita a própria memória pela conversa: linha com o que mudou e desfazer, e o desfazer é recusado depois que a memória muda', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', PROVIDER_KEY);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -409,26 +409,21 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
   await composer(page).fill('[memoria:Prefere tabelas.] anote isso');
   await composer(page).press('Enter');
 
-  // O cartão chega com o diff resumido, o tamanho e o botão Desfazer; a atividade da ferramenta aparece na resposta.
+  // A linha chega no pé da resposta com o que foi lembrado e o Desfazer; a atividade da ferramenta fica em "N ações".
   const card = memoryCards(page).first();
   await expect(card).toBeVisible();
-  await expect(card).toContainText('Prefere tabelas.');
-  await expect(card).toContainText('+1 −0 linha');
-  await expect(card).toContainText('caracteres');
+  await expect(card).toContainText('Lembrou: Prefere tabelas.');
+  await expect(card.getByRole('link')).toHaveAttribute('href', `/bots/${botId}/memoria`);
   const noted = page.getByRole('log', { name: 'Conversa' }).getByText('Anotou na memória');
   await openWorkLine(page.getByRole('log', { name: 'Conversa' }), noted);
   await expect(noted).toBeVisible();
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText(/Encontrei: Memória atualizada \(versão 1\)/)).toBeVisible();
-  // O diff do cartão é o mesmo desenho do drawer: linha adicionada com fundo do estado e o prefixo `+`.
-  const cardDiff = await readDiff(card.getByRole('list', { name: 'Mudanças na memória' }));
-  expect(cardDiff.rows.map((row) => [row.kind, row.prefix])).toEqual([['add', '+']]);
-  expectBackground(cardDiff.rows[0]!, cardDiff.tokens.add);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'memoria-cartao-1440');
 
-  // Desfazer: o cartão passa a "Desfeita" e a memória volta a ficar vazia (versão nova do dono).
+  // Desfazer: a linha passa a "Desfeito" e a memória volta a ficar vazia (versão nova do dono).
   await card.getByRole('button', { name: 'Desfazer' }).click();
-  await expect(card.getByText('Desfeita', { exact: true })).toBeVisible();
+  await expect(card.getByText('Desfeito', { exact: true })).toBeVisible();
   await expect(card.getByRole('button', { name: 'Desfazer' })).toHaveCount(0);
   await openBotAction(page, 'memoria');
   await expect(page.getByRole('heading', { name: `Memória de ${uniqueBotName('Anotador')}`, level: 1 })).toBeVisible();
@@ -458,13 +453,11 @@ test('o bot edita a própria memória pela conversa: cartão com diff e desfazer
     content: 'O dono reescreveu tudo.',
   });
 
-  // 375 px: o cartão cabe, com o botão visível e sem rolagem horizontal.
+  // 375 px: as linhas cabem, sem rolagem horizontal.
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto(`/bots/${botId}`);
   await expect(memoryCards(page).first()).toBeVisible();
-  const narrowCardDiff = await readDiff(memoryCards(page).first().getByRole('list', { name: 'Mudanças na memória' }));
-  expectBackground(narrowCardDiff.rows[0]!, narrowCardDiff.tokens.add);
-  expect(narrowCardDiff.overflowsX || narrowCardDiff.rows.some((row) => row.sticksOut), 'o diff do cartão não rola na horizontal em 375 px').toBe(false);
+  await expect(memoryCards(page).last().getByText('Já mudou depois')).toBeVisible();
   await expectNoHorizontalScroll(page);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'memoria-cartao-375');

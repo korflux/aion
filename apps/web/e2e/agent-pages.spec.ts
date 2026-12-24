@@ -75,7 +75,7 @@ test('Alma: o cartão "Alma atualizada" leva à página da Alma, que lista o apr
   await expect(card.getByRole('button', { name: 'Desfazer' })).toBeVisible();
   await expectNoA11yViolations(page);
 
-  await card.getByRole('link', { name: 'Ver Alma' }).click();
+  await card.getByRole('link', { name: /^Ver Alma/ }).click();
   await expect(page).toHaveURL(`/bots/${agent.id}/alma`);
   // No desktop a Alma do agente também abre em leitura (passo 5 do plano do web): o texto aprendido à vista, "Versões" e "Editar", que abre o editor.
   await expect(page.locator('#conteudo .markdown').getByText(learned)).toBeVisible();

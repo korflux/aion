@@ -409,7 +409,7 @@ test('uma agenda recusada pelo servidor aparece na seção Agenda ao salvar, com
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}/perfil\\?aba=tarefas$`));
 });
 
-test('Executar agora enfileira no bot, o cartão da rotina chega concluído na conversa e o histórico leva até ele', async ({ page }, testInfo) => {
+test('Executar agora enfileira no bot, a resposta chega à conversa com a tarefa como origem e o histórico leva até ele', async ({ page }, testInfo) => {
   const problems = watchPage(page);
   await ensureCredential(page, 'provider', FAKE_PROVIDER);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -423,23 +423,17 @@ test('Executar agora enfileira no bot, o cartão da rotina chega concluído na c
   await expect(toast(page, 'Execução enfileirada')).toBeVisible();
 
   await page.goto(`/bots/${botId}`);
-  const card = page.getByRole('region', { name: /Tarefa “Relatório do dia” concluída/ });
-  await expect(card).toBeVisible();
-  await expect(card).toContainText('Executada agora a pedido seu');
-  // A rotina concluída é uma linha discreta (phase 18, A12): o ícone do calendário e o link "Ver tarefa", sem a Faísca do desfecho (essa fica nos cartões de falha).
-  await expect(card.locator('[data-icon="CalendarClock"]')).toHaveCount(1);
-  await expect(card.locator('svg.faisca')).toHaveCount(0);
-  await expect(card.getByRole('link', { name: 'Ver tarefa' })).toBeVisible();
-  await expect(card.getByRole('link', { name: 'Ver tarefa' })).toHaveAttribute('href', taskHref(botId, routineId));
-  // T20: o resultado do bot aparece UMA vez, na bolha logo abaixo do cartão (o provedor falso ecoa a instrução); o cartão só conta o horário.
-  await expect(card.locator('.markdown')).toHaveCount(0);
-  await expect(card).not.toContainText('Resuma as novidades do dia.');
+  // A tarefa que respondeu não tem cartão: é a origem da caixa da resposta, com o link dela. O provedor falso ecoa a instrução, que aparece uma vez só.
+  const answer = page.getByRole('log', { name: 'Conversa' }).getByRole('article');
+  const origin = answer.getByRole('link', { name: 'Tarefa Relatório do dia' });
+  await expect(origin).toHaveAttribute('href', taskHref(botId, routineId));
+  await expect(page.getByRole('region', { name: /Relatório do dia/ })).toHaveCount(0);
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Resuma as novidades do dia.')).toHaveCount(1);
   await expect(page.getByRole('region', { name: /A execução falhou/ })).toHaveCount(0);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-concluida-1440');
 
-  // Histórico: o item "Histórico" do menu leva à página da tarefa, com a execução manual, concluída, e o link para o cartão.
+  // Histórico: o item "Histórico" do menu leva à página da tarefa, com a execução manual, concluída, e o link para a resposta.
   await page.goto(taskHref(botId, routineId));
   await routineMenu(page, 'Relatório do dia').click();
   await page.getByRole('menuitem', { name: 'Histórico' }).click();
@@ -451,15 +445,12 @@ test('Executar agora enfileira no bot, o cartão da rotina chega concluído na c
   await attachShot(page, testInfo, 'rotina-historico-1440');
   await row.getByRole('link', { name: 'Ver na conversa' }).click();
   await expect(page).toHaveURL(new RegExp(`/bots/${botId}\\?mensagem=\\d+$`));
-  await expect(page.getByRole('region', { name: /Tarefa “Relatório do dia” concluída/ })).toBeVisible();
+  await expect(origin).toBeInViewport();
 
   // 375 px: o cartão e o histórico cabem na tela.
   await page.setViewportSize({ width: 375, height: 812 });
   await expectNoHorizontalScroll(page);
-  const actionBox = (await card.getByRole('link', { name: 'Ver tarefa' }).boundingBox())!;
-  const bodyBox = (await card.getByText('Executada agora a pedido seu').boundingBox())!;
-  expect(actionBox.x + actionBox.width, 'o link da linha cabe na tela de 375 px').toBeLessThanOrEqual(375);
-  expect(bodyBox.x + bodyBox.width, 'o texto da linha cabe na tela de 375 px').toBeLessThanOrEqual(375);
+  await expect(origin).toBeVisible();
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-concluida-375');
   await page.goto(taskHref(botId, routineId, 'historico'));
@@ -485,11 +476,13 @@ test('uma rotina que falha: o cartão mostra a Faísca do bot em erro, parada, e
   await page.goto(`/bots/${botId}`);
   const card = page.getByRole('region', { name: /Tarefa “Rotina que falha” falhou/ });
   await expect(card).toBeVisible();
-  // O desfecho em falha vira a Faísca em erro (parada), no lugar do ícone da legenda; o motivo continua em texto, em `--danger`.
+  // O desfecho em falha vira a moldura forte com a Faísca em erro (parada); o motivo continua em texto.
   expect(await faiscaLook(card.locator('svg.faisca'))).toMatchObject({ state: 'error', detail: 'small', still: true, decorative: true, size: [32, 32], body: '#A78BFA' });
   await expect(card.locator('[data-icon="CalendarClock"]')).toHaveCount(0);
-  // O motivo da falha é o último parágrafo do cartão (depois do título e do horário) e vai em --danger.
-  await expect(card.locator('p').last()).toHaveCSS('color', 'rgb(248, 113, 113)');
+  // A moldura e a linha sob o título vão em --danger; o motivo, último parágrafo, fica na cor do texto para ser lido.
+  await expect(card).toHaveCSS('border-top-color', 'rgb(248, 113, 113)');
+  await expect(card.getByText('Executada agora a pedido seu')).toHaveCSS('color', 'rgb(248, 113, 113)');
+  await expect(card.locator('p').last()).toHaveCSS('color', 'rgb(236, 236, 241)');
   await expect(card).toContainText('Executada agora a pedido seu');
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-falha-1440');
@@ -498,7 +491,7 @@ test('uma rotina que falha: o cartão mostra a Faísca do bot em erro, parada, e
   await expectNoHorizontalScroll(page);
   const faiscaBox = (await card.locator('svg.faisca').boundingBox())!;
   const bodyBox = (await card.getByText('Executada agora a pedido seu').boundingBox())!;
-  expect(faiscaBox.x + faiscaBox.width, 'a Faísca fica à esquerda do texto').toBeLessThanOrEqual(bodyBox.x);
+  expect(faiscaBox.x + faiscaBox.width, 'a Faísca fica à esquerda do título e do horário').toBeLessThanOrEqual(bodyBox.x);
   await expectNoA11yViolations(page);
   await attachShot(page, testInfo, 'rotina-cartao-falha-375');
   expect(problems).toEqual([]);
@@ -1324,9 +1317,7 @@ test('o worker dispara sozinho uma rotina única no horário previsto, sem nenhu
   // Quem abre o app depois encontra o resultado na conversa.
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/bots/${botId}`);
-  const card = page.getByRole('region', { name: /Tarefa “Disparo único” concluída/ });
-  await expect(card).toContainText('Previsto para');
-  // O resultado do bot está na bolha logo abaixo do cartão (uma vez só), não dentro dele (T20).
+  await expect(page.getByRole('article').getByRole('link', { name: 'Tarefa Disparo único' })).toBeVisible();
   await expect(page.getByRole('log', { name: 'Conversa' }).getByText('Registrar que acordei.')).toHaveCount(1);
   await attachShot(page, testInfo, 'rotina-disparo-agendado-1440');
 });

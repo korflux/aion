@@ -10,16 +10,14 @@
 // O Python (phase 4, F8; design "Atividade Python") tem rótulo próprio por estado (vaga, execução, sucesso com a duração, falha e indisponível) e,
 // expandido, o código no `CodeBlock` da phase 3, a saída, o erro e os arquivos gerados e recusados. O STATUS da atividade é autoritativo: depois de
 // um reinício do worker o detalhe pode ter ficado em `running` com a atividade já `failed` (observação da T7), e a tela mostra a falha.
-// Cada execução tem UMA linha de trabalho ("Trabalhou por 12 s · 3 ações", `describeWork`) com a Faísca pequena de concluído, expansível no clique e pelo teclado, no lugar do
-// grupo "N ações executadas" e da linha isolada (phase 18, decisão 5 da spec); a execução sem ferramenta não tem linha.
-import type { ActivityView, Bot, PythonDetail } from '@aion/shared';
-import { Check, ChevronRight, Clock, FileText, Globe, LoaderCircle, Paperclip, Search, Terminal, X } from 'lucide-react';
+// As ações de uma execução ficam guardadas em "N ações", no cabeçalho da resposta (`answer-box.tsx`), junto das frases de andamento (`StepList`).
+import type { ActivityView, PythonDetail } from '@aion/shared';
+import { Check, ChevronRight, Clock, FileText, Globe, LoaderCircle, Paperclip, RefreshCw, Search, Terminal, X } from 'lucide-react';
 import { useId, useState, type ReactNode } from 'react';
-import { BotAvatar } from '@/components/bots/bot-avatar';
 import { cn } from '@/lib/cn';
 import { AttachmentIcon, attachmentSize } from './attachment-list';
 import { CodeBlock } from './code-block';
-import { describeWork, type WorkLine } from './timeline';
+import type { Step } from './timeline';
 
 /** Data e hora do trecho no fuso do navegador. */
 const formatWhen = (iso: string): string => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
@@ -302,9 +300,11 @@ export function ActivityDetails({ activity, onJump }: { activity: ActivityView; 
   );
 }
 
-function ActivityRow({ activity, onJump }: { activity: ActivityView; onJump: (messageId: string) => void }) {
+/** Uma ação dentro de "N ações": ícone de estado, nome e os detalhes no clique. `retried`: falhou e a mesma ferramenta rodou de novo, então não é problema para o dono. */
+function ActivityRow({ activity, retried, onJump }: { activity: ActivityView; retried: boolean; onJump: (messageId: string) => void }) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
+  const label = `${activityLabel(activity)}${retried ? ': falhou e tentou de novo' : ''}`;
   return (
     <li>
       <button
@@ -312,11 +312,11 @@ function ActivityRow({ activity, onJump }: { activity: ActivityView; onJump: (me
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((value) => !value)}
-        className="flex min-h-7 w-full items-center gap-2 rounded-md text-left text-sm text-muted hover:text-fg"
+        className={cn('touch-hit flex min-h-7 w-full items-center gap-2 rounded-md text-left hover:text-fg', retried && 'text-warning')}
       >
-        <StateIcon activity={activity} />
-        <span className="min-w-0 flex-1 truncate" title={activityLabel(activity)}>
-          {activityLabel(activity)}
+        {retried ? <RefreshCw className="size-4 shrink-0" strokeWidth={1.5} aria-hidden /> : <StateIcon activity={activity} />}
+        <span className="min-w-0 flex-1 truncate" title={label}>
+          {label}
           {activity.awaitingApproval ? <span className="ml-2 text-xs text-warning">Aguardando aprovação</span> : null}
         </span>
         <ChevronRight className={cn('size-4 shrink-0 transition-transform duration-150', open && 'rotate-90')} strokeWidth={1.5} aria-hidden />
@@ -328,31 +328,19 @@ function ActivityRow({ activity, onJump }: { activity: ActivityView; onJump: (me
   );
 }
 
-/**
- * A linha de trabalho de uma execução (phase 18, decisão 5 da spec): a Faísca pequena e parada (concluído, ou trabalhando/aguardando enquanto a execução está aberta), o resumo de
- * `describeWork` e o chevron. É um botão: abre e fecha a lista das ferramentas no clique, no Enter e no Espaço. Fechada, a lista não está no DOM (nem os resultados, que
- * podem ser grandes). `live` diz que a execução ainda está aberta; `bot` escolhe a cor da Faísca.
- */
-export function ActivityGroup({ line, bot, live, onJump }: { line: WorkLine; bot: Bot; live: boolean; onJump: (messageId: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  const waiting = line.activities.some((activity) => activity.awaitingApproval);
+/** O que "N ações" abre: as frases de andamento e as ações, na ordem em que aconteceram (C3 do plano da conversa). */
+export function StepList({ id, steps, onJump }: { id: string; steps: readonly Step[]; onJump: (messageId: string) => void }) {
   return (
-    <div>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-        className="flex min-h-7 w-full items-center gap-2 rounded-md text-left text-sm text-muted hover:text-fg"
-      >
-        <BotAvatar owner={bot} size={24} state={waiting ? 'waiting' : live ? 'working' : 'done'} still />
-        <span className="min-w-0 flex-1 truncate">{describeWork(line, live)}</span>
-        <ChevronRight className={cn('size-4 shrink-0 transition-transform duration-150', open && 'rotate-90')} strokeWidth={1.5} aria-hidden />
-      </button>
-      <ul id={panelId} hidden={!open} className="flex flex-col border-l border-line pl-3">
-        {open ? line.activities.map((activity) => <ActivityRow key={activity.id} activity={activity} onJump={onJump} />) : null}
-      </ul>
-    </div>
+    <ul id={id} aria-label="O que foi feito" className="mx-3.5 mt-1.5 mb-1 flex flex-col rounded-md bg-app px-3 py-2 text-[13px]/5 text-muted">
+      {steps.map((step) =>
+        step.type === 'say' ? (
+          <li key={step.message.id} className="py-1 pl-6 text-fg [overflow-wrap:anywhere]">
+            “{step.message.content.trim()}”
+          </li>
+        ) : (
+          <ActivityRow key={step.activity.id} activity={step.activity} retried={step.retried} onJump={onJump} />
+        ),
+      )}
+    </ul>
   );
 }

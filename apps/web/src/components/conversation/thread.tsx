@@ -1,13 +1,11 @@
 'use client';
 
-// A lista de mensagens da conversa do agente (design: "Conversa do bot"): mensagem do dono em bolha à
-// direita (a ÚNICA bolha, UI-07) e resposta do bot em texto direto na coluna central, sem balão nem Faísca ao lado (phase 18), atividades de ferramenta
-// agrupadas, cartões de sistema e as mensagens que ainda esperam a vez ("Na fila"). A resposta do bot aparece INTEIRA, de uma vez, quando
-// a etapa do modelo termina (T19, decisão do dono): o texto em escrita fica escondido e a linha da Faísca acima do composer (`WorkingLine`, fora desta lista) cobre a espera.
+// A lista de mensagens da conversa do agente (desenho aprovado em `docs/identidade/telas/20-conversa-ui.html`): a mensagem do dono em bolha à direita, cada execução do agente numa
+// caixa (`AnswerBox`), o separador de dia, as verificações sem novidade, os cartões de sistema e as mensagens que ainda esperam a vez ("Na fila"). O que vira o quê é decidido por
+// `buildEntries` (`timeline.ts`). A resposta aparece INTEIRA quando a execução termina; até lá só a linha da Faísca acima do composer (`WorkingLine`, fora desta lista) muda.
 //
-// Faísca (phase 5, F1 e F7; ID-01 e ID-02): a conversa vazia mostra a Faísca de 112 px (96 px em tela estreita) com a entrada única e o olhar que segue o
-// cursor; e os cartões recebem o bot inteiro para mostrarem a Faísca nos casos do design
-// (ver `card-frame.tsx`). As respostas não têm Faísca ao lado (phase 18): a que trabalha é a da linha fixa `WorkingLine`. A cor é a do agente (`BotAvatar`).
+// Faísca (phase 5, F1 e F7; ID-01 e ID-02): a conversa vazia mostra a de 112 px (96 px em tela estreita) com a entrada única e o olhar que segue o cursor; a do cabeçalho de cada
+// resposta fica parada, e só se mexem a da linha ao vivo e a do que espera o dono (`card-frame.tsx`). A cor é a do agente (`BotAvatar`).
 //
 // Rolagem: o fim da conversa é seguido SÓ se o dono já estava no fim. Se ele subiu para ler e chega algo novo, aparece a pílula
 // "Novas mensagens" em vez de puxar a tela.
@@ -18,47 +16,35 @@
 // inserir mensagens acima, a rolagem é compensada pela altura que entrou (`useLayoutEffect` de `viewed`). A âncora de rolagem nativa
 // (`overflow-anchor`) fica desligada de propósito: ela não existe em todos os navegadores (o do iPhone não a tem) e somaria à compensação.
 //
-// Barra de ações (phase 4, F6 e F7): cada mensagem do dono e a última bolha de texto de cada resposta levam a `MessageActions` logo abaixo, dentro
-// de um `.message-group` (a área cujo hover ou foco revela a barra no desktop); a da última resposta fica sempre visível (`answerBarsOf`). O `id`
-// `message-<id>` continua na bolha, não no grupo: o salto, o destaque e os testes medem a bolha sem a barra.
-//
-// Complemento (phase 4, F5): os pendentes da execução ativa aparecem como bolhas "Complemento · aguardando" com "Cancelar" no fim (depois do
-// atividades em curso e antes da fila), e a mensagem já lida leva a legenda "complemento" acima da bolha do dono.
+// Complemento (phase 4, F5): os pendentes da execução ativa aparecem como bolhas "Complemento · aguardando" com "Cancelar" no fim (depois das
+// respostas e antes da fila), e a mensagem já lida leva a legenda "complemento" acima da bolha do dono.
 //
 // Mensagem que não saiu (catálogo, "Conversa: falha ao enviar"; CONV-03): a falha de rede ao enviar deixa a mensagem no fim da lista, esmaecida, com o motivo e
 // "Tentar de novo" (`FailedBubble`; o estado é de `useConversation`, só no cliente).
-//
-// Arquivos gerados pelo Python (phase 4, F10): os anexos das atividades `run_python` aparecem sob a resposta da execução, antes da barra de ações
-// (`GeneratedFiles`; o lugar é decidido por `generatedFilesOf`).
-//
-// Artefatos da resposta (phase 14, passo 7; A4): sob a resposta, depois dos arquivos gerados e antes da barra de ações, uma LINHA por tabela ou doc que o bot criou ou alterou (phase 18, A13: ícone, tipo e título, sem moldura)
-// (`ArtifactCards`; o lugar e o agrupamento por execução, tipo e id são de `artifactsOf`). A linha é um link para a conversa com `?artefato=`, que abre o painel (`ConversationView`
-// monta o endereço, `artifactLinks` de `useArtifactPanel`, que também marca a linha do artefato aberto).
-import type { Bot, CardView, ComplementView, TextMessageView } from '@aion/shared';
-import { ArrowDown, CalendarClock, Clock, CornerDownRight, LoaderCircle, Mail, Paperclip, TriangleAlert } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref } from 'react';
+import type { Bot, ComplementView, TextMessageView } from '@aion/shared';
+import { ArrowDown, CalendarClock, CornerDownRight, LoaderCircle, Paperclip, TriangleAlert } from 'lucide-react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { toast } from 'sonner';
-import { ArtifactCards, type ArtifactLinks } from '@/components/artifacts/artifact-card';
+import type { ArtifactLinks } from '@/components/artifacts/artifact-card';
 import { StatusBadge } from '@/components/settings/status-badge';
 import { Button } from '@/components/ui/button';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { readableNameColor } from '@/components/bots/bot-display';
 import { useOwnerTimeZone } from '@/components/settings/settings-provider';
-import { formatTimeInZone } from '@/lib/format';
+import { dayKeyInZone, formatTimeInZone } from '@/lib/format';
 import { useGaze } from '@/components/mascot/use-gaze';
 import { cn } from '@/lib/cn';
-import { ActivityGroup } from './activity-block';
+import { AnswerBox } from './answer-box';
 import { SystemLine } from './card-frame';
 import { activeRunOf, compareIds, queuedRunsOf, type ConversationState } from './conversation-state';
-import { AttachmentList, GeneratedFiles } from './attachment-list';
+import { AttachmentList } from './attachment-list';
 import type { ConversationSource } from './conversation-api';
-import { Markdown } from './markdown';
-import { ProactiveMessageMenu } from '@/components/proactivity/proactive-message-menu';
-import { MessageActions } from './message-actions';
+import { CopyButton } from './copy-button';
+import { DaySeparator, QuietRuns } from './day-lines';
 import { OlderZone, type OlderPhase } from './older-zone';
 import type { FailedSend } from './use-conversation';
 import { SystemCardMessage } from './system-card';
-import { answerBarsOf, artifactsOf, buildBlocks, generatedFilesOf, lastVisibleItem, workLinesOf } from './timeline';
+import { buildEntries, lastVisibleItem, type Entry } from './timeline';
 import type { OlderResult } from './use-conversation';
 
 /** Distância do fim, em px, até a qual o dono ainda "está no fim" (acompanha o streaming). */
@@ -68,42 +54,43 @@ const LOAD_TOP_PX = 200;
 /** Páginas anteriores que o salto até uma mensagem antiga carrega, no máximo, antes de desistir (spec F4). */
 const MAX_JUMP_PAGES = 100;
 const HIGHLIGHT_MS = 2_000;
+/** A bolha do dono, a única da conversa: com hora, na fila, como complemento ou sem enviar. O canto de baixo à direita menor aponta para quem escreveu. */
+const OWNER_BUBBLE = 'whitespace-pre-wrap rounded-lg rounded-br-[6px] bg-selected px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere]';
 
 /**
- * Resumo do que está no fim da conversa: muda quando chega mensagem nova ou o texto da última cresce, mas não ao carregar antigas. Só
- * conta o que a tela mostra: o texto em escrita (escondido) cresce a cada pedaço e não pode acender a pílula "Novas mensagens".
+ * Assinatura do fim da conversa: muda quando algo novo aparece no fim da tela. Sai das entradas, e não das mensagens, para o andamento que fica só na linha ao vivo não acender
+ * "Novas mensagens".
  */
-function tailSignature(state: ConversationState): string {
-  const last = lastVisibleItem(state.items);
-  const tail = last === undefined ? '' : `${last.id}:${last.status}:${last.kind === 'text' || last.kind === 'card' ? last.content.length : (last.result?.length ?? -1)}`;
-  return `${tail}|${state.runs.map((run) => `${run.id}:${run.status}:${run.complements?.length ?? 0}`).join(',')}`;
+function tailSignature(entries: readonly Entry[], state: ConversationState): string {
+  const last = entries.at(-1);
+  const tail = last === undefined ? '' : `${last.key}:${last.at}:${last.type === 'answer' || last.type === 'quiet' ? last.itemIds.length : last.type === 'card' ? last.message.content.length : 0}`;
+  return `${entries.length}:${tail}|${state.runs.map((run) => `${run.id}:${run.status}:${run.complements?.length ?? 0}`).join(',')}`;
 }
 
 /**
- * Bolha do dono (caixas de anexo acima do texto) com a barra de ações à direita, abaixo dela; Copiar leva o texto como foi digitado. A mensagem lida
- * como complemento durante a execução (phase 4, F5) leva a legenda "complemento" acima, alinhada à direita (ícone decorativo).
+ * Bolha do dono (caixas de anexo acima do texto), com a hora e o Copiar abaixo dela; Copiar leva o texto como foi digitado. A mensagem lida como complemento durante a execução
+ * (phase 4, F5) leva a legenda "complemento" acima, alinhada à direita (ícone decorativo).
  */
 function UserBubble({ message, highlighted, source }: { message: TextMessageView; highlighted: boolean; source: ConversationSource }) {
+  const timeZone = useOwnerTimeZone();
   return (
-    <div className="message-group flex flex-col items-end">
+    <div className="message-group flex flex-col items-end" data-owner-message="">
       {message.complement ? (
         <p className="mb-1 flex items-center gap-1 text-xs text-muted">
           <CornerDownRight className="size-3.5" strokeWidth={1.5} aria-hidden />
           complemento
         </p>
       ) : null}
-      <div
-        id={`message-${message.id}`}
-        className={cn(
-          // Celular (catálogo, "Conversa"): até 85 % da coluna e o canto de baixo à direita menor, apontando para quem escreveu.
-          'max-w-[85%] whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px] md:max-w-[80%]',
-          highlighted && 'outline-2 outline-focus',
-        )}
-      >
+      <div id={`message-${message.id}`} className={cn(OWNER_BUBBLE, 'max-w-[85%] md:max-w-[75%]', highlighted && 'outline-2 outline-focus')}>
         <AttachmentList files={message.attachments ?? []} source={source} />
         {message.content}
       </div>
-      <MessageActions text={message.content} align="end" />
+      <div className="mt-1 flex h-4 items-center gap-1 pr-1">
+        <CopyButton text={message.content} label="Copiar" />
+        <time dateTime={message.createdAt} className="text-xs text-subtle">
+          {formatTimeInZone(message.createdAt, timeZone)}
+        </time>
+      </div>
     </div>
   );
 }
@@ -114,8 +101,8 @@ function UserBubble({ message, highlighted, source }: { message: TextMessageView
  */
 function FailedBubble({ failed, onRetry }: { failed: FailedSend; onRetry: (id: string) => void }) {
   return (
-    <div className="ml-auto flex max-w-[88%] flex-col items-end gap-1 md:max-w-[80%]" data-send="failed">
-      <div className="whitespace-pre-wrap rounded-lg bg-surface px-4 py-2 text-[15px]/6 opacity-70 [overflow-wrap:anywhere] max-md:rounded-br-[6px]">
+    <div className="ml-auto flex max-w-[85%] flex-col items-end gap-1 md:max-w-[75%]" data-send="failed">
+      <div className={cn(OWNER_BUBBLE, 'opacity-70')}>
         {failed.fileNames.length > 0 ? (
           <p className="mb-1 flex items-center gap-1 text-[13px] text-muted">
             <Paperclip className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
@@ -143,8 +130,8 @@ function FailedBubble({ failed, onRetry }: { failed: FailedSend; onRetry: (id: s
 function PendingComplement({ complement, source, onCancel }: { complement: ComplementView; source: ConversationSource; onCancel: (id: string) => Promise<void> }) {
   const [cancelling, setCancelling] = useState(false);
   return (
-    <div className="ml-auto flex max-w-[88%] animate-[card-in_150ms_var(--ease-out)] flex-col items-end gap-1 md:max-w-[80%]" data-complement="pending">
-      <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px]"><AttachmentList files={complement.attachments} source={source} />{complement.content}</div>
+    <div className="ml-auto flex max-w-[85%] animate-[card-in_150ms_var(--ease-out)] flex-col items-end gap-1 md:max-w-[75%]" data-complement="pending">
+      <div className={OWNER_BUBBLE}><AttachmentList files={complement.attachments} source={source} />{complement.content}</div>
       <div className="flex flex-wrap items-center justify-end gap-2">
         <StatusBadge tone="neutral">Complemento · aguardando</StatusBadge>
         <Button
@@ -161,19 +148,6 @@ function PendingComplement({ complement, source, onCancel }: { complement: Compl
         </Button>
       </div>
     </div>
-  );
-}
-
-/** De onde veio a mensagem que o agente começou sozinho, e a que horas (P9). À parte para só ela depender do fuso do dono. */
-function ProactiveOrigin({ origin, email, at }: { origin: string; email?: boolean; at: string }) {
-  const timeZone = useOwnerTimeZone();
-  const Icon = email ? Mail : Clock;
-  return (
-    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-muted">
-      <Icon className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
-      <span className="min-w-0 truncate">{origin}</span>
-      <span className="shrink-0">· {formatTimeInZone(at, timeZone)}</span>
-    </p>
   );
 }
 
@@ -230,35 +204,17 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
   const stuck = useRef(true);
   const [showPill, setShowPill] = useState(false);
   const [highlightId, setHighlightId] = useState<string | null>(null);
-  // Barra de ações no celular (phase 18, A16): só a última resposta a mostra; nas outras ela aparece ao tocar na resposta (uma por vez, `tappedBar` é a chave do bloco).
-  // No desktop nada disso vale (a barra segue o hover e o foco). O toque num link, botão ou na própria barra não alterna.
-  const [tappedBar, setTappedBar] = useState<string | null>(null);
-  const toggleBar = (key: string) => (event: MouseEvent<HTMLElement>) => {
-    if ((event.target as HTMLElement).closest('[data-message-actions], a, button')) return;
-    setTappedBar((current) => (current === key ? null : key));
-  };
   const [olderPhase, setOlderPhase] = useState<OlderPhase>('idle');
   /** Carga em curso: rolagem, botão e salto que pedem durante ela esperam a mesma, em vez de buscar a mesma página duas vezes. */
   const olderInFlight = useRef<Promise<OlderResult> | null>(null);
   /** A lista como ficou no último commit (primeira mensagem, se há mais para trás e altura da rolagem): base da compensação e do salto. */
   const viewed = useRef({ firstId: null as string | null, hasMore: false, height: 0 });
 
-  const blocks = useMemo(() => buildBlocks(state.items), [state.items]);
-  const answerBars = useMemo(() => answerBarsOf(blocks), [blocks]);
-  // Linhas de trabalho (phase 18): uma por execução, no primeiro bloco de atividades dela; o bloco seguinte da mesma execução vale `null` e não desenha linha.
-  const workLines = useMemo(() => workLinesOf(blocks, state.items), [blocks, state.items]);
-  // Arquivos gerados pelo Python (phase 4, F10): sob a última bolha de texto da execução, ou sob as atividades dela quando não há texto.
-  const generated = useMemo(() => generatedFilesOf(blocks), [blocks]);
-  // Cartões de artefato (phase 14, A4): um por tabela ou doc criado ou alterado na resposta, no mesmo lugar dos arquivos gerados.
-  const artifacts = useMemo(() => artifactsOf(blocks), [blocks]);
-  /** Os cartões de artefato que ficam sob o bloco `key` (nada, se a resposta dele não criou nem alterou artefato). */
-  const artifactCardsOf = (key: string) => {
-    const refs = artifacts.get(key);
-    return refs ? <ArtifactCards artifacts={refs} links={artifactLinks} /> : null;
-  };
+  const timeZone = useOwnerTimeZone();
+  const entries = useMemo(() => buildEntries(state.items, state.runs, (iso) => dayKeyInZone(new Date(iso), timeZone)), [state.items, state.runs, timeZone]);
   const active = activeRunOf(state);
   // A mensagem guardada depois de uma falha também é "algo novo no fim": quem estava no fim continua lá e a vê.
-  const signature = `${tailSignature(state)}|${failedSends.map((failed) => failed.id).join(',')}`;
+  const signature = `${tailSignature(entries, state)}|${failedSends.map((failed) => failed.id).join(',')}`;
 
   const queued = queuedRunsOf(state);
 
@@ -370,8 +326,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
 
   // "Tentar novamente" só aparece na falha que é o ÚLTIMO item da conversa e com o bot livre: depois de uma repetição (ou de
   // qualquer mensagem nova) a falha antiga deixa de ser candidata, como a API também recusa.
-  const lastBlock = blocks.at(-1);
-  const retryableId = lastBlock?.type === 'card' && (lastBlock.message.card.type === 'run_failed' || lastBlock.message.card.type === 'run_limit' && lastBlock.message.card.limit === 'tokens' && !lastBlock.message.card.continuation?.automatic) && state.runs.length === 0 ? lastBlock.key : null;
+  const last = state.runs.length === 0 ? lastVisibleItem(state.items) : undefined;
+  const retryable = last?.kind === 'card' && (last.card.type === 'run_failed' || (last.card.type === 'run_limit' && last.card.limit === 'tokens' && !last.card.continuation?.automatic)) ? last : null;
 
   const empty = state.items.length === 0 && state.runs.length === 0 && failedSends.length === 0;
 
@@ -397,7 +353,7 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
             </h2>
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 pb-8 pt-4">
+          <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 pb-8 pt-4">
             <OlderZone
               hasMore={state.hasMore}
               phase={olderPhase}
@@ -408,71 +364,28 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
               }}
             />
 
-            {blocks.map((block) => {
-              switch (block.type) {
+            {entries.map((entry) => {
+              switch (entry.type) {
+                case 'day':
+                  return <DaySeparator key={entry.key} at={entry.at} />;
                 case 'user':
-                  return <UserBubble source={source} key={block.key} message={block.message} highlighted={highlightId === block.key} />;
-                case 'assistant':
-                  return (
-                    // Resposta do bot (UI-07): texto direto na coluna central, sem balão, sem borda e sem a Faísca ao lado; só a mensagem do dono é balão.
-                    <div key={block.key} className="message-group" onClick={toggleBar(block.key)}>
-                      <div id={`message-${block.key}`} className={cn('w-full max-w-full rounded-md', highlightId === block.key && 'outline-2 outline-focus')}>
-                        {block.message.proactive ? (
-                          // Mensagem que o agente começou sozinho: a origem em cima diz por que ele falou, e a régua na cor dele a separa das respostas.
-                          <>
-                            <ProactiveOrigin origin={block.message.proactive.origin} email={block.message.proactive.email} at={block.message.createdAt} />
-                            <div className="border-l-2 pl-3" style={{ borderColor: bot.color }}>
-                              <Markdown>{block.message.content}</Markdown>
-                            </div>
-                          </>
-                        ) : (
-                          <Markdown>{block.message.content}</Markdown>
-                        )}
-                        {block.message.incomplete ? <p className="mt-2 text-sm text-muted">Resposta incompleta: limite de saída atingido.</p> : null}
-                      </div>
-                      <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
-                      {artifactCardsOf(block.key)}
-                      {answerBars.withBar.has(block.key) ? (
-                        <MessageActions
-                          text={block.message.content}
-                          align="start"
-                          model={block.message.model}
-                          pinned={answerBars.pinned === block.key}
-                          open={tappedBar === block.key}
-                          extra={block.message.proactive ? <ProactiveMessageMenu botId={bot.id} botName={bot.name} messageId={block.message.id} less={block.message.proactive.less === true} /> : undefined}
-                        />
-                      ) : null}
-                    </div>
-                  );
-                case 'activities': {
-                  const workLine = workLines.get(block.key);
-                  const group = workLine ? <ActivityGroup line={workLine} bot={bot} live={active !== null && block.activities[0]?.runId === active.id} onJump={(id) => void jumpTo(id)} /> : null;
-                  return (
-                    <Fragment key={block.key}>
-                      {group}
-                      <GeneratedFiles files={generated.get(block.key) ?? []} source={source} />
-                      {artifactCardsOf(block.key)}
-                    </Fragment>
-                  );
-                }
+                  return <UserBubble source={source} key={entry.key} message={entry.message} highlighted={highlightId === entry.key} />;
+                case 'quiet':
+                  return <QuietRuns key={entry.key} entry={entry} highlightId={highlightId} />;
+                case 'answer':
+                  return <AnswerBox key={entry.key} entry={entry} bot={bot} source={source} artifactLinks={artifactLinks} highlightId={highlightId} onJump={(id) => void jumpTo(id)} />;
                 case 'card': {
-                  const cardBody = (
-                    <SystemCardMessage
-                      message={block.message as CardView}
-                      bot={bot}
-                      onRetry={block.key === retryableId && block.message.runId !== null ? () => onRetry(block.message.runId as string, block.message.card.type === 'run_limit' ? block.message.id : undefined) : undefined}
-                    />
-                  );
+                  const runId = entry.message.id === retryable?.id ? retryable.runId : null;
                   return (
-                    <div key={block.key} id={`message-${block.key}`} className={cn('rounded-md', highlightId === block.key && 'outline-2 outline-focus')}>
-                      {cardBody}
+                    <div key={entry.key} id={`message-${entry.key}`} className={cn('rounded-lg', highlightId === entry.key && 'outline-2 outline-focus')}>
+                      <SystemCardMessage message={entry.message} bot={bot} onRetry={runId === null ? undefined : () => onRetry(runId, entry.message.card.type === 'run_limit' ? entry.message.id : undefined)} />
                     </div>
                   );
                 }
               }
             })}
 
-            {/* Complementos ainda não lidos: depois das atividades em curso, antes da fila. A linha da Faísca ("Trabalhando…") não está na lista: fica fixa acima do composer (`WorkingLine`). */}
+            {/* Complementos ainda não lidos: depois das respostas, antes da fila. A linha da Faísca ("Trabalhando…") não está na lista: fica fixa acima do composer (`WorkingLine`). */}
             {(active?.complements ?? []).map((complement) => (
               <PendingComplement key={`complement-${complement.id}`} complement={complement} source={source} onCancel={onCancelComplement} />
             ))}
@@ -484,8 +397,8 @@ export function Thread({ bot, state, onRetry, onCancelComplement, loadOlder, foc
                   Aguardando a vez do agente.
                 </SystemLine>
               ) : (
-                <div key={run.id} className="ml-auto flex max-w-[88%] flex-col items-end gap-1 md:max-w-[80%]">
-                  <div className="whitespace-pre-wrap rounded-lg bg-surface grad-sheen px-4 py-2 text-[15px]/6 [overflow-wrap:anywhere] max-md:rounded-br-[6px]"><AttachmentList files={run.attachments ?? []} source={source} />{run.input}</div>
+                <div key={run.id} className="ml-auto flex max-w-[85%] flex-col items-end gap-1 md:max-w-[75%]">
+                  <div className={OWNER_BUBBLE}><AttachmentList files={run.attachments ?? []} source={source} />{run.input}</div>
                   {active !== null || index > 0 ? <StatusBadge tone="neutral">Na fila</StatusBadge> : null}
                 </div>
               ),

@@ -1,27 +1,21 @@
 'use client';
 
-// Moldura do cartão de sistema e a linha discreta (phase 18, A12 a A15). Dois componentes no mesmo arquivo para os fluxos (`system-card.tsx`, `approval-card.tsx`,
-// `routine-card.tsx`, `memory-card.tsx` e `objective.tsx`) usarem a MESMA forma sem se importarem em círculo:
-//   - `SystemCard`: o CARTÃO neutro, só para o que pede uma decisão ou uma retomada do dono (aprovação, rotina criada ou alterada, falha, limite): bloco de largura total
-//     em `--bg-surface` com uma borda fina neutra, sem borda lateral colorida e sem brilho; o tom (`warning`, `danger`) só pinta o título e o ícone da legenda.
-//     No celular (ServerCard do catálogo `docs/identidade/telas/12-celular-e-app.html`): `p-3`, título em 14/600, texto em 13, a borda inteira no tom do cartão e as
-//     ações sempre numa linha abaixo do corpo.
-//   - `SystemLine`: a LINHA, para o que só informa (memória, objetivo, rotina executada, avisos): ícone pequeno, texto e link ou ação inline, sem moldura nem fundo. O corpo
-//     opcional (o diff da memória, o texto do objetivo) vai logo abaixo, recuado e menor. Ambos são `<section aria-label>`, então continuam uma região para leitor de tela.
+// As formas do que o sistema conta na conversa, num arquivo só para os cartões usarem a MESMA forma sem se importarem em círculo:
+//   - `NeedCard`: a moldura FORTE, só para o que espera o dono ou parou o trabalho (C8 do plano da conversa: aprovação pendente, falha, limite). Única borda colorida e única com Faísca.
+//   - `SystemCard`: o CARTÃO neutro, para o que pede uma escolha mas já vale ou pode esperar (rotina criada ou alterada, cofre): `--bg-surface` com borda fina; o tom só pinta a legenda
+//     (e a borda, no celular).
+//   - `ChangeLine`: uma linha de "O que mudou", no pé da resposta que a causou (memória, Alma, assunto, aprovação respondida).
+//   - `SystemLine`: a LINHA solta, para o que só informa e não pertence a uma resposta (execução interrompida, rotina perdida, avisos): ícone, texto e link, sem moldura.
+// Todas são `<section aria-label>`, uma região para o leitor de tela.
 //
-
 // Todo ícone da legenda leva `data-icon` com o nome do componente do ícone (`ShieldCheck`, `CalendarClock`...), o gancho do E2E para saber qual ícone saiu sem depender da classe do
 // desenho (A32); o mesmo vale para o `EmptyState` e para os giros de espera (`data-icon="LoaderCircle"`).
 //
-// Faísca (F1 e F7 da phase 5): os cartões de aprovação pendente, de falha, de limite e de rotina (a criada ou alterada e a execução que falhou) trocam o ícone de 14 px da legenda pela Faísca de 32 px
-// no estado do cartão (`faiscaState`), na cor do agente; os demais seguem com o ícone. A moldura é o ÚNICO
-// lugar que decide o movimento dos cartões (orçamento de movimento: só o que pede a atenção do dono se mexe): só `waiting` anima (a aprovação pendente), qualquer
-// outro estado fica parado, para o histórico da conversa não ter vários laços rodando durante a rolagem.
+// Movimento (F7 da phase 5): só a Faísca do que espera o dono (`NeedCard` em `warning`) se mexe; a da falha fica parada, para o histórico não ter vários laços durante a rolagem.
 import type { Bot } from '@aion/shared';
 import type { LucideIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { BotAvatar } from '@/components/bots/bot-avatar';
-import type { FaiscaState } from '@/components/mascot/faisca-detail';
 import { cn } from '@/lib/cn';
 
 export type CardTone = 'bot' | 'warning' | 'danger';
@@ -40,49 +34,24 @@ const TONE_BORDER: Record<CardTone, string> = {
   danger: 'max-md:border-danger/40',
 };
 
-/**
- * Contêiner do cartão. `actions` fica à direita do corpo (no celular, sempre na linha de baixo, com a Faísca ainda à esquerda do corpo). Com `faiscaState` a Faísca de 32 px
- * ocupa o lugar do ícone da legenda; o título e o texto do cartão continuam sendo quem diz o estado (a Faísca é decorativa).
- */
-export function SystemCard({
-  icon: Icon,
-  title,
-  tone = 'bot',
-  actions,
-  bot,
-  faiscaState,
-  children,
-}: {
-  icon: LucideIcon;
-  title: string;
-  tone?: CardTone;
-  actions?: ReactNode;
-  /** O agente dono da conversa (a cor da Faísca). Obrigatório quando há `faiscaState`; o cartão só com ícone não precisa dele. */
-  bot?: Bot;
-  /** Estado da Faísca do cartão. Sem ele o cartão mostra o ícone da legenda. */
-  faiscaState?: FaiscaState;
-  children: ReactNode;
-}) {
-  const showFaisca = faiscaState !== undefined;
+/** Contêiner do cartão neutro. `actions` fica à direita do corpo e, no celular ou sem espaço, na linha de baixo. */
+export function SystemCard({ icon: Icon, title, tone = 'bot', actions, children }: { icon: LucideIcon; title: string; tone?: CardTone; actions?: ReactNode; children: ReactNode }) {
   return (
     <section
       aria-label={title}
       className={cn(
-        'flex w-full flex-wrap items-start gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2.5 max-md:gap-y-2.5 max-md:py-3',
+        'flex w-full flex-wrap items-start gap-x-4 gap-y-2 rounded-lg border border-line bg-surface px-3.5 py-3 max-md:gap-y-2.5',
         TONE_BORDER[tone],
         'animate-[card-in_150ms_var(--ease-out)]',
       )}
     >
-      {/* Largura-base de 16 rem: se o corpo (com a Faísca) e as ações não cabem lado a lado (mobile), as ações descem para a linha de baixo. */}
-      <div className="flex min-w-0 flex-[1_1_16rem] items-start gap-3">
-        {showFaisca && bot ? <BotAvatar owner={bot} size={32} state={faiscaState} still={faiscaState !== 'waiting'} /> : null}
-        <div className="min-w-0 flex-1">
-          <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium max-md:text-sm max-md:font-semibold', TONE_TEXT[tone])}>
-            {showFaisca ? null : <Icon className="size-3.5 shrink-0" strokeWidth={1.5} data-icon={Icon.displayName} aria-hidden />}
-            {title}
-          </p>
-          <div className="text-sm text-fg [overflow-wrap:anywhere] max-md:text-[13px]/[18px]">{children}</div>
-        </div>
+      {/* Largura-base de 16 rem: se o corpo e as ações não cabem lado a lado, as ações descem para a linha de baixo. */}
+      <div className="min-w-0 flex-[1_1_16rem]">
+        <p className={cn('mb-1 flex items-center gap-1.5 text-xs font-medium max-md:text-sm max-md:font-semibold', TONE_TEXT[tone])}>
+          <Icon className="size-3.5 shrink-0" strokeWidth={1.5} data-icon={Icon.displayName} aria-hidden />
+          {title}
+        </p>
+        <div className="text-sm text-fg [overflow-wrap:anywhere] max-md:text-[13px]/[18px]">{children}</div>
       </div>
       {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2 max-md:basis-full">{actions}</div> : null}
     </section>
@@ -116,6 +85,57 @@ export function SystemLine({
         {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
       </div>
       {children ? <div className="mt-1 pl-6 text-xs text-muted [overflow-wrap:anywhere]">{children}</div> : null}
+    </section>
+  );
+}
+
+/**
+ * O que espera o dono ou parou o trabalho (C8): aprovação pendente, falha e limite atingido. É a única moldura colorida da conversa, com a Faísca e o título grande. `label` é o nome da
+ * região para o leitor de tela; `title`, o que se lê.
+ */
+export function NeedCard({
+  label,
+  title,
+  detail,
+  tone,
+  bot,
+  actions,
+  children,
+}: {
+  label: string;
+  title: ReactNode;
+  detail: ReactNode;
+  tone: 'warning' | 'danger';
+  bot: Bot;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
+  const waiting = tone === 'warning';
+  return (
+    <section aria-label={label} className={cn('w-full animate-[card-in_150ms_var(--ease-out)] rounded-lg border-[1.5px] bg-surface p-3.5 text-sm text-fg', waiting ? 'border-warning' : 'border-danger')}>
+      <div className="flex items-center gap-2.5">
+        <BotAvatar owner={bot} size={32} state={waiting ? 'waiting' : 'error'} still={!waiting} />
+        <div className="min-w-0 flex-1">
+          <p className="text-[15px]/5 font-semibold [overflow-wrap:anywhere]">{title}</p>
+          <p className={cn('text-[13px]/[18px]', waiting ? 'text-warning' : 'text-danger')}>{detail}</p>
+        </div>
+      </div>
+      {children ? <div className="mt-2.5 [overflow-wrap:anywhere]">{children}</div> : null}
+      {actions ? <div className="mt-3.5 flex flex-wrap items-center gap-2">{actions}</div> : null}
+    </section>
+  );
+}
+
+/** Ação em texto de uma linha de mudança (Desfazer, Ver etapas, Abrir). */
+export const CHANGE_ACTION = 'inline-flex min-h-9 shrink-0 items-center rounded-md px-0.5 text-[13px] font-medium text-info hover:underline disabled:opacity-50 max-md:min-h-11';
+
+/** Uma linha de "O que mudou", no pé da resposta (C6): ícone, uma frase e a ação. `label` é o nome da região. */
+export function ChangeLine({ icon: Icon, label, actions, children }: { icon: LucideIcon; label: string; actions?: ReactNode; children: ReactNode }) {
+  return (
+    <section aria-label={label} className="flex min-h-10 w-full items-center gap-2.5 text-[13px]/[18px] text-muted max-md:min-h-11">
+      <Icon className="size-4 shrink-0" strokeWidth={1.5} data-icon={Icon.displayName} aria-hidden />
+      <div className="min-w-0 flex-1 py-1 [overflow-wrap:anywhere]">{children}</div>
+      {actions ? <div className="flex shrink-0 items-center gap-3">{actions}</div> : null}
     </section>
   );
 }

@@ -1,24 +1,23 @@
 'use client';
 
-// Tudo que o sistema conta na conversa fora da fala do bot (F6, F7, F9, F11, F12, F13), em DUAS formas (phase 18, A12 a A15; as molduras estão em `card-frame.tsx`):
-//   - CARTÃO neutro (`SystemCard`), só para o que pede uma decisão ou uma retomada do dono: aprovação (`approval-card.tsx`), rotina criada ou alterada e a proposta antiga
-//     (`routine-card.tsx`), falha, limite atingido, a execução de rotina que falhou, estourou o limite ou expirou e os cartões do cofre (`vault/vault-cards.tsx`);
-//   - LINHA discreta (`SystemLine`), para o que só informa: execução interrompida, modelo sem ferramentas, memória, Alma e objetivo (cartão antigo) atualizados, nome definido,
-//     rotina executada com sucesso (ou iniciada ou interrompida), rotina perdida e os avisos de rotina confirmada, recusada ou editada. Desfazer, aplicar e "Ver rotina" ficam na
-//     própria linha.
-// A pergunta do nome do agente (`agent_naming`) é a exceção: é desenhada como fala do agente, com o campo da resposta (`agent-naming-card.tsx`).
-// Os próximos tipos entram como novos casos de `SystemCardMessage`, escolhendo uma das duas formas, sem criar outra moldura.
-//
-// Faísca nos cartões (F1 e F7 da phase 5): só falha e limite atingido (aqui, `error`), a aprovação pendente (`waiting`, em `approval-card.tsx`) e a rotina que falhou
-// (o estado do desfecho, em `routine-card.tsx`) mostram a Faísca na cor do agente; as linhas nunca a mostram (mantêm o ícone). Cada
-// cartão decide se mostra e com que estado; a moldura (`card-frame.tsx`) decide o movimento.
+// Tudo que o sistema conta na conversa fora da fala do bot (F6, F7, F9, F11, F12, F13). Cada tipo escolhe uma das formas de `card-frame.tsx`, e tipo novo entra como caso novo de
+// `SystemCardMessage`, sem criar outra moldura:
+//   - moldura forte: aprovação pendente, falha, limite atingido e a execução de rotina que falhou, estourou o limite ou expirou;
+//   - cartão neutro: rotina criada ou alterada (e a proposta antiga) e os do cofre (`vault/vault-cards.tsx`);
+//   - linha de "O que mudou" no pé da resposta (`answer-box.tsx`): memória, Alma, assunto e aprovação respondida;
+//   - linha solta: execução interrompida, continuação automática, modelo sem ferramentas, objetivo (cartão antigo), nome definido, rotina perdida e os avisos de rotina.
+// A execução de tarefa que deu certo não tem cartão: vira a origem da resposta ou a linha das verificações sem novidade (`timeline.ts`).
+// A pergunta do nome do agente (`agent_naming`) é a exceção: é desenhada como resposta do agente, com o campo do nome (`agent-naming-card.tsx`).
 import type { Bot, CardView } from '@aion/shared';
-import { Gauge, Square, TriangleAlert, Wrench } from 'lucide-react';
+import { Gauge, Square, Wrench } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { modelFullName } from '@/components/models/model-label';
 import { useModelEntry } from '@/components/models/use-models';
 import { Button } from '@/components/ui/button';
 import { ApprovalCardView } from './approval-card';
-import { SystemCard, SystemLine } from './card-frame';
+import { NeedCard, SystemLine } from './card-frame';
+import { useOwnerTimeZone } from '@/components/settings/settings-provider';
+import { formatTimeInZone } from '@/lib/format';
 import { AgentNamedLine, AgentNamingCardView } from './agent-naming-card';
 import { ObjectiveCardView } from './objective';
 import { MemoryCardView } from './memory-card';
@@ -72,9 +71,31 @@ function ModelWithoutToolsLine({ model }: { model: string }) {
   );
 }
 
+/** Moldura forte do que parou o trabalho, com a hora e, quando dá para retomar, a ação. À parte para só ela depender do fuso do dono. */
+function StoppedCard({ label, title, verb, at, bot, action, onAction, children }: { label: string; title: string; verb: string; at: string; bot: Bot; action?: string; onAction?: () => void; children: ReactNode }) {
+  const timeZone = useOwnerTimeZone();
+  return (
+    <NeedCard
+      label={label}
+      title={title}
+      detail={`${verb} às ${formatTimeInZone(at, timeZone)}`}
+      tone="danger"
+      bot={bot}
+      actions={
+        action && onAction ? (
+          <Button variant="primary" size="sm" className="max-md:h-11 max-md:flex-1" onClick={onAction}>
+            {action}
+          </Button>
+        ) : null
+      }
+    >
+      {children}
+    </NeedCard>
+  );
+}
+
 /**
- * Corpo do cartão conforme o tipo. `bot` é o dono da conversa (o id para o desfazer da memória e a rotina proposta; a cor para a Faísca dos cartões que a
- * mostram). `onRetry` só vem para a última falha, quando a conversa está livre.
+ * Corpo do cartão conforme o tipo. `bot` é o dono da conversa (o id para o desfazer da memória e a rotina proposta; a cor para a Faísca da moldura forte). `onRetry` só vem para a última falha, quando a conversa está livre.
  */
 export function SystemCardMessage({ message, bot, onRetry }: { message: CardView; bot: Bot; onRetry?: () => void }) {
   const card = message.card;
@@ -92,11 +113,15 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
         </SystemLine>
       );
     case 'run_limit':
-      return (
-        <SystemCard icon={Gauge} title={card.continuation?.automatic ? `Continuação automática ${card.continuation.count}/3` : "Limite atingido"} tone="warning" bot={bot} faiscaState="error" actions={card.limit === 'tokens' && !card.continuation?.automatic && onRetry ? <Button variant="primary" size="sm" onClick={onRetry}>Continuar</Button> : null}>
-          <p>{card.continuation?.automatic ? 'O Aion retomou esta etapa automaticamente. O trecho anterior ficou incompleto e as ações confirmadas foram preservadas.' : card.limit === 'steps' ? 'O limite de chamadas de ferramenta desta execução foi atingido.' : card.limit === 'tokens' ? 'A resposta atingiu o limite de saída do modelo e está incompleta. Continuar preserva as ações já concluídas.' : 'O limite de tempo ativo desta execução foi atingido.'}</p>
+      return card.continuation?.automatic ? (
+        <SystemLine icon={Gauge} title={`Continuação automática ${card.continuation.count}/3`}>
+          O Aion retomou esta etapa automaticamente. O trecho anterior ficou incompleto e as ações confirmadas foram preservadas.
+        </SystemLine>
+      ) : (
+        <StoppedCard label="Limite atingido" title="Limite atingido" verb="A execução parou" at={message.createdAt} bot={bot} action={card.limit === 'tokens' ? 'Continuar' : undefined} onAction={onRetry}>
+          <p>{card.limit === 'steps' ? 'O limite de chamadas de ferramenta desta execução foi atingido.' : card.limit === 'tokens' ? 'A resposta atingiu o limite de saída do modelo e está incompleta. Continuar preserva as ações já concluídas.' : 'O limite de tempo ativo desta execução foi atingido.'}</p>
           <CompletedSteps steps={card.steps} />
-        </SystemCard>
+        </StoppedCard>
       );
     case 'approval':
       return <ApprovalCardView card={card} bot={bot} />;
@@ -141,22 +166,9 @@ export function SystemCardMessage({ message, bot, onRetry }: { message: CardView
       return <ModelWithoutToolsLine model={card.model} />;
     case 'run_failed':
       return (
-        <SystemCard
-          icon={TriangleAlert}
-          title="A execução falhou"
-          tone="danger"
-          bot={bot}
-          faiscaState="error"
-          actions={
-            onRetry ? (
-              <Button variant="primary" size="sm" onClick={onRetry}>
-                Tentar novamente
-              </Button>
-            ) : null
-          }
-        >
+        <StoppedCard label="A execução falhou" title="Não consegui terminar" verb="A execução falhou" at={message.createdAt} bot={bot} action="Tentar novamente" onAction={onRetry}>
           <p>{message.content}</p>
-        </SystemCard>
+        </StoppedCard>
       );
   }
 }

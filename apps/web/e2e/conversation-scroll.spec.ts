@@ -14,12 +14,12 @@ async function expectSingleScroll(page: Page, info: TestInfo, path: string, name
   for (let index = 0; index < 4; index++) {
     await field.fill(`Mensagem longa ${index} `.repeat(40)); await field.press('Enter');
     // Espera a resposta desta mensagem antes da próxima: a conversa fica com pares mensagem e resposta, sem fila.
-    await expect(log.getByRole('button', { name: 'Copiar' })).toHaveCount((index + 1) * 2, { timeout: 30_000 });
+    await expect(log.getByRole('article')).toHaveCount(index + 1, { timeout: 30_000 });
   }
   for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await page.setViewportSize({ width, height });
     await page.goto(path);
-    await expect(log.getByRole('button', { name: 'Copiar' }).first()).toBeVisible();
+    await expect(log.getByRole('article').first()).toBeVisible();
     const sizes = await page.evaluate(() => {
       const main = document.querySelector('main')!; const thread = document.querySelector('[role="log"]')!;
       return { mainScroll: main.scrollHeight, mainClient: main.clientHeight, logScroll: thread.scrollHeight, logClient: thread.clientHeight, docScroll: document.documentElement.scrollHeight, docClient: document.documentElement.clientHeight };

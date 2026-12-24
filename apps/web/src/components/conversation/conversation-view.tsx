@@ -43,7 +43,7 @@ import { cn } from '@/lib/cn';
 import { AgentCardsProvider } from './agent-card-context';
 import { Composer } from './composer';
 import { activeRunOf } from './conversation-state';
-import { isWorking } from './timeline';
+import { isWorking, liveSentence } from './timeline';
 import { WorkingLine } from './working-line';
 import { PROVIDER_REASON, SetupBanner } from './setup-banner';
 import { Thread, type ThreadHandle } from './thread';
@@ -397,6 +397,7 @@ export function ConversationView({ bot, footer, onSent, onBotChange }: { bot: Bo
             <WorkingLine
               bot={bot}
               activities={load.state.items.filter((item): item is ActivityView => item.kind === 'activity' && item.runId !== null && item.runId === active?.id)}
+              sentence={liveSentence(load.state.items, active?.id)}
               runStatus={active?.status}
             />
           ) : null}

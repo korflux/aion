@@ -4,13 +4,13 @@
 //      e o link colado funcionarem. O cartão ESCREVE esse valor (`artifactKey`) e a conversa o LÊ (`parseArtifactKey`). O valor vem da URL, que o dono pode digitar ou colar, e vira
 //      caminho de API dentro do painel: por isso só o formato exato passa (tipo em minúsculas e id que seja UUID); qualquer outra coisa fecha o painel em vez de abrir. `artifactPageHref`
 //      é a página própria de cada tipo (`/tabelas/[id]` e `/docs/[id]`), destino do "Abrir em tela inteira".
-//   2. `ArtifactCards`: a lista de LINHAS (phase 18, A13: ícone, tipo e título, sem moldura nem fundo; o nome do componente ficou) sob a resposta do bot, UM POR ARTEFATO criado ou alterado na resposta (`artifactsOf`, em `timeline.ts`, agrupa por execução, tipo e id). É a
-//      referência da atividade (`activity.artifacts`, passo 4) desenhada como link, nunca um cartão de sistema gravado: por isso não gera push nem bolinha de não lido.
+//   2. `ArtifactLines`: as linhas de "O que mudou" no pé da resposta (C6 do plano da conversa), UMA POR ARTEFATO criado ou alterado nela (`buildEntries`, em `conversation/timeline.ts`, agrupa
+//      por execução, tipo e id). É a referência da atividade (`activity.artifacts`, passo 4) desenhada como link, nunca um cartão gravado: por isso não gera push nem bolinha de não lido.
 //
-// Cada linha é um LINK para a própria conversa com o `?artefato=` (sem `scroll`: a conversa não pula), então abre no painel com um clique, em nova aba com o botão do meio e continua
-// um link para leitor de tela. O nome acessível é "Abrir <tipo> <título>"; o "Abrir" é só para leitor de tela e a linha do artefato que está no painel leva `aria-current`.
+// Cada linha tem um LINK para a própria conversa com o `?artefato=` (sem `scroll`: a conversa não pula), então abre no painel com um clique, em nova aba com o botão do meio e continua
+// um link para leitor de tela. O nome acessível é "Abrir <tipo> <título>" (à vista, só "Abrir") e o link do artefato que está no painel leva `aria-current`.
 import { docIdSchema, tableIdSchema, type ArtifactRef } from '@aion/shared';
-import { ChevronRight, FileText, Table2 } from 'lucide-react';
+import { FileText, Table2 } from 'lucide-react';
 import Link from 'next/link';
 import type { MouseEvent } from 'react';
 import { cn } from '@/lib/cn';
@@ -50,38 +50,33 @@ export interface ArtifactLinks {
 }
 
 /**
- * Os cartões de artefato sob a resposta. O título vem do servidor e do texto do artefato, então só entra como texto.
+ * As linhas dos artefatos em "O que mudou" (itens de lista; a lista é de quem chama). O título vem do servidor e do texto do artefato, então só entra como texto.
  */
-export function ArtifactCards({ artifacts, links }: { artifacts: readonly ArtifactRef[]; links: ArtifactLinks }) {
-  return (
-    <ul aria-label="Artefatos desta resposta" className="mt-1 flex flex-col items-start gap-0.5">
-      {artifacts.map((artifact) => {
-        const open = artifactKey(artifact) === links.openKey;
-        const Icon = artifact.type === 'table' ? Table2 : FileText;
-        return (
-          <li key={artifactKey(artifact)}>
-            <Link
-              href={links.hrefOf(artifact)}
-              onClick={(event) => links.onOpen?.(event, artifact)}
-              scroll={false}
-              prefetch={false}
-              aria-current={open ? 'true' : undefined}
-              className={cn(
-                'inline-flex max-w-full items-center gap-2 rounded-md px-1.5 py-1 text-left text-sm text-muted transition-colors hover:text-fg',
-                open && 'bg-selected text-fg',
-              )}
-            >
-              <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
-              <span className="min-w-0 truncate" title={artifact.title}>
-                <span className="sr-only">Abrir </span>
-                {KIND_LABEL[artifact.type]}{' '}
-                <span className="font-medium text-fg">{artifact.title}</span>
-              </span>
-              <ChevronRight className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden />
-            </Link>
-          </li>
-        );
-      })}
-    </ul>
-  );
+export function ArtifactLines({ artifacts, links }: { artifacts: readonly ArtifactRef[]; links: ArtifactLinks }) {
+  return artifacts.map((artifact) => {
+    const open = artifactKey(artifact) === links.openKey;
+    const Icon = artifact.type === 'table' ? Table2 : FileText;
+    return (
+      <li key={artifactKey(artifact)} className="flex min-h-10 items-center gap-2.5 text-[13px]/[18px] text-muted max-md:min-h-11">
+        <Icon className="size-4 shrink-0" strokeWidth={1.5} aria-hidden />
+        <span className="min-w-0 flex-1 truncate" title={artifact.title}>
+          {KIND_LABEL[artifact.type]} <span className="font-medium text-fg">{artifact.title}</span>
+        </span>
+        <Link
+          href={links.hrefOf(artifact)}
+          onClick={(event) => links.onOpen?.(event, artifact)}
+          scroll={false}
+          prefetch={false}
+          aria-current={open ? 'true' : undefined}
+          className={cn('inline-flex min-h-9 shrink-0 items-center rounded-md px-0.5 font-medium text-info hover:underline max-md:min-h-11', open && 'text-fg')}
+        >
+          Abrir
+          <span className="sr-only">
+            {' '}
+            {KIND_LABEL[artifact.type]} {artifact.title}
+          </span>
+        </Link>
+      </li>
+    );
+  });
 }

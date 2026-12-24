@@ -477,21 +477,19 @@ summary {
 }
 
 /*
- * Barra de ações da mensagem (conversation/message-actions.tsx; phase 4, design "Revelação"). Sem hover real (toque) ela fica sempre visível,
- * por isso a regra só existe com ponteiro fino: aí a barra some por opacidade e volta ao passar o mouse sobre a mensagem (`.message-group`, a
- * bolha com a barra) ou com foco dentro dela (ou com o menu dela aberto), em 150 ms; `data-pinned` (a da última resposta) não esconde. Só opacidade: o espaço fica
- * reservado e nada se desloca. Fora de @layer, como as demais regras da conversa.
+ * "Copiar" da mensagem no desktop (conversation/copy-button.tsx). Com ponteiro fino some por opacidade e volta ao passar o mouse sobre a mensagem (`.message-group`: a caixa da resposta
+ * ou a bolha com a hora) ou com foco dentro dela, em 150 ms; sem hover real fica visível. Só opacidade: o espaço fica reservado e nada se desloca. Fora de @layer, como as demais regras
+ * da conversa.
  */
 @media (hover: hover) and (pointer: fine) {
   .message-actions {
     transition: opacity 150ms ease;
   }
-  .message-actions:not([data-pinned]) {
+  .message-actions {
     opacity: 0;
   }
   .message-group:hover .message-actions,
-  .message-group:focus-within .message-actions,
-  .message-actions:has([aria-expanded='true']) {
+  .message-group:focus-within .message-actions {
     opacity: 1;
   }
 }

@@ -8,7 +8,7 @@
 //   "Quebrar linhas", ligado só por bloco e só enquanto o cartão existe (não persiste).
 // Todo bloco tem Copiar, que leva o `content` recebido: o texto original da cerca, já sem a quebra final (ver markdown.tsx). A cópia nunca
 // lê o DOM, então a quebra visual nunca entra nela (Suposição 27). A lógica de copiar (área de transferência, "Copiado" por 2 s e toast na
-// falha) é a fonte única `useCopy`, a mesma da barra de ações da mensagem (phase 4, F6).
+// falha) é a fonte única `useCopy`, a mesma do Copiar das mensagens (phase 4, F6).
 //
 // Modo compacto (só ícone, com `aria-label` e tooltip iguais ao texto) decidido pelo que CABE no cabeçalho do próprio cartão, não pela janela:
 // os botões com texto mais um mínimo de rótulo (`MIN_LABEL_PX`) precisam caber; até lá o rótulo trunca primeiro. Decisão do dono no R1 da review
