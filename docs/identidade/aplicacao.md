@@ -16,7 +16,7 @@ Onde a identidade entra em cada superfície do Aion: o mapa da phase 5 e o redes
 | Login e TOTP | Faísca + logotipo | Faísca de 112 px (96 no celular, 72 em telas baixas) com halo, `enter` e olhar que segue o cursor; logotipo de 36 px no lugar do título; no TOTP a Faísca fica com 72 px e parada |
 | Cabeçalho do Início (celular) | logotipo claro | 22 px; no desktop, a estrela no topo da barra de ícones |
 | Estado vazio | Faísca 112 px com halo | No Início, título em `display-sm`; na conversa vazia, a pergunta "O que o {nome} faz agora?" em sans, com a Faísca na cor do bot |
-| Conversa de um bot | Faísca na cor do bot | phase 18: nenhuma Faísca ao lado das respostas; 24 px animada na linha fixa acima do composer durante a execução e 24 px parada em done na linha "Trabalhou por" |
+| Conversa de um bot | Faísca na cor do bot | 28 px parada no cabeçalho de cada resposta (UI-07), 28 px animada na linha fixa acima do composer durante a execução (ID-04) e 32 px na moldura da aprovação pendente e da falha |
 | Chat geral | Faísca na cor `faisca` | passa a ter mascote: é o próprio Aion conversando |
 | Lista de bots | Faísca 32 px no Início, 24 px no painel do desktop | parada, exceto trabalhando ou aguardando; no painel o estado vai pela pose e só aguardando ou erro ganham texto, numa segunda linha sob o nome; no Início, selo de estado à direita; ponto de não lido nas duas |
 | Grupo de rotinas | Faísca 24 px | no lugar da inicial de 16 px |
@@ -72,7 +72,7 @@ Referência: o ChatGPT. Só o tema escuro; estruturas do shell, rotas e contrato
 - **Tema neutro (UI-06):** fundo quase preto liso, sem degradê, grão nem brilho de topo, e camadas em tons de cinza (ver Backgrounds). O azul da marca fica só na Faísca, em links, no anel de foco e na bolinha de não lido; "Trabalhando", "Na fila", "Esta sessão" e o ditado ativo usam tons neutros, e o token `info-soft` saiu.
 - **Conversa (UI-07):** a mensagem do dono é a única bolha; a resposta do bot é texto corrido na coluna central de 760 px, sem bolha, borda, fundo nem Faísca ao lado (ver Thread).
 - **Linha da Faísca (ID-04):** linha fixa logo acima do composer durante a execução, com a Faísca animada e a frase da ação atual, visível mesmo com a conversa rolada, no lugar do "Trabalhando…" que rolava com as mensagens (ver Thread).
-- **Linha de trabalho:** depois da execução, "Trabalhou por N s · N ações" com a Faísca pequena de concluído, que abre os detalhes no clique e pelo teclado (ver ActivityBlock).
+- **Ações:** depois da execução, "N ações" no cabeçalho da caixa da resposta abre as ferramentas e as frases de andamento no clique e pelo teclado (ver ActivityBlock).
 - **Cartões:** o que só informa vira linha com ícone e link, inclusive o artefato criado ou alterado, que abre o painel; continuam cartão neutro, sem borda lateral nem brilho, só aprovação, rotina criada ou alterada e erro ou limite (ver SystemCard, ApprovalCard, MemoryCard e RoutineCard).
 - **Composer:** pílula lisa com anexar à esquerda e modelo, effort, contexto, ditado e enviar à direita na mesma linha (ver Composer). No celular, a barra de ações aparece só na última resposta e nas demais ao toque (ver MessageActions).
 - **Listas:** Chats com "Novo chat" como linha de texto com ícone no topo, as seções "Salvos" e "Recentes", título e bolinha em cada linha, um aviso único "Apagados 7 dias após a última mensagem" sob "Recentes" e o relógio, com a data exata, só na sessão a que falta 1 dia ou menos; Bots em uma linha (ver BotList).

@@ -25,7 +25,7 @@ A Faísca é o mascote único do Aion: representa o próprio Aion na cor faisca 
 
 ## Na conversa e no Início (phase 18, ID-04)
 - Linha da Faísca: 24 px em working, ou waiting com aprovação pendente, logo acima do composer enquanto a execução roda, ao lado da frase da ação atual (ver Thread).
-- Linha de trabalho: 24 px parada em done depois da execução, em "Trabalhou por N s · N ações" (ver ActivityBlock).
+- Resposta do agente: 28 px parada no cabeçalho da caixa (ver ActivityBlock para "N ações").
 - As respostas do bot não têm Faísca ao lado. No Início ela fica no centro, com 64 px e halo, acima da pergunta (ver HomeMobile).
 - Estados vazios, falhas de carregamento, Configurações e as demais telas seguem com a Faísca da phase 5; a avaliação delas está no backlog.
 - No app, `data-part` (`face`, `eyes`, `pupil`) marca as partes do desenho para o E2E, que nunca localiza pelas classes de desenho.

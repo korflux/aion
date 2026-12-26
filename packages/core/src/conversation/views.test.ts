@@ -52,7 +52,7 @@ describe('o que a web usa para a linha de trabalho da conversa (phase 18, A31)',
     ...activity('ok', { tool, arguments: args, ...extra }), id, created_at: new Date(iso),
   });
 
-  it('cada item da rodada leva o próprio `createdAt` em ISO, de onde a web tira o início e o fim de "Trabalhou por"', () => {
+  it('cada item da rodada leva o próprio `createdAt` em ISO, de onde a web tira a hora da resposta e o separador de dia', () => {
     const first = toMessageView(at('1', '2026-11-14T10:00:00Z', 'edit_memory', '{}'));
     const last = toMessageView(at('2', '2026-11-14T10:00:42Z', 'edit_memory', '{}'));
     expect(first.createdAt).toBe('2026-11-14T10:00:00.000Z');

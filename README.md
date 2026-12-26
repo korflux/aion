@@ -71,7 +71,7 @@ decisão fica auditada e cada aprendizado da Alma pode ser desfeito.
   </tr>
   <tr>
     <td><img src="docs/media/doc.png" alt="Doc em Markdown com tabela de roteiro de viagem e lista de pendências"><br><sub><b>Docs.</b> Markdown com editor visual, versões e acesso por agente.</sub></td>
-    <td><img src="docs/media/configuracoes.png" alt="Modal de Configurações na seção Permissões com as regras globais por ação"><br><sub><b>Configurações.</b> Um modal com oito seções; em Permissões, a regra global de cada ação.</sub></td>
+    <td><img src="docs/media/configuracoes.png" alt="Modal de Configurações na seção Permissões com as regras globais por ação"><br><sub><b>Configurações.</b> Um modal com nove seções; em Permissões, a regra global de cada ação.</sub></td>
   </tr>
 </table>
 
